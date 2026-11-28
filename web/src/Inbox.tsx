@@ -62,13 +62,14 @@ export function InboxList({ items, picked, onPick }: { items: InboxItem[]; picke
   // the lowest index still stored, so a batch whose first question is gone still has a row
   const head = (i: InboxItem) => !inReview(i, items) &&
     (!i.batchId || !items.some((x) => x.batchId === i.batchId && (x.batchIndex ?? 0) < (i.batchIndex ?? 0)));
-  const sorted = [...items].filter(head)
-    .sort((a, b) => Number(rowWaits(b)) - Number(rowWaits(a)));
+  // size before the sort: rowWaits (hoisted) calls it, and a const read before its line throws in the browser
   const size = (i: InboxItem) => (i.batchId ? items.filter((x) => x.batchId === i.batchId) : [i]);
   // a review's row waits while its card waits or one of its questions does (the owner, 2026-11-28)
   function rowWaits(i: InboxItem) {
     return size(i).some(isWaiting) || reviewQuestions(i, items).some(isWaiting);
   }
+  const sorted = [...items].filter(head)
+    .sort((a, b) => Number(rowWaits(b)) - Number(rowWaits(a)));
   return (
     <ul className="list">
       {sorted.map((i) => (
