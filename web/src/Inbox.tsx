@@ -34,7 +34,7 @@ const STATUS = {
 
 // a review closed by the owner's bare ok / approved / cancel shows that status (the owner, 2026-11-29)
 export const statusText = (i: InboxItem) =>
-  i.kind === "result" && i.status === "closed" && i.verdict ? i.verdict : STATUS[i.status];
+  cancelPending(i) ? "failed" : i.kind === "result" && i.status === "closed" && i.verdict ? i.verdict : STATUS[i.status];
 
 export const isWaiting = (i: InboxItem) => i.status === "open";
 
@@ -70,6 +70,7 @@ export function InboxList({ items, picked, onPick }: { items: InboxItem[]; picke
   const size = (i: InboxItem) => (i.batchId ? items.filter((x) => x.batchId === i.batchId) : [i]);
   // a review's row waits while its card waits or one of its questions does (the owner, 2026-11-28)
   function rowWaits(i: InboxItem) {
+    if (cancelPending(i)) return false; // a cancelled review waits for nothing: its open questions close with it
     return size(i).some(isWaiting) || reviewQuestions(i, items).some(isWaiting);
   }
   const sorted = [...items].filter(head)
@@ -262,7 +263,7 @@ export function HeldNote({ item, items }: { item: InboxItem; items: InboxItem[] 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   if (cancelPending(item))
-    return <p className="small wait-fg" data-cancel-pending>Cancelled: nothing is sent. The bridge marks the review failed and closes its questions on its next pass.</p>;
+    return <p className="small wait-fg" data-cancel-pending>Cancelled: nothing is sent. Its questions close when the bridge is on.</p>;
   if (qs.length === 0) return null;
   async function act(go: (i: InboxItem) => Promise<void>) {
     setBusy(true);

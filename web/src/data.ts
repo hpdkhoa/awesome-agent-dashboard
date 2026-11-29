@@ -2,7 +2,7 @@ import type { Phase } from "./phases";
 import { checkHash, itemHash, type HarnessItem, type HarnessTicks } from "./harness";
 import type { Base, Format, Kind } from "./planCheck";
 import { useEffect, useRef, useState } from "react";
-import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, setDoc, startAfter, updateDoc, where, type QueryConstraint, type QueryDocumentSnapshot } from "./fs";
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, setDoc, startAfter, updateDoc, where, type QueryConstraint, type QueryDocumentSnapshot } from "./fs";
 import { db } from "./firebase";
 import { countReads, useActive } from "./pageReads";
 export { pageReads, countReads } from "./pageReads";
@@ -344,7 +344,7 @@ const rowSnap = (name: string, row: { id: string }): QueryDocumentSnapshot =>
   ({ id: row.id, data: () => row as unknown as Record<string, unknown>, exists: () => true, ref: doc(null, name, row.id) });
 
 // Older rows behind Show more: one-shot reads, PAGE at a time, never a listener (the owner's words, 2026-11-13).
-export type Pager<T> = { rows: T[]; more: () => void; loading: boolean; done: boolean; pages: number };
+export type Pager<T> = { rows: T[]; patch: (row: T) => void; more: () => void; loading: boolean; done: boolean; pages: number };
 // seed: the rows the live list shows now, when it has the same order (sessions by lastAt, plans by updatedAt). The first
 // Show more keeps them and reads after the last one, so it never repeats the newest rows and a row that later drops out
 // of the live list stays shown (the owner's pick, 2026-11-14: "All lists newest first").
@@ -371,7 +371,24 @@ export function usePager<T extends { id: string }>(name: string, orderField: str
       setLoading(false);
     }, () => setLoading(false));
   };
-  return { rows, more, loading, done, pages };
+  const patch = (row: T) => setRows((r) => r.map((x) => (x.id === row.id ? row : x)));
+  return { rows, patch, more, loading, done, pages };
+}
+// A row that leaves the live list (a cancelled review that closed) is read once more, so the copy Show more read earlier
+// never shows its old state again (the owner, 2026-11-29: "the status is not changed and the message is not became old").
+export const leftLive = (before: string[], live: { id: string }[], rows: { id: string }[]) =>
+  before.filter((id) => !live.some((r) => r.id === id) && rows.some((r) => r.id === id));
+export function useLeft<T extends { id: string }>(pager: Pager<T>, live: T[] | null, name: string) {
+  const before = useRef<string[]>([]);
+  useEffect(() => {
+    if (!live) return;
+    for (const id of leftLive(before.current, live, pager.rows))
+      getDoc(doc(db, name, id)).then((s) => {
+        countReads(1, `${name} (left)`);
+        if (s.exists()) pager.patch(s.data() as T);
+      }, () => undefined);
+    before.current = live.map((r) => r.id);
+  }, [live]);
 }
 export function useSessions(older: boolean): Session[] | null {
   const [rows, setRows] = useState<Session[] | null>(null);

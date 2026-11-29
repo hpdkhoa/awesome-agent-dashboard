@@ -6,7 +6,7 @@ import { SettingsSide, SettingsView } from "./Settings";
 import { useSettings, type TabId } from "./prefs";
 import { signOut } from "firebase/auth";
 import { auth } from "./firebase";
-import { RECENT_DAYS, newestFirst, useInbox, useJobs, useMachines, usePager, usePlanInbox, usePlanRuns, usePlans, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
+import { RECENT_DAYS, newestFirst, useInbox, useJobs, useLeft, useMachines, usePager, usePlanInbox, usePlanRuns, usePlans, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
 import { JobList, MessageBox, ModeSwitch, PlanFromSession, RunList, SearchBox, StartForm } from "./Runs";
 import { PlanBoard, PlanList, PlanView } from "./Plans";
 import { usePush, type PushState } from "./notify";
@@ -34,7 +34,7 @@ import { Md } from "./Markdown";
 import { Section } from "./Section";
 import { DigestView, LocalSearch } from "./LocalSearch";
 import { RecordsSide, RecordsView, useRecords } from "./Records";
-import { InboxList, InboxView, isWaiting, shownItem } from "./Inbox";
+import { InboxList, InboxView, cancelPending, isWaiting, shownItem } from "./Inbox";
 import { usePhone } from "./phone";
 import { useEntries, useFx, useGold } from "./moneyData";
 import { EntryForm, MoneyView } from "./Money";
@@ -84,6 +84,7 @@ export function Dashboard() {
   const workTypes = useWorkTypes();
   const machines = useMachines();
   const liveInbox = useInbox();
+  useLeft(moreInbox, liveInbox, "inbox");
   const inbox = liveInbox ? newestFirst(dedupe([...liveInbox, ...moreInbox.rows]), "createdAt") : null;
   const liveRuns = useRuns();
   const jobs = useJobs();
@@ -154,8 +155,10 @@ export function Dashboard() {
   const shown = useMemo(() => (sessions ?? []).filter((s) => wt === "all" || s.workType === wt), [sessions, wt]);
   const current = shown.find((s) => s.id === picked) ?? shown[0];
   const items = (inbox ?? []).filter((i) => wt === "all" || i.workType === wt);
-  const waiting = (inbox ?? []).filter(isWaiting).length;
-  const item = shownItem(items.find((i) => i.id === pickedItem) ?? items.find(isWaiting) ?? items[0], items);
+  const cancelled = new Set((inbox ?? []).filter(cancelPending).map((i) => i.id)); // their questions close with them
+  const waits = (i: InboxItem) => isWaiting(i) && !cancelled.has(i.reviewId ?? "");
+  const waiting = (inbox ?? []).filter(waits).length;
+  const item = shownItem(items.find((i) => i.id === pickedItem) ?? items.find(waits) ?? items[0], items);
   const shownPlans = (plans ?? []).filter((p) => wt === "all" || p.workType === wt);
   const plan = shownPlans.find((p) => p.id === pickedPlan) ?? shownPlans[0];
   const planInbox = usePlanInbox(plan?.id);

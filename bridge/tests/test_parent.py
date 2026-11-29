@@ -3,7 +3,7 @@ and a bare ok / approved / cancel on a review only changes its status ("must not
 import pytest
 
 from agent_bridge import coordinator as co
-from agent_bridge.deliver import deliver
+from agent_bridge.deliver import deliver, settle_cancels
 from agent_bridge.inbox import review_verdict
 from test_inbox import FakeStore, make, owner_answers
 
@@ -255,3 +255,16 @@ def test_the_cancel_button_on_a_held_note_rejects_the_review():
     item = store.get(f"inbox/{rid}")
     assert item["status"] == "closed" and item["verdict"] == "failed" and item["answer"]["note"] == "change the title"
     assert store.get(f"inbox/{q}")["status"] == "closed" and runs(store) == [] and ib.other_replies() == []
+
+
+def test_the_loop_settles_a_cancel_at_once_and_only_once():
+    # the owner, 2026-11-29: "the status is not changed and the message is not became old" (54 s before)
+    store, pid, rid = step_card()
+    other, _ = make(store).result("other", "x")
+    owner_answers(store, other, "Reviewed, see note", "change it")
+    owner_answers(store, rid, "", "cancel")
+    rows = [dict(d) for p, d in store.docs.items() if p.startswith("inbox/")]
+    assert settle_cancels(store, "other PC", rows) == []
+    assert len(settle_cancels(store, "PC", rows)) == 2 and settle_cancels(store, "PC", rows) == []  # stale rows: once
+    assert store.get(f"inbox/{rid}")["verdict"] == "failed" and len(store.where("commands", "action", "step_gate")) == 1
+    assert store.get(f"inbox/{other}")["status"] == "answered" and runs(store) == []

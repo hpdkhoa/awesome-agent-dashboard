@@ -18,7 +18,7 @@ from pathlib import Path
 from .auth import Session, sign_in
 from .config import Config, data_dir
 from .firestore import Firestore
-from .deliver import deliver, find_claude
+from .deliver import deliver, find_claude, settle_cancels
 from .runs import Runs
 from .sync import run
 
@@ -340,6 +340,9 @@ def main(argv: list[str] | None = None) -> None:
                     inbox = status.feeds.inbox.current() if a.cmd == "watch" and status.feeds is not None else None
                     for line in deliver(store, cfg.machine, claude, inbox):
                         print(f"{stamp()} inbox {line}", flush=True)
+            if a.cmd == "watch" and status.feeds is not None:
+                for line in settle_cancels(store, cfg.machine, status.feeds.inbox.current() or []):
+                    print(f"{stamp()} inbox {line}", flush=True)
             if runs is not None:
                 for line in runs.step(feed.current() if feed is not None else None):
                     print(f"{stamp()} run {line}", flush=True)

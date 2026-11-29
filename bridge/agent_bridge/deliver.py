@@ -45,6 +45,28 @@ def find_claude(env_value: str = "") -> str | None:
     return shutil.which("claude")
 
 
+def settle_cancels(store, machine: str, rows: list[dict]) -> list[str]:
+    """Closes the cancelled reviews among the inbox rows. The watch loop runs it every turn (5 s), not only with the
+    minute's deliver: a Cancel took 54 s to show (the owner, 2026-11-29: "the status is not changed and the message is
+    not became old")."""
+    log = []
+    for row in rows:
+        if row.get("status") != "answered" or row.get("machine") != machine or review_verdict(row) != "failed":
+            continue
+        item = store.get(f"inbox/{row['id']}") or {}  # the row may be older than the last turn: settle once
+        if item.get("status") != "answered" or review_verdict(item) != "failed":
+            continue
+        settle_review(store, item)
+        log.append(f"{item['id']}: review failed, status only")
+        if full_step_review(store, item):
+            cid = uuid.uuid4().hex[:20]
+            store.put_many({f"commands/{cid}": {
+                "id": cid, "action": "step_gate", "machine": machine, "inboxId": item["id"],
+                "planId": item["planId"], "stepId": item["stepId"], "status": "new", "createdAt": now_iso()}})
+            log.append(f"{item['id']}: step {item['stepId']} fails with its review ({cid})")
+    return log
+
+
 def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = None) -> list[str]:
     """Turns each answer still to deliver into a message command. Returns one line per item acted on.
 
@@ -66,15 +88,7 @@ def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = N
             log.append(f"{item['id']}: cancelled")
     ready: dict[str, list[dict]] = {}
     # cancelled reviews first, so no answer on one of their questions goes out in this same pass
-    for item in [i for i in by("answered") if i.get("machine") == machine and review_verdict(i) == "failed"]:
-        settle_review(store, item)
-        log.append(f"{item['id']}: review failed, status only")
-        if full_step_review(store, item):
-            cid = uuid.uuid4().hex[:20]
-            store.put_many({f"commands/{cid}": {
-                "id": cid, "action": "step_gate", "machine": machine, "inboxId": item["id"],
-                "planId": item["planId"], "stepId": item["stepId"], "status": "new", "createdAt": now_iso()}})
-            log.append(f"{item['id']}: step {item['stepId']} fails with its review ({cid})")
+    log += settle_cancels(store, machine, by("answered"))
     for item in by("answered"):
         if item.get("reviewId") or review_verdict(item) == "failed":  # rows may be older than the pass above
             fresh = store.get(f"inbox/{item['id']}") or {}
