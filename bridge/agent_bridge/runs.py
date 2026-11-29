@@ -569,7 +569,65 @@ class Runs:
             self.store.update(f"commands/{c['id']}", {"status": "lost", "endedAt": now_iso(), "error": error})
             self._answer_back(c, {"status": "answered", "error": error})
             log.append(f"{c['id']}: lost to a bridge restart")
-        return log + self.chains.resume()  # chain.py: a chain left on goes on with the steps not done
+        return log + self._settle_stopping() + self.chains.resume()  # chain.py: a chain left on goes on with the steps not done
+
+    def _settle_stopping(self) -> list[str]:
+        """On start: runs stopped just before an earlier bridge ended, left "stopping" (run edda7d58, 2026-11-30: Stop
+        came 2 s before the restart, so its end was never written; the owner's pick "A: All four"). A process still
+        alive is killed (the owner pressed Stop); each then ends as stopped through _finish, which frees its claim."""
+        log = []
+        for c in self.store.where("commands", "status", "stopping"):
+            if c.get("machine") != self.machine or c["id"] in self.procs:
+                continue
+            live = live_claude(c.get("pid"), c.get("startedAt", ""))
+            if live is not None:
+                _kill_tree(_Adopted(live))
+            if not (self.out_dir / f"{c['id']}.out").is_file():  # no output file: nothing for _finish to read
+                self._end_stopped(c)
+                log.append(f"{c['id']}: stopped (left stopping by a bridge restart, no output)")
+                continue
+            self.procs[c["id"]] = _Ended(1)
+            log.append(self._finish(c["id"], self.procs[c["id"]]) + " (left stopping by a bridge restart)")
+        return log
+
+    def _end_stopped(self, c: dict) -> None:
+        """Ends a run with no process as stopped: its own claim goes and its step goes back to next."""
+        self.store.update(f"commands/{c['id']}", {"status": "stopped", "endedAt": now_iso()})
+        if self.claims is not None and c.get("action") in ("message", "start"):
+            try:  # the run's own claim only: the session may go on with another run
+                self.claims.release_run(c["id"])
+            except (Exception, SystemExit):
+                pass  # the control plane is down: the next run of the step on this box takes the claim again
+        self._step_back(c)
+
+    def _step_back(self, c: dict) -> None:
+        """A stopped Run step leaves its step "now" with nobody working on it: back to next, with a note, unless another
+        run still works on that step. A step already reported (checking, done, failed) stays as reported."""
+        try:
+            from .endguard import is_step_run
+
+            if not is_step_run(c):
+                return
+            pid, sid = c["planId"], c["stepId"]
+            path = f"planSteps/{pid}_{sid}"
+            step = self.store.get(path) or {}
+            if step.get("state") != "now":
+                return
+            for status in ("running", "stopping", "paused"):
+                if any(o["id"] != c["id"] and o.get("planId") == pid and o.get("stepId") == sid and is_step_run(o)
+                       for o in self.store.where("commands", "status", status)):
+                    return
+            plan = self.store.get(f"plans/{pid}") or {}
+            versions = list(step.get("versions") or [])
+            versions.append({"n": len(versions) + 1, "state": "next", "by": "stop", "at": now_iso(),
+                             "reply": f"- Run {c['id'][:8]} was stopped before a report; the step is back to next",
+                             "planVersion": int(plan.get("current", 0)),
+                             **({"stepV": versions[-1]["stepV"]} if versions and versions[-1].get("stepV") else {})})
+            self.store.put_many({path: {**step, "state": "next", "versions": versions, "updatedAt": now_iso()}})
+            if plan.get("activeStep") == sid:
+                self.store.update(f"plans/{pid}", {"activeStep": None})
+        except Exception as e:  # the step note never stops a run's end from being written
+            print(f"step not set back for run {c.get('id')}: {redact(str(e), 200)}", flush=True)
 
     def _answer_back(self, c: dict, fields: dict) -> None:
         """Writes a delivered answer's outcome on its inbox item, only while the item is still delivering under this
@@ -1498,17 +1556,28 @@ class Runs:
             self.store.update(f"commands/{c['id']}", {"status": "done", "endedAt": now_iso()})
             return f"{c['id']}: stopping {target}"
         p = self.procs.get(target)
+        if p is not None and (self.store.get(f"commands/{target}") or {}).get("status") == "stopping":
+            # Stop pressed again on a run being stopped: folded; _finish ends it as stopped (run 011d6dbe, 2026-11-29,
+            # ended "failed" because its second Stop wrote stopped first)
+            if p.poll() is None:
+                _kill_tree(p)
+            self.store.update(f"commands/{c['id']}", {"status": "done", "endedAt": now_iso(), "folded": True})
+            return f"{c['id']}: {target} is already being stopped"
         if p is None or p.poll() is not None:
             # No process here (the owner's words, 2026-11-18: "the stop button always show when run item is not done
             # or stopped or canceled"): a run still new, waiting, paused or stuck in running/stopping ends as stopped;
             # a failed or lost run keeps its status (its record says why it ended).
             with self.auto_lock:
                 (self.auto or {}).pop(target, None)
-            old = (self.store.get(f"commands/{target}") or {}).get("status")
+            t = self.store.get(f"commands/{target}") or {}
+            old = t.get("status")
             if old in ("new", "waiting", "paused", "running", "stopping"):
-                self.store.update(f"commands/{target}", {"status": "stopped", "endedAt": now_iso()})
+                self._end_stopped({**t, "id": target})
                 self.store.update(f"commands/{c['id']}", {"status": "done", "endedAt": now_iso()})
                 return f"{c['id']}: stopped {target} ({old}, no process)"
+            if old == "stopped":  # pressed again while an earlier Stop waited: one Stop, no failed rows (2026-11-30: 8 of them)
+                self.store.update(f"commands/{c['id']}", {"status": "done", "endedAt": now_iso(), "folded": True})
+                return f"{c['id']}: {target} is already stopped"
             self.store.update(f"commands/{c['id']}", {"status": "failed", "error": "That run is not running on this machine."})
             return f"{c['id']}: nothing to stop"
         _kill_tree(p)
@@ -1638,6 +1707,8 @@ class Runs:
                 self.claims.release_run(cid, c.get("sessionId", ""))
             except (Exception, SystemExit):
                 pass  # the control plane is down: the next run of the step on this box takes the claim again
+        if fields["status"] == "stopped":
+            self._step_back(c)
         if c.get("action") == "coordinator":
             self.coordinator.finished(c, fields["status"], str(r.get("result") or ""),
                                       "Stopped on the page." if stopped else fields.get("error") or "")
