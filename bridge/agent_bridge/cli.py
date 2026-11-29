@@ -223,6 +223,16 @@ def main(argv: list[str] | None = None) -> None:
 
         runs = Runs(store, cfg.machine, cfg.roots, claude, data_dir() / "runs", logs=cfg.logs,
                     push=pusher(store, cfg.owner_email))
+        # a box that changed its name keeps its runs, plans and questions (identity.py)
+        from .identity import settle
+
+        try:
+            id_lines, former = settle(store, cfg.machine, data_dir(), Firestore(Session(cfg)) if is_local(store) else None)
+            runs.former = set(former)
+            for line in id_lines:
+                print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} box name: {line}", flush=True)
+        except (Exception, SystemExit) as e:  # a failed move never stops the bridge
+            print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} box name: not settled: {e}", flush=True)
         from .budget import Budget
         from .usage import claude_usage, default_creds_path
 

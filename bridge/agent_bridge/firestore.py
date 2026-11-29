@@ -85,6 +85,11 @@ def _collection(url: str, body) -> str:
     return url.split("/documents/")[-1].split("?")[0].split("/")[0] or "doc"
 
 
+def _q(path: str) -> str:
+    """A document path as it goes into a URL: a box named "Window box" broke every call that named it (2026-11-30)."""
+    return urllib.parse.quote(path, safe="/")
+
+
 class Firestore:
     def __init__(self, session: Session):
         self.s = session
@@ -135,7 +140,7 @@ class Firestore:
 
     def get(self, path: str) -> dict | None:
         try:
-            d = self._call(f"{self.base}/{path}")
+            d = self._call(f"{self.base}/{_q(path)}")
         except SystemExit as e:
             if "(404)" in str(e):
                 return None
@@ -148,7 +153,7 @@ class Firestore:
         write needs the document to exist, and returns False when it does not."""
         mask = "&".join(f"updateMask.fieldPaths={k}" for k in fields)
         body = {"fields": to_value(fields)["mapValue"]["fields"]}
-        req_url = f"{self.base}/{path}?{mask}&currentDocument.exists=true"
+        req_url = f"{self.base}/{_q(path)}?{mask}&currentDocument.exists=true"
         try:
             self._call(req_url, body, method="PATCH")
         except SystemExit as e:

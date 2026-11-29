@@ -500,6 +500,7 @@ class Runs:
         self.push = push  # a push.Pusher: tells the owner's phone when a run ended
         self.procs_seen = procs  # which sessions are open in the app or a terminal (injectable for tests)
         self.out_dir = out_dir  # each run's output goes to files, so a long run never blocks on a full pipe
+        self.former: set[str] = set()  # the names this box had before (identity.py): runs addressed to them are ours
         self.archiver = Archiver(out_dir / "archiver")  # archiver.py: frees a session open in the app; the same
         # folder as the archiver tools in inbox.py (data_dir()/runs/archiver)
         self.out_dir.mkdir(parents=True, exist_ok=True)
@@ -616,7 +617,11 @@ class Runs:
         # choice, 2026-11-02: "do 1": sort by the time sent)
         for c in sorted(todo, key=lambda c: c.get("createdAt") or ""):
             if c.get("machine") != self.machine:
-                continue
+                if c.get("machine") not in self.former:
+                    continue
+                # addressed to a name this box had before (identity.py): it is ours; the record takes the name now
+                self.store.update(f"commands/{c['id']}", {"machine": self.machine})
+                c = {**c, "machine": self.machine}
             if c.get("status") == "new":
                 if c["id"] in self.acted:
                     continue
