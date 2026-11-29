@@ -82,6 +82,7 @@ from .planfrom import NO_EDITS, mark_quotes, note_command, plan_prompt, scoped, 
 from .redact import redact
 from .search import NO_KEY, SearchRun, settings as search_settings
 from .localrun import NO_SERVER, Budgets, LocalModels, LocalRun, gather, server_url, settings as local_settings
+from .localtools import AgentRun, Approver, Guard, can_use_tools
 
 APPROVAL_TOOL = "mcp__agent-inbox__inbox_approve"
 STREAM = ["--output-format", "stream-json", "--verbose", "--include-partial-messages"]
@@ -912,6 +913,21 @@ class Runs:
         if why:
             return refuse(why)
         st = local_settings(self.env_path)
+        if c.get("tools") is True:  # s3b (stage 2): read, list, write, run; write and run ask Allow in the inbox
+            try:
+                able = can_use_tools(url, model)
+            except Exception as e:
+                return refuse(f"Ollama not reached at {url}: {e}")
+            if not able:
+                return refuse(f"{model} cannot use tools (Ollama /api/show).")
+            from .inbox import Inbox
+
+            cwd = next((r for _, r in self.roots if r), "")
+            ask = Approver(Inbox(self.store, self.machine, self.roots, "", cwd, push=None), self.push, c["id"], model)
+            self.store.update(path, {"status": "running", "startedAt": now_iso(), **base, "keepAlive": st["keep_alive"]})
+            self.procs[c["id"]] = AgentRun(c["id"], url, model, prompt, pieces, self.out_dir / f"{c['id']}.out", self.budgets,
+                                           st["num_ctx"], st["keep_alive"], guard=Guard(list(self.roots)), approver=ask)
+            return f"{c['id']}: agent run sent to {model}"
         self.store.update(path, {"status": "running", "startedAt": now_iso(), **base, "keepAlive": st["keep_alive"]})
         self.procs[c["id"]] = LocalRun(c["id"], url, model, prompt, pieces, self.out_dir / f"{c['id']}.out", self.budgets,
                                        st["num_ctx"], st["keep_alive"])
@@ -1613,6 +1629,7 @@ class Runs:
         if r.get("engine") == "ollama":  # s3: a local run's measured speed and token counts, from its result line
             fields.update({k: r.get(k) for k in ("firstTokenMs", "loadMs", "promptTokens", "outputTokens", "tokensPerSec",
                                                  "stoppedOnRepeat", "numCtx", "context", "budgetCounts")})
+            fields.update({k: r[k] for k in ("modelCalls", "toolCalls") if k in r})  # s3b: an agent run's tool calls
             fields["totalMs"] = r.get("duration_ms")
         if not stopped and p.returncode != 0 and (self.store.get(f"commands/{cid}") or {}).get("roundPausing"):
             # F6: killed at the round budget: paused, and only the owner's Open next round continues it

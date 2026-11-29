@@ -269,11 +269,11 @@ class Budgets:
             length = next((int(v) for k, v in info.items() if k.endswith(".context_length")), 0)
             return self._save(model, {"contextLength": length, "lengthFrom": "Ollama /api/show model_info"})
 
-    def count(self, url: str, model: str, messages: list[dict], num_ctx: int, keep_alive: str) -> int:
+    def count(self, url: str, model: str, messages: list[dict], num_ctx: int, keep_alive: str, tools: list | None = None) -> int:
         """The prompt tokens of these messages, counted by the model itself: a chat call with num_predict 1. A message
         over num_ctx is refused with its count in the error ("request (N tokens) exceeds ..."), read from there."""
         body = {"model": model, "stream": False, "keep_alive": keep_alive, "messages": messages,
-                "options": {"num_predict": 1, "num_ctx": num_ctx}}
+                "options": {"num_predict": 1, "num_ctx": num_ctx}, **({"tools": tools} if tools else {})}
         try:
             return int(_post(url, "/api/chat", body, self.opener or urllib.request.urlopen).get("prompt_eval_count") or 0)
         except urllib.error.HTTPError as e:
@@ -295,13 +295,13 @@ def messages_of(prompt: str, pieces: list[dict]) -> list[dict]:
 
 
 def budget_fit(budgets: Budgets, url: str, model: str, prompt: str, pieces: list[dict], num_ctx: int,
-               keep_alive: str) -> tuple[int, list[dict], int, int]:
+               keep_alive: str, reserve: int = 0) -> tuple[int, list[dict], int, int]:
     """(num_ctx asked of Ollama, the pieces sent, their counted prompt tokens, the counts made). The window less the
     answer's tokens is the limit; the message is cut to the characters the last measured ratio allows, counted by the
     model, and cut again in proportion while it is over (up to 5 counts). A run with no context is not counted."""
     m = budgets.get(url, model)
     ctx = min(num_ctx, m.get("contextLength") or num_ctx)
-    limit = ctx - ANSWER_TOKENS
+    limit = ctx - ANSWER_TOKENS - reserve  # reserve: an agent run's tools (s3b)
     total = sum(len(p["text"]) for p in pieces)
     if not total:
         return ctx, fit(prompt, pieces, 0), 0, 0
