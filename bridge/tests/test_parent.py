@@ -202,3 +202,40 @@ def test_cancel_on_a_partial_review_or_a_working_step_fails_only_the_review():
     deliver(store, "PC", "claude")
     assert store.where("commands", "action", "step_gate") == []
     assert store.get(f"inbox/{rid}")["verdict"] == "failed" and store.get(f"planSteps/{pid}_s1")["state"] == "now"
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_cancel_closes_the_reviews_questions_answered_or_not(stale):
+    # the owner, 2026-11-29: "Use B" (close with the review; nothing more to answer, no run)
+    store = FakeStore()
+    ib = make(store)
+    rid, _ = ib.result("r", "x")
+    other, _ = ib.result("other", "x")
+    _, (q1,) = co.ask(ib, "Q?", "One", OPTS, 0, route="scope", review=rid)
+    _, (q2,) = co.ask(ib, "Q?", "Two", OPTS, 0, route="scope", review=rid)
+    _, (q3,) = co.ask(ib, "Q?", "Three", OPTS, 0, route="scope", review=other)
+    owner_answers(store, q1, "A")
+    owner_answers(store, rid, "Reviewed, see note", "cancel")
+    assert ib.take_answer(q1) is None  # nor does a live session take it
+    rows = [dict(d) for p, d in store.docs.items() if p.startswith("inbox/")] if stale else None
+    deliver(store, "PC", "claude", rows)
+    for q in (q1, q2):
+        assert store.get(f"inbox/{q}")["status"] == "closed" and store.get(f"inbox/{q}")["closedWhy"]
+    assert store.get(f"inbox/{q1}")["answer"]["choice"] == "A"  # what the owner wrote stays
+    assert store.get(f"inbox/{q3}")["status"] == "open" and runs(store) == []
+    deliver(store, "PC", "claude", rows)  # old rows once more: still nothing
+    owner_answers(store, q2, "B")  # answered on the page just as it closed
+    deliver(store, "PC", "claude")
+    assert store.get(f"inbox/{q2}")["status"] == "closed" and runs(store) == []
+
+
+def test_every_question_answered_and_cancelled_together_starts_no_run():
+    store = FakeStore()
+    ib = make(store)
+    rid, _ = ib.result("r", "x")
+    _, (q,) = co.ask(ib, "Q?", "One", OPTS, 0, route="scope", review=rid)
+    store.docs = dict(reversed(list(store.docs.items())))  # the question's row comes before its review's
+    owner_answers(store, q, "A")
+    owner_answers(store, rid, "", "cancel")
+    deliver(store, "PC", "claude")
+    assert runs(store) == [] and store.get(f"inbox/{q}")["status"] == "closed"

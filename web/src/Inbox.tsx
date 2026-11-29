@@ -381,7 +381,8 @@ function QuestionCard({ q, batch, k, onSaved, titled }: { q: InboxItem; batch: I
           )}
         </>
       )}
-      {!open && (
+      {!open && q.status === "closed" && q.closedWhy && <p className="small muted" data-closed-why>closed: {q.closedWhy}</p>}
+      {!open && !(q.status === "closed" && q.closedWhy) && (
         <p className="small ok-fg">sent: {[q.answer?.choice, q.answer?.text].filter(Boolean).join(" · ") || "no answer"}</p>
       )}
       {(q.thread ?? []).length > 0 && (

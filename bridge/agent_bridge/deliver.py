@@ -21,8 +21,8 @@ import shutil
 import uuid
 from datetime import datetime, timezone
 
-from .inbox import (answer_text, ask_back_text, is_polling, now_iso, open_ask, parent_note, parents_of, review_waits,
-                    settle_review)
+from .inbox import (CANCELLED, answer_text, ask_back_text, is_polling, now_iso, open_ask, parent_note, parents_of,
+                    review_verdict, review_waits, settle_review)
 from .snapshot import take as take_snapshot
 from .stepgate import full_step_review, gate_for_result
 
@@ -65,7 +65,24 @@ def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = N
             store.update(f"inbox/{item['id']}", {"status": "closed", "error": "Cancelled on the page.", "waitReason": None})
             log.append(f"{item['id']}: cancelled")
     ready: dict[str, list[dict]] = {}
+    # cancelled reviews first, so no answer on one of their questions goes out in this same pass
+    for item in [i for i in by("answered") if i.get("machine") == machine and review_verdict(i) == "failed"]:
+        settle_review(store, item)
+        log.append(f"{item['id']}: review failed, status only")
+        if full_step_review(store, item):
+            cid = uuid.uuid4().hex[:20]
+            store.put_many({f"commands/{cid}": {
+                "id": cid, "action": "step_gate", "machine": machine, "inboxId": item["id"],
+                "planId": item["planId"], "stepId": item["stepId"], "status": "new", "createdAt": now_iso()}})
+            log.append(f"{item['id']}: step {item['stepId']} fails with its review ({cid})")
     for item in by("answered"):
+        if item.get("reviewId") or review_verdict(item) == "failed":  # rows may be older than the pass above
+            fresh = store.get(f"inbox/{item['id']}") or {}
+            if fresh.get("closedWhy") == CANCELLED and fresh.get("status") == "answered":  # answered as it closed
+                store.update(f"inbox/{item['id']}", {"status": "closed"})
+                continue
+            if fresh.get("status") != "answered":
+                continue
         # C (stepgate.py): an answer on a step's gate question goes to the bridge, never to a session; a written ok on
         # the step's result card, while its gate question is open, answers that question
         gate = item if item.get("stepGate") else gate_for_result(store, item)
@@ -87,12 +104,6 @@ def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = N
             verdict = settle_review(store, item)  # a bare ok / approved / cancel: status only, also while questions wait
             if verdict:
                 log.append(f"{item['id']}: review {verdict}, status only")
-                if verdict == "failed" and full_step_review(store, item):
-                    cid = uuid.uuid4().hex[:20]
-                    store.put_many({f"commands/{cid}": {
-                        "id": cid, "action": "step_gate", "machine": machine, "inboxId": item["id"],
-                        "planId": item["planId"], "stepId": item["stepId"], "status": "new", "createdAt": now_iso()}})
-                    log.append(f"{item['id']}: step {item['stepId']} fails with its review ({cid})")
                 continue
         if (item.get("reviewId") or item.get("kind") == "result") and review_waits(
                 rows if rows is not None else store.where("inbox", "reviewId", item.get("reviewId") or item["id"]), item):

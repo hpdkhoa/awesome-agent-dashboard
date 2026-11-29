@@ -79,6 +79,7 @@ export type InboxItem = {
   report?: ResultReport;
   reviewId?: string; // a question asked on this result: listed inside the review card, answered and sent once
   status: "open" | "answered" | "delivering" | "delivered" | "closed";
+  closedWhy?: string; // why the bridge closed it, as shown on the card (a cancelled review closes its questions)
   verdict?: "done" | "failed" | null; // the owner's bare ok / approved / cancel on a review: status only, no run (2026-11-29)
   createdAt: string;
   answer: { choice: string; text: string; at: string } | null;

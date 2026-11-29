@@ -864,12 +864,22 @@ def review_verdict(item: dict) -> str:
     return "done" if SAYS_DONE.match(text) or (choice == "Approve" and not text) else ""
 
 
+# The owner, 2026-11-29, on what a cancelled review's questions do: "Use B" (close with the review; nothing more to
+# answer, no run). An answer already written on one stays on it; one already on its way to the session is left alone.
+CANCELLED = "you cancelled its review"
+
+
 def settle_review(store, item: dict) -> str:
-    """Closes a review on the owner's bare word, status only: no message, no run. Returns the verdict, "" when none."""
+    """Closes a review on the owner's bare word, status only: no message, no run; a cancel closes its questions too.
+    Returns the verdict, "" when none."""
     v = review_verdict(item)
     if v:
         store.update(f"inbox/{item['id']}", {"status": "closed", "verdict": v, "deliveredAt": now_iso(),
                                              "waitReason": None, "error": None})
+    if v == "failed":
+        for q in review_questions(store.where("inbox", "reviewId", item["id"]), item["id"]):
+            if q.get("status") in ("open", "answered"):
+                store.update(f"inbox/{q['id']}", {"status": "closed", "closedWhy": CANCELLED, "waitReason": None, "error": None})
     return v
 
 
@@ -1620,6 +1630,8 @@ class Inbox:
             # the bridge settles it (deliver.py: a step's open gate question first), never a message to the session
             return None
         p = parent_of(item)
+        if item.get("reviewId") and review_verdict(self.store.get(f"inbox/{p}") or {}) == "failed":
+            return None  # its review is cancelled: the bridge closes the question
         if p and p not in self.parents:
             self.parents.append(p)
         try:  # the decision's pictures as they are at the answer (snapshot.py); never blocks the answer
@@ -1873,6 +1885,8 @@ def server():
                     note = parent_note(parents_of(items))
                     extra = await asyncio.to_thread(inbox.other_replies, item_id)
                     return "\n".join([*texts, *([note] if note else []), *extra])
+            if any(x.get("closedWhy") == CANCELLED for x in items):
+                return "The owner cancelled the review: its questions are closed, nothing to do."
             if items[0].get("kind") == "result" and items[0].get("verdict"):
                 return f"The owner closed review {item_id} as {items[0]['verdict']}: nothing to do."
             step += 1
