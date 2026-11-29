@@ -87,6 +87,7 @@ export function Dashboard() {
   useLeft(moreInbox, liveInbox, "inbox");
   const inbox = liveInbox ? newestFirst(dedupe([...liveInbox, ...moreInbox.rows]), "createdAt") : null;
   const liveRuns = useRuns();
+  useLeft(moreRuns, liveRuns, "commands");
   const jobs = useJobs();
   const runs = liveRuns ? newestFirst(dedupe([...liveRuns, ...moreRuns.rows]), "createdAt") : null;
   const plans = livePlans ? newestFirst(dedupe([...livePlans, ...morePlans.rows]), "updatedAt") : null;

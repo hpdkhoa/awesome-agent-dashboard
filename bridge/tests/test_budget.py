@@ -8,6 +8,7 @@ reads back whole percents, as the real endpoint does. The check: 0 runs cut by t
 
 import json
 import sys
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -59,9 +60,12 @@ def fake_runs(tmp_path, monkeypatch, used, rate):
     for i, usd in enumerate(REAL_PAGE_USD, 1):
         (past / f"notes-{i:02d}.out").write_text(json.dumps({"result": "x", "total_cost_usd": usd}))
 
+    # a reset still ahead: a fixed date went past, so the paused run continued by itself before the check read it
+    resets = (datetime.now(timezone.utc) + timedelta(hours=5)).isoformat()
+
     def read():
         s = json.loads(state.read_text())
-        return {"windows": [{"key": "five_hour", "percent": float(round(s["percent"])), "resetsAt": "2026-11-12T13:29:59+00:00"}]}
+        return {"windows": [{"key": "five_hour", "percent": float(round(s["percent"])), "resetsAt": resets}]}
 
     runs.budget = Budget(tmp_path / "budget.json", read, tmp_path / "out" / "plans")
     log = tmp_path / "logs2" / "proj" / "s1.jsonl"
