@@ -674,3 +674,59 @@ def test_review_questions_sit_in_the_review_and_their_answers_go_once():
             raise AssertionError("not refused")
         except ValueError:
             pass
+
+
+def test_written_parts_are_read_from_the_file_and_required_for_writing(tmp_path):
+    # the owner, 2026-11-29: pick "A: mục Written", note "default is closed"; "the result of the step still hidden"
+    from agent_bridge.inbox import WRITTEN_MAX, clean_written, missing_written
+    f = tmp_path / "story.md"
+    f.write_bytes("# T\r\n\r\nMột.  \r\n\r\n\r\n\r\nHai.\r\n".encode())
+    big = tmp_path / "big.txt"
+    big.write_text("x" * (WRITTEN_MAX + 1), encoding="utf-8")
+    ch = [{"file": str(f), "changed": "c", "check": "k", "quote": "# T"}]
+    w = [{"title": "Truyện", "file": str(f), "from": 3, "to": 7}]
+    store = FakeStore()
+    ib = make(store)
+    rid, _ = ib.result("r", "done", changes=ch, written=w)
+    got = store.get(f"inbox/{rid}")["written"]
+    assert got == [{**w[0], "text": "Một.\n\n\n\nHai."}]  # the file's own lines, whole
+    # a writing file with no part is named; code, a deleted file, and a named file are not
+    code = tmp_path / "x.py"
+    code.write_text("a", encoding="utf-8")
+    rows = [*ch, {"file": str(code)}, {"file": str(tmp_path / "gone.md")}]
+    assert missing_written(rows, []) == [str(f)] and missing_written(rows, w) == []
+    both = [*ch, {"file": str(big)}]
+    for bad in ({**w[0], "to": 8}, {**w[0], "from": 0}, {**w[0], "from": 5, "to": 4}, {**w[0], "from": 4, "to": 6},
+                {**w[0], "title": ""}, {**w[0], "file": str(code)}, {**w[0], "from": True},
+                {"title": "b", "file": str(big), "from": 1, "to": 1}):
+        try:
+            clean_written([bad], both)
+            raise AssertionError(f"not refused: {bad}")
+        except ValueError:
+            pass
+    # a step report keeps the written parts; a later edit keeps the earlier ones in its version
+    ib.result("rep", "step report", edit_of=rid, report=True)
+    assert store.get(f"inbox/{rid}")["written"] == got
+    ib.result("r2", "done 2", edit_of=rid)
+    item = store.get(f"inbox/{rid}")
+    assert item["written"] == [] and item["versions"][-1]["written"] == got
+
+
+def test_send_now_sends_a_held_review_note_alone():
+    # the owner, 2026-11-29: "Vẫn giữ, hiện rõ là đang giữ" (held by default, a Send now button on the card)
+    from agent_bridge import coordinator as co
+    store = FakeStore()
+    ib = make(store)
+    rid, _ = ib.result("r", "done", result_report=REPORT)
+    _, (q1,) = co.ask(ib, "First?", "First", [{"label": "A", "differs": "d"}, {"label": "B", "differs": "d"}], 0,
+                      route="scope", review=rid)
+    beat(store, "s1", 10)
+    owner_answers(store, rid, "Reviewed, see note", "my note")
+    assert deliver(store, "PC", "claude") == []  # held
+    store.update(f"inbox/{rid}", {"sendNow": True})
+    assert len(deliver(store, "PC", "claude")) == 1
+    cmds = store.where("commands", "action", "message")
+    assert cmds[0]["inboxIds"] == [rid] and store.get(f"inbox/{q1}")["status"] == "open"
+    # an edit opens the card again, held as before
+    ib.result("r2", "done 2", edit_of=rid, result_report=REPORT)
+    assert store.get(f"inbox/{rid}")["sendNow"] is False

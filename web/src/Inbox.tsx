@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { PcText } from "./FileView";
-import { answerItem, askBack, batchOf, cancelAnswer, forceAnswer, saveDraft, sendApproveGenerated, sendBatch, type InboxItem, type Plan, type Session } from "./data";
+import { answerItem, askBack, batchOf, cancelAnswer, forceAnswer, saveDraft, sendApproveGenerated, sendBatch, sendHeld, type InboxItem, type Plan, type Session } from "./data";
 import { relPath, tmpFolderOf, versionFolderOf } from "./planCheck";
 import { dotState, isSaved, nextTodo, step, swipeDir } from "./phone";
 import { Example } from "./Example";
@@ -101,7 +101,7 @@ export function InboxList({ items, picked, onPick }: { items: InboxItem[]; picke
 // The work of each type, one view per type (the owner's pick 2026-11-27 "A: Done + To review"): a result shows what
 // was done in full, then its files with Changed + Check (to review); a suggestion its idea; an approval the call.
 function KindWork({ item, items }: { item: InboxItem; items: InboxItem[] }) {
-  if (item.kind === "result") return <><ResultReportView item={item} items={items} /><ResultWork item={item} /></>;
+  if (item.kind === "result") return <><WrittenWork item={item} /><ResultReportView item={item} items={items} /><ResultWork item={item} /></>;
   if (item.kind === "suggestion") return <SuggestionWork item={item} />;
   if (item.kind === "approval") return <ApprovalWork item={item} />;
   return null;
@@ -223,6 +223,55 @@ export function QuoteWork({ item }: { item: InboxItem }) {
         ))}
       </div>
     </Section></div>
+  );
+}
+// The writing itself, first on the card (the owner, 2026-11-29: pick "A: mục Written", note "default is closed"): the
+// section starts closed with its parts named under it; open, it shows every part whole, with its file and lines.
+export function WrittenWork({ item }: { item: InboxItem }) {
+  const rows = item.written ?? [];
+  if (rows.length === 0) return null;
+  return (
+    <div className="written-part" data-written>
+      <Section id={`inbox.written.${item.id}`} title="Written" extra={rows.length} open={false}>
+        {rows.map((w, n) => (
+          <Section key={n} id={`inbox.written.${item.id}.${n}`} title={w.title} extra={`lines ${w.from} to ${w.to}`}>
+            <code className="file-link" role="button" title={w.file} onClick={() => openFile(w.file, item.cwd)}>{fileName(w.file)}</code>
+            <Md text={w.text} cwd={item.cwd} />
+          </Section>
+        ))}
+      </Section>
+      <ul className="small written-names">{rows.map((w, n) => <li key={n}>{w.title}</li>)}</ul>
+    </div>
+  );
+}
+// The questions a sent review note still waits for (bridge inbox.py review_waits): the note is held until they are
+// answered, and the card says so (the owner, 2026-11-29: "Vẫn giữ, hiện rõ là đang giữ").
+export const heldFor = (item: InboxItem, items: InboxItem[]) =>
+  item.kind === "result" && item.status === "answered" && !item.sendNow
+    ? reviewQuestions(item, items).filter((q) => isWaiting(q) && !q.withdrawn) : [];
+export function HeldNote({ item, items }: { item: InboxItem; items: InboxItem[] }) {
+  const qs = heldFor(item, items);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (qs.length === 0) return null;
+  async function now() {
+    setBusy(true);
+    try {
+      await sendHeld(item);
+    } catch (e) {
+      setError(String((e as { code?: string }).code ?? e));
+    }
+    setBusy(false);
+  }
+  return (
+    <div className="actions held-note" data-held>
+      <div className="small wait-fg">
+        <b>Note held</b>, not sent yet. It waits for your answer to
+        <ul>{qs.map((q) => <li key={q.id}>{q.title}</li>)}</ul>
+      </div>
+      <button disabled={busy} onClick={now}>Send now</button>
+      {error && <p className="bad small">{error}</p>}
+    </div>
   );
 }
 function SuggestionWork({ item }: { item: InboxItem }) {
@@ -625,6 +674,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
           <PcText run={item.commandId} cwd={item.cwd} />
         </Section>
       )}
+      <HeldNote item={item} items={items} />
       {(item.status === "answered" || item.status === "delivering") && item.waitReason && (
         <div className="actions">
           <p className="small">

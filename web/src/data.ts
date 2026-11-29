@@ -71,6 +71,9 @@ export type InboxItem = {
   // a result's per file lines (bridge inbox.py clean_changes; the owner's pick 2026-11-27 "A: per file lines")
   // quote: the exact changed text of the file, checked by the bridge to be in it (the owner, 2026-11-28)
   changes?: { file: string; changed: string; check: string; quote?: string }[];
+  // the parts the session wrote, text read from the file by the bridge (inbox.py clean_written; the owner, 2026-11-29)
+  written?: { title: string; file: string; from: number; to: number; text: string }[];
+  sendNow?: boolean; // the owner's Send now: this answer goes without waiting for its review's other questions
   // a result's Result section (bridge inbox.py clean_result_report; the owner's report layout, 2026-11-28): the session's
   // parts, and the header the bridge measured from the run (runId, startedAt, seconds, at)
   report?: ResultReport;
@@ -549,6 +552,9 @@ export const forceAnswer = async (item: InboxItem) => {
   if (item.commandId) await forceMessage(item.commandId);
   await updateDoc(doc(db, "inbox", item.id), { force: true });
 };
+
+// Send now on a held review note (the owner, 2026-11-29: "Vẫn giữ, hiện rõ là đang giữ"): the bridge stops holding it.
+export const sendHeld = (item: InboxItem) => updateDoc(doc(db, "inbox", item.id), { sendNow: true });
 
 // "Check now" on a session page: one command, one write back from the bridge. Nothing is written until a tap.
 export const checkSession = (machine: string, sessionId: string) => {

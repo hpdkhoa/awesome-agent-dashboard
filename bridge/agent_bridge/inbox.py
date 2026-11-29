@@ -41,7 +41,7 @@ from datetime import datetime, timedelta, timezone
 
 from .aggregate import work_type_of
 from .boardrules import check_board
-from .redact import redact
+from .redact import mask, redact
 from .filelinks import refuse_dead_links
 from .planfrom import check_parts
 
@@ -703,6 +703,60 @@ def clean_changes(changes: list[dict] | None) -> list[dict]:
     return out
 
 
+# The Written section on a review card (the owner, 2026-11-29: pick "A: mục Written mở sẵn, trên cùng", note "default is
+# closed"; "the result of the step still hidden and no point out to me what has written so I can look at it"): the session
+# names each part it wrote (title, file, first and last line) and the bridge reads the text from the file, so the card
+# always holds the writing itself. A result that changes a file of WRITTEN_KINDS and names no part of it is refused.
+WRITTEN_KINDS = (".md", ".txt")
+WRITTEN_MAX = 20000  # characters per result, all parts together (a card keeps 20 versions); over it is refused, never cut
+
+
+def missing_written(changes: list[dict] | None, written: list[dict] | None) -> list[str]:
+    """The writing files in changes with no written part. A file that no longer exists needs none."""
+    have = {str(w.get("file") or "") for w in written or [] if isinstance(w, dict)}
+    out = []
+    for c in changes or []:
+        f = str(c.get("file") or "") if isinstance(c, dict) else ""
+        if f.lower().endswith(WRITTEN_KINDS) and f not in have and file_text(f) is not None:
+            out.append(f)
+    return out
+
+
+def clean_written(written: list[dict] | None, changes: list[dict] | None = None) -> list[dict]:
+    """A result's written parts: {title, file, from, to} in, {title, file, from, to, text} out; text is the file's own
+    lines from..to (1 based, both included) as they are now, read here, never typed by the session. Raises ValueError."""
+    files = {str(c.get("file") or "") for c in changes or [] if isinstance(c, dict)}
+    out, total = [], 0
+    for n, w in enumerate(written or []):
+        if not isinstance(w, dict):
+            raise ValueError(f"written[{n}] must be {{title, file, from, to}}.")
+        title, f = (" ".join(str(w.get(k) or "").split()) for k in ("title", "file"))
+        if not title or not f:
+            raise ValueError(f"written[{n}] needs title (the name of the part) and file (full path).")
+        if len(title) > 120:
+            raise ValueError(f"written[{n}] title has {len(title)} characters, over 120.")
+        if f not in files:
+            raise ValueError(f"written[{n}]: {f} has no changes row.")
+        a, b = w.get("from"), w.get("to")
+        if type(a) is not int or type(b) is not int or not 1 <= a <= b:
+            raise ValueError(f"written[{n}] needs from and to, the first and last line numbers of the part (from 1).")
+        body = file_text(f)
+        if body is None:
+            raise ValueError(f"written[{n}]: {f} is missing or not a text file.")
+        lines = norm_text(body).removesuffix("\n").split("\n")
+        if b > len(lines):
+            raise ValueError(f"written[{n}]: {f} has {len(lines)} lines, to is {b}.")
+        text = "\n".join(lines[a - 1:b])
+        if not text.strip():
+            raise ValueError(f"written[{n}]: lines {a} to {b} of {f} are empty.")
+        total += len(text)
+        out.append({"title": redact(title, 120), "file": redact(f, 300), "from": a, "to": b, "text": mask(text)})
+    if total > WRITTEN_MAX:
+        raise ValueError(f"written holds {total} characters, over {WRITTEN_MAX}: post the parts over it in another "
+                         "result (no step, its own title).")
+    return out
+
+
 # The Result report on a review card (the owner, 2026-11-28: pick "New Result field" with the "Dashboard Card / Report
 # Layout": Status, Run, Time; 1 Bottom Line; 2 Deliverables & Changes Made; 3 Decisions & Assumptions Made by Agent;
 # 4 Exceptions & Items for Your Review; 5 Next Scheduled Action; then "Add Failed", "Item + fix", "Layout order,
@@ -762,7 +816,7 @@ def review_waits(rows: list[dict], item: dict) -> bool:
     """True while a question of the item's review is still open: the answers of a review go to the session once, all
     together (the owner, 2026-11-28: "not like current 2 messages and send two times when I answered each")."""
     rid = item.get("reviewId") or (item.get("id") if item.get("kind") == "result" else "")
-    if not rid:
+    if not rid or item.get("sendNow"):  # the owner's Send now on a held note (2026-11-29: "Vẫn giữ, hiện rõ là đang giữ")
         return False
     return any(q.get("status") == "open" and not q.get("withdrawn") for q in review_questions(rows, rid)
                if q.get("id") != item.get("id"))
@@ -1272,7 +1326,8 @@ class Inbox:
 
     def result(self, title: str, text: str, files: list[str] | None = None, plan_id: str = "", step_id: str = "",
                edit_of: str = "", extra: dict | None = None, changes: list[dict] | None = None,
-               report: bool = False, result_report: dict | None = None) -> tuple[str, int]:
+               report: bool = False, result_report: dict | None = None,
+               written: list[dict] | None = None) -> tuple[str, int]:
         """F12, one result per item, later ones edit it (plan bf73af63; the owner's picks 2026-11-19 "Start F12, build
         now", "Same plan step"). The item is the plan step: a result on a step edits that step's newest result (any
         session, so a handoff keeps one card); a result with no step edits edit_of when given, else it is a new card.
@@ -1299,6 +1354,7 @@ class Inbox:
         ch = clean_changes(changes)
         files = list(dict.fromkeys([*(files or []), *(c["file"] for c in ch)]))
         ex["changes"] = ch
+        ex["written"] = clean_written(written, changes)
         if result_report is not None:
             # the header is the bridge's, measured from the dashboard run (Run, Time, Timestamp), never typed
             rr, run = clean_result_report(result_report), self.running_command() or {}
@@ -1318,11 +1374,12 @@ class Inbox:
             # thay đổi với s3p cả": the done report after inbox_result replaced the samples with the report lines)
             text = f"{old.get('text') or ''}\n\nStep report:\n{text}"
             ex["changes"] = list(old.get("changes") or [])
+            ex["written"] = list(old.get("written") or [])
             if old.get("report"):
                 ex["report"] = old["report"]
             files = list(dict.fromkeys([*(old.get("files") or []), *files]))
         at = now_iso()
-        keep = ("title", "text", "files", "changes", "report", "status", "answer", "sessionId", "deliveredAt",
+        keep = ("title", "text", "files", "changes", "written", "report", "status", "answer", "sessionId", "deliveredAt",
                 "deliveredVia")
         versions = list(old.get("versions") or []) + [
             {**{k: old.get(k) for k in keep}, "at": old.get("editedAt") or old.get("createdAt"), "n": int(old.get("version") or 1)}]
@@ -1331,7 +1388,7 @@ class Inbox:
         self.store.update(f"inbox/{old['id']}", {
             **ex, "title": redact(title, 200), "text": redact(text, 4000), "files": [redact(f, 300) for f in files or []],
             "status": "open", "answer": None, "deliveredAt": None, "deliveredVia": None, "commandId": None, "waitReason": None,
-            "error": None, "sessionId": self.session_id, "machine": self.machine, "cwd": self.cwd, "editedAt": at,
+            "sendNow": False, "error": None, "sessionId": self.session_id, "machine": self.machine, "cwd": self.cwd, "editedAt": at,
             "version": n, "versions": versions[-20:]})
         if plan_id:
             self.store.update(f"plans/{plan_id}", {"updatedAt": at})
@@ -2153,7 +2210,8 @@ def server():
 
     @mcp.tool()
     async def inbox_result(title: str, summary: str, files: list[str] | None = None, step: str = "", plan_id: str = "",
-                           edit_of: str = "", changes: list[dict] | None = None, report: dict | None = None) -> str:
+                           edit_of: str = "", changes: list[dict] | None = None, report: dict | None = None,
+                           written: list[dict] | None = None) -> str:
         """Post a result for the owner to review. Does not wait. summary: the work itself, shown in full as Done on the
         card: what was done, what was not, the numbers (never a reword of the question or a summary of the chat; the
         owner, 2026-11-27: "the inbox must always show what has been done and need to review").
@@ -2163,6 +2221,11 @@ def server():
         two lines under the file's link and the quote in its folded Quote section, one folded part per file, sorted
         by file (the owner, 2026-11-28). The bridge refuses a quote not found in the file, and a text file with no
         quote; an image, a binary or a deleted file takes no quote.
+        written: the Written section, the first on the card (the owner, 2026-11-29): one row per part you wrote (a
+        story, a chapter, a document section), {"title": its name, "file": full path, "from": first line, "to": last
+        line}; the bridge reads the text from the file and shows it whole. Name every part the step was to write, also
+        one an earlier version of the file already held: the owner reviews the writing itself, not the diff. Required
+        for each .md or .txt file in changes; a part's file needs its changes row; 20000 characters per result.
         report (required): the Result section, the owner's report layout (2026-11-28): {"status": "Completed" |
         "Needs Your Input" | "Failed", "bottom_line": 1 to 2 plain sentences (what was done, the end result, whether
         anything needs the owner), "created": [file, draft, record or PR], "updated": [what was modified + count],
@@ -2193,9 +2256,15 @@ def server():
                     "\"changed\": one short line, \"check\": one short line, \"quote\": the exact changed text}] "
                     "(a list beside files; reload the tool list "
                     "if your copy of inbox_result has no changes field); missing: " + ", ".join(missing))
+        unwritten = missing_written(changes, written)
+        if unwritten:
+            return ("Not posted: every .md or .txt file in changes needs its written parts, so the owner reads the "
+                    "writing on the card; send written=[{\"title\": name of the part, \"file\": full path, \"from\": first "
+                    "line, \"to\": last line}] (reload the tool list if your copy of inbox_result has no written field); "
+                    "missing: " + ", ".join(unwritten))
         try:
             item_id, n = await asyncio.to_thread(inbox.result, title, summary, files, plan_id, step, edit_of, None, changes,
-                                                 False, report)
+                                                 False, report, written)
         except ValueError as e:
             return f"Not posted: {e}"
         replies = await asyncio.to_thread(inbox.other_replies, item_id)

@@ -13,6 +13,13 @@ PATTERNS = [
 ]
 
 
+def mask(text: str) -> str:
+    """Secrets replaced by [redacted]; nothing cut, every other character as it is."""
+    for p in PATTERNS:
+        text = p.sub("[redacted]", text)
+    return text
+
+
 def redact(text: str, limit: int) -> str:
     """Secrets replaced by [redacted], then cut to limit characters."""
     for p in PATTERNS:

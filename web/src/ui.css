@@ -338,6 +338,9 @@ span[data-state], b[data-state], p[data-state], .board-feat[data-state] .board-k
 .rchip[data-chip="sent"] { background: #6cc4d9; } .rchip[data-chip="need"] { background: #e8a23c; }
 .rchip[data-chip="none"] { background: color-mix(in srgb, var(--c-grey) 50%, var(--card)); color: var(--fg); }
 .report-questions { margin: 0.25rem 0 0.5rem; }
+.written-part > .sec { background: color-mix(in srgb, var(--c-green) 14%, var(--card)); }
+.written-part > .sec.open + .written-names { display: none; }
+.held-note ul { margin: 0.25rem 0; }
 .quote-part > .sec { background: color-mix(in srgb, #4f8fd6 10%, var(--card)); }
 .qfile { padding: 0 0.5rem; border-radius: 6px; background: color-mix(in srgb, #4f8fd6 45%, var(--card)); color: var(--fg); }
 .quote-text .ck-k { color: #ff7b72; } .quote-text .ck-s { color: #a5d6ff; } .quote-text .ck-f { color: #d2a8ff; }
