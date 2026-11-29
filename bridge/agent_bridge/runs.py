@@ -726,7 +726,7 @@ class Runs:
         else:
             new = {"action": "message", "sessionId": old.get("sessionId", ""), "cwd": old.get("cwd") or old.get("folder", ""),
                    "prompt": prompt if prompt.startswith(CONTINUE_NOTE) else CONTINUE_NOTE + prompt,
-                   **{k: old[k] for k in ("kind", "planId", "stepId", "inboxId", "inboxIds", "ownerText", "generate", "planCheck",
+                   **{k: old[k] for k in ("kind", "planId", "stepId", "answerStep", "parentIds", "inboxId", "inboxIds", "ownerText", "generate", "planCheck",
                                           "phaseOrder", "chain") if k in old}}
         self.store.put_many({f"commands/{nid}": {"id": nid, "machine": self.machine, "status": "new",
                                                  "createdAt": now_iso(), "continueOf": target, **new}})

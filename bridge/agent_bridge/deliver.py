@@ -21,7 +21,8 @@ import shutil
 import uuid
 from datetime import datetime, timezone
 
-from .inbox import answer_text, ask_back_text, is_polling, now_iso, open_ask, review_waits
+from .inbox import (answer_text, ask_back_text, is_polling, now_iso, open_ask, parent_note, parents_of, review_waits,
+                    settle_review)
 from .snapshot import take as take_snapshot
 from .stepgate import gate_for_result
 
@@ -72,6 +73,7 @@ def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = N
             if gate is not item:
                 store.update(f"inbox/{gate['id']}", {"status": "answered", "answer": {**(item.get("answer") or {}), "via": item["id"]}})
                 store.update(f"inbox/{item['id']}", {"status": "closed", "deliveredAt": now_iso(), "gateAnswered": gate["id"]})
+                settle_review(store, item)
             cid = uuid.uuid4().hex[:20]
             store.put_many({f"commands/{cid}": {"id": cid, "action": "step_gate", "machine": machine, "inboxId": gate["id"],
                                                 "planId": gate.get("planId", ""), "stepId": gate.get("stepId", ""),
@@ -81,6 +83,11 @@ def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = N
             continue
         if item.get("kind") == "approval":
             continue  # approvals are only ever answered live, inside the waiting run
+        if item.get("machine") == machine:
+            verdict = settle_review(store, item)  # a bare ok / approved / cancel: status only, also while questions wait
+            if verdict:
+                log.append(f"{item['id']}: review {verdict}, status only")
+                continue
         if (item.get("reviewId") or item.get("kind") == "result") and review_waits(
                 rows if rows is not None else store.where("inbox", "reviewId", item.get("reviewId") or item["id"]), item):
             continue  # a review's answers go once, all together, when its last question is answered (2026-11-28)
@@ -113,6 +120,9 @@ def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = N
         items.sort(key=lambda i: ((i.get("answer") or {}).get("at") or "", i.get("batchIndex", 0)))
         ids = [i["id"] for i in items]
         texts = [answer_text(i, store) for i in items]
+        parents = parents_of(items)
+        if parents:
+            texts.append(parent_note(parents))
         sep = "\n\n"
         head = (f"The owner answered {len(items)} items; all their answers come together in this message.{sep}"
                 if len(items) > 1 else "")
@@ -121,7 +131,7 @@ def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = N
             "id": cid, "action": "message", "machine": machine, "sessionId": sid, "cwd": items[0].get("cwd", ""),
             "prompt": head + sep.join(texts), "inboxId": ids[0], "inboxIds": ids,
             "force": any(bool(i.get("force")) for i in items), "status": "new", "createdAt": now_iso(),
-            **answer_place(items[0]),
+            **answer_place(items[0]), **({"parentIds": parents} if parents else {}),
         }})
         for i in ids:
             store.update(f"inbox/{i}", {"status": "delivering", "commandId": cid, "lastTryAt": now_iso(), "error": None})

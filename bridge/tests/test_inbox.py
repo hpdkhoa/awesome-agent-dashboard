@@ -660,7 +660,7 @@ def test_review_questions_sit_in_the_review_and_their_answers_go_once():
     assert all(store.get(f"inbox/{q}")["reviewId"] == rid for q in (q1, q2, q3))
     beat(store, "s1", 10)
     owner_answers(store, q1, "A")
-    owner_answers(store, rid, "", "ok")
+    owner_answers(store, rid, "", "my note")  # a bare ok is status only (test_parent.py)
     assert deliver(store, "PC", "claude") == []  # q2, q3 still open: nothing goes yet
     owner_answers(store, q2, "B")
     owner_answers(store, q3, "A")

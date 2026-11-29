@@ -32,6 +32,10 @@ const STATUS = {
   closed: "closed",
 };
 
+// a review closed by the owner's bare ok / approved / cancel shows that status (the owner, 2026-11-29)
+export const statusText = (i: InboxItem) =>
+  i.kind === "result" && i.status === "closed" && i.verdict ? i.verdict : STATUS[i.status];
+
 export const isWaiting = (i: InboxItem) => i.status === "open";
 
 // A question asked on a review (inbox_ask review=<result id>) is listed inside that review card, not as its own inbox
@@ -81,7 +85,7 @@ export function InboxList({ items, picked, onPick }: { items: InboxItem[]; picke
                 <span className="muted small"> · {reviewQuestions(i, items).filter(isWaiting).length} of {reviewQuestions(i, items).length} questions waiting</span>
               )}</div>
             <div className="muted small">
-              {KIND[i.kind]} · {i.workType} · {ago(i.editedAt ?? i.createdAt)} · {i.withdrawn ? "withdrawn by the session" : STATUS[i.status]}
+              {KIND[i.kind]} · {i.workType} · {ago(i.editedAt ?? i.createdAt)} · {i.withdrawn ? "withdrawn by the session" : statusText(i)}
               {(i.version ?? 1) > 1 && <span className="tag" data-edited>edited v{i.version}</span>}
             </div>
           </div>
@@ -503,7 +507,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
       {/* phone: the questions come first, right under the title (the owner's pick "Full screen, Back to list") */}
       {phone && questions}
       <p className="meta">
-        {KIND[item.kind]} · {item.workType} · {item.machine} · {ago(item.createdAt)} · {item.withdrawn ? "withdrawn by the session" : STATUS[item.status]}
+        {KIND[item.kind]} · {item.workType} · {item.machine} · {ago(item.createdAt)} · {item.withdrawn ? "withdrawn by the session" : statusText(item)}
         {(item.version ?? 1) > 1 && item.editedAt && <> · edited v{item.version} {ago(item.editedAt)}</>}
         <br />
         from session: {session?.title ?? item.sessionId}

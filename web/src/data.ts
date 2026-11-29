@@ -79,6 +79,7 @@ export type InboxItem = {
   report?: ResultReport;
   reviewId?: string; // a question asked on this result: listed inside the review card, answered and sent once
   status: "open" | "answered" | "delivering" | "delivered" | "closed";
+  verdict?: "done" | "failed" | null; // the owner's bare ok / approved / cancel on a review: status only, no run (2026-11-29)
   createdAt: string;
   answer: { choice: string; text: string; at: string } | null;
   deliveredAt?: string;

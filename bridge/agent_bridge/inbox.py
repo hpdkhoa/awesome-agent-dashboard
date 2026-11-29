@@ -822,6 +822,57 @@ def review_waits(rows: list[dict], item: dict) -> bool:
                if q.get("id") != item.get("id"))
 
 
+# The owner, 2026-11-29: "I expected to only update the current review message"; "build the fix and use a parent id to
+# control and resend only parent". The parent of an answer is its review (the result it was asked on, or the result
+# itself); an answer's run carries parentIds, and a result posted by that run updates the parent, never a new card.
+def parent_of(item: dict) -> str:
+    return str(item.get("reviewId") or (item.get("id") if item.get("kind") == "result" else "") or "")
+
+
+def parents_of(items: list[dict]) -> list[str]:
+    return list(dict.fromkeys(p for p in map(parent_of, items) if p))
+
+
+def parent_note(ids: list[str]) -> str:
+    """What the session is told with the answers: which review to update."""
+    if not ids:
+        return ""
+    if len(ids) == 1:
+        return (f'Parent review: {ids[0]}. When you post the outcome, update this review with '
+                f'inbox_result(edit_of="{ids[0]}", ...); never post a second one for it. new=true only for separate work.')
+    return ("Parent reviews: " + ", ".join(ids) + ". When you post an outcome, update its own review with "
+            "inbox_result(edit_of=<that id>, ...); never post a second one for it. new=true only for separate work.")
+
+
+# The owner, 2026-11-29: "when I say ok or approved or cancel then the review is failed or done, which must not treat as
+# LLM call, only need to change the status". Only the bare word counts: "ok, commit and push" is work and goes to the
+# session.
+SAYS_DONE = re.compile(r"^\s*(ok(ay)?|approved?)[\s.!]*$", re.I)
+SAYS_FAILED = re.compile(r"^\s*cancel(l?ed)?[\s.!]*$", re.I)
+
+
+def review_verdict(item: dict) -> str:
+    """"done" or "failed" when the owner's answer on a review is only ok / approved / cancel, else ""."""
+    if item.get("kind") != "result":
+        return ""
+    a = item.get("answer") or {}
+    choice, text = str(a.get("choice") or ""), str(a.get("text") or "").strip()
+    if choice not in ("", "Approve", "Reviewed, see note"):  # the review card's own buttons (web/src/Inbox.tsx)
+        return ""
+    if SAYS_FAILED.match(text):
+        return "failed"
+    return "done" if SAYS_DONE.match(text) or (choice == "Approve" and not text) else ""
+
+
+def settle_review(store, item: dict) -> str:
+    """Closes a review on the owner's bare word, status only: no message, no run. Returns the verdict, "" when none."""
+    v = review_verdict(item)
+    if v:
+        store.update(f"inbox/{item['id']}", {"status": "closed", "verdict": v, "deliveredAt": now_iso(),
+                                             "waitReason": None, "error": None})
+    return v
+
+
 class Inbox:
     """Inbox operations on any store with get, update, put_many and where (Firestore, or a fake in tests)."""
 
@@ -837,6 +888,8 @@ class Inbox:
         # running (a turn, a background job keeping the process alive) gets its answers as a message after the run
         # (2026-11-22: an answer stayed "answered" for hours while the session's process stayed up without polling)
         self.waiting: dict[str, int] = {}
+        # the reviews whose answers this session took live (parent_of): its next result updates them
+        self.parents: list[str] = []
 
     def open_plan(self) -> dict | None:
         """This session's plan: the newest, open or closed. Closed is only a label the owner sets on the page; it never
@@ -1327,14 +1380,40 @@ class Inbox:
     def result(self, title: str, text: str, files: list[str] | None = None, plan_id: str = "", step_id: str = "",
                edit_of: str = "", extra: dict | None = None, changes: list[dict] | None = None,
                report: bool = False, result_report: dict | None = None,
-               written: list[dict] | None = None) -> tuple[str, int]:
+               written: list[dict] | None = None, new: bool = False) -> tuple[str, int]:
         """F12, one result per item, later ones edit it (plan bf73af63; the owner's picks 2026-11-19 "Start F12, build
         now", "Same plan step"). The item is the plan step: a result on a step edits that step's newest result (any
         session, so a handoff keeps one card); a result with no step edits edit_of when given, else it is a new card.
         The edit keeps the earlier title, text, files, status and answer as a version, opens the card again for review
-        and pushes it as edited. plan_id / step_id default to the dashboard run's step. Returns (item id, version)."""
-        if not (plan_id and step_id):
-            c = self.running_command() or {}
+        and pushes it as edited. plan_id / step_id default to the dashboard run's step. Returns (item id, version).
+
+        A result with no step and no edit_of, posted after the owner answered a review, updates that review (its
+        parent; the owner, 2026-11-29: "use a parent id to control and resend only parent"). new: separate work, its
+        own card. Several parents and none named: refused, so no wrong card is overwritten."""
+        if new and (edit_of or step_id):
+            raise ValueError("new=true is a separate card: leave edit_of and step out.")
+        c = self.running_command() or {}
+        by_parent = False
+        # a named step, or a step run's own step, keeps F12's rule
+        if not (new or edit_of or step_id or (c.get("stepId") and plan_id in ("", c.get("planId")))):
+            parents = []
+            for p in dict.fromkeys([*(c.get("parentIds") or []), *self.parents]):
+                r = self.store.get(f"inbox/{p}") or {}
+                if r.get("kind") == "result" and (not plan_id or r.get("planId") == plan_id):
+                    parents.append(p)
+            if len(parents) > 1:
+                raise ValueError("The owner answered several reviews: name the one this updates with edit_of ("
+                                 + ", ".join(parents) + "), or new=true for separate work.")
+            if parents:
+                edit_of, by_parent = parents[0], True
+            elif c.get("answerStep") and plan_id in ("", c.get("planId")):
+                # an answer on a step's plain question: that step's card is the one to update
+                steps = {(self.store.get(f"inbox/{i}") or {}).get("stepId") or "" for i in c.get("inboxIds") or []}
+                if steps <= {c["answerStep"]}:
+                    plan_id, step_id = str(c.get("planId") or ""), str(c["answerStep"])
+        if new:
+            plan_id = plan_id or str(c.get("planId") or "")
+        elif not by_parent and not (plan_id and step_id):  # a parent keeps its own plan and step
             plan_id = plan_id or str(c.get("planId") or "")
             step_id = step_id or (str(c.get("stepId") or "") if c.get("planId") == plan_id else "")
         if step_id and not plan_id:
@@ -1344,7 +1423,7 @@ class Inbox:
             old = self.store.get(f"inbox/{edit_of}")
             if not old or old.get("kind") != "result":
                 raise ValueError(f"No result {edit_of} to edit.")
-        elif plan_id and step_id:
+        elif plan_id and step_id and not new:
             same = [i for i in self.store.where("inbox", "planId", plan_id)
                     if i.get("kind") == "result" and i.get("stepId") == step_id]
             old = max(same, key=lambda i: i.get("editedAt") or i.get("createdAt", ""), default=None)
@@ -1379,7 +1458,7 @@ class Inbox:
                 ex["report"] = old["report"]
             files = list(dict.fromkeys([*(old.get("files") or []), *files]))
         at = now_iso()
-        keep = ("title", "text", "files", "changes", "written", "report", "status", "answer", "sessionId", "deliveredAt",
+        keep = ("title", "text", "files", "changes", "written", "report", "status", "verdict", "answer", "sessionId", "deliveredAt",
                 "deliveredVia")
         versions = list(old.get("versions") or []) + [
             {**{k: old.get(k) for k in keep}, "at": old.get("editedAt") or old.get("createdAt"), "n": int(old.get("version") or 1)}]
@@ -1387,7 +1466,7 @@ class Inbox:
         ex.pop("route", None)
         self.store.update(f"inbox/{old['id']}", {
             **ex, "title": redact(title, 200), "text": redact(text, 4000), "files": [redact(f, 300) for f in files or []],
-            "status": "open", "answer": None, "deliveredAt": None, "deliveredVia": None, "commandId": None, "waitReason": None,
+            "status": "open", "verdict": None, "answer": None, "deliveredAt": None, "deliveredVia": None, "commandId": None, "waitReason": None,
             "sendNow": False, "error": None, "sessionId": self.session_id, "machine": self.machine, "cwd": self.cwd, "editedAt": at,
             "version": n, "versions": versions[-20:]})
         if plan_id:
@@ -1534,6 +1613,12 @@ class Inbox:
         item = self.store.get(f"inbox/{item_id}")
         if not item or item.get("status") != "answered":
             return None
+        if review_verdict(item):
+            # the bridge settles it (deliver.py: a step's open gate question first), never a message to the session
+            return None
+        p = parent_of(item)
+        if p and p not in self.parents:
+            self.parents.append(p)
         try:  # the decision's pictures as they are at the answer (snapshot.py); never blocks the answer
             from .snapshot import take
 
@@ -1545,13 +1630,15 @@ class Inbox:
 
     def other_replies(self, skip: str = "") -> list[str]:
         """Answers to this session's other items, so a live session picks them up on any inbox call."""
-        out = []
+        out, taken = [], []
         for item in self.store.where("inbox", "sessionId", self.session_id):
             if item.get("id") != skip and item.get("status") == "answered":
                 text = self.take_answer(item["id"])
                 if text:
                     out.append(text)
-        return out
+                    taken.append(item)
+        note = parent_note(parents_of(taken))
+        return out + ([note] if note else [])
 
 
 def approval_reply(item: dict | None, tool_input: dict) -> str:
@@ -1779,8 +1866,12 @@ def server():
             items = [await asyncio.to_thread(inbox.store.get, f"inbox/{i}") or {} for i in ids]
             if all(x.get("status") == "answered" or x.get("withdrawn") for x in items) and any(x.get("status") == "answered" for x in items):
                 texts = [t for i in ids if (t := await asyncio.to_thread(inbox.take_answer, i))]
-                extra = await asyncio.to_thread(inbox.other_replies, item_id)
-                return "\n".join([*texts, *extra])
+                if texts:
+                    note = parent_note(parents_of(items))
+                    extra = await asyncio.to_thread(inbox.other_replies, item_id)
+                    return "\n".join([*texts, *([note] if note else []), *extra])
+            if items[0].get("kind") == "result" and items[0].get("verdict"):
+                return f"The owner closed review {item_id} as {items[0]['verdict']}: nothing to do."
             step += 1
             try:
                 await ctx.report_progress(step, None, "waiting for the owner's answer")
@@ -2211,7 +2302,7 @@ def server():
     @mcp.tool()
     async def inbox_result(title: str, summary: str, files: list[str] | None = None, step: str = "", plan_id: str = "",
                            edit_of: str = "", changes: list[dict] | None = None, report: dict | None = None,
-                           written: list[dict] | None = None) -> str:
+                           written: list[dict] | None = None, new: bool = False) -> str:
         """Post a result for the owner to review. Does not wait. summary: the work itself, shown in full as Done on the
         card: what was done, what was not, the numbers (never a reword of the question or a summary of the chat; the
         owner, 2026-11-27: "the inbox must always show what has been done and need to review").
@@ -2238,7 +2329,8 @@ def server():
         need to review so I can check via the file link").
         One result per item (F12): a result on a plan step (step, default: this dashboard run's step) edits that step's
         result, which keeps the earlier text as a version and opens again for review. No step: edit_of=<result id>
-        edits that result; else a new one."""
+        edits that result. Neither, after the owner answered a review: that review (its parent) is updated, never a
+        second one; new=true only for separate work that needs its own card."""
         if not report:
             return ("Not posted: send report={status, bottom_line, created, updated, sent, decisions, skipped, next} "
                     "(the Result section; reload the tool list if your copy of inbox_result has no report field).")
@@ -2264,7 +2356,7 @@ def server():
                     "missing: " + ", ".join(unwritten))
         try:
             item_id, n = await asyncio.to_thread(inbox.result, title, summary, files, plan_id, step, edit_of, None, changes,
-                                                 False, report, written)
+                                                 False, report, written, new)
         except ValueError as e:
             return f"Not posted: {e}"
         replies = await asyncio.to_thread(inbox.other_replies, item_id)
