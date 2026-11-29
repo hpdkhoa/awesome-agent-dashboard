@@ -54,6 +54,7 @@ describe("held review note", () => {
     const list = renderToStaticMarkup(createElement(InboxList, { items: [c, q, open], onPick: () => undefined }));
     expect(list.indexOf("Other question")).toBeLessThan(list.indexOf("failed")); // the cancelled one is below
     expect(list.match(/dot wait/g)).toHaveLength(1); // only the other question waits
+    expect(list).not.toContain("questions waiting");
   });
   it("re-reads a Show more copy only when its row left the live list", () => {
     expect(leftLive(["a", "b", "c"], [{ id: "b" }], [{ id: "a" }, { id: "b" }])).toEqual(["a"]);

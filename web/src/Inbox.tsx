@@ -82,7 +82,7 @@ export function InboxList({ items, picked, onPick }: { items: InboxItem[]; picke
           <span className={rowWaits(i) ? "dot wait" : "dot"} />
           <div className="grow">
             <div className="title"><KindTag item={i} /><Topic item={i} />{size(i).length > 1 ? `${size(i).length} questions: ` : ""}{i.title}
-              {reviewQuestions(i, items).length > 0 && (
+              {reviewQuestions(i, items).length > 0 && !cancelPending(i) && (
                 <span className="muted small"> · {reviewQuestions(i, items).filter(isWaiting).length} of {reviewQuestions(i, items).length} questions waiting</span>
               )}</div>
             <div className="muted small">
@@ -147,7 +147,7 @@ export function ResultReportView({ item, items }: { item: InboxItem; items: Inbo
   const r = item.report;
   if (!r) return null;
   const qs = reviewQuestions(item, items);
-  const waiting = qs.filter(isWaiting).length;
+  const waiting = cancelPending(item) ? 0 : qs.filter(isWaiting).length;
   const status = reportStatus(r, waiting);
   // one entry per batch, in the order asked
   const batches: InboxItem[][] = [];
