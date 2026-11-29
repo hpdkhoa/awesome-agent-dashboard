@@ -311,7 +311,7 @@ def main(argv: list[str] | None = None) -> None:
                 mirror = Mirror(store, backup)
                 if runs is not None:  # F8: claims on the control plane every box shares
                     from .claims import Claims
-                    runs.claims = Claims(backup, store, cfg.machine)
+                    runs.claims = Claims(backup, store, cfg.machine, former=runs.former)
                 registry = Registry(backup, cfg.machine, cfg.files_url, "local")
         else:
             try:

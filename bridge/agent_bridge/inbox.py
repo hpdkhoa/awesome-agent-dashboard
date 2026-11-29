@@ -1978,7 +1978,10 @@ def server():
             from .claims import Claims
             from .store import is_firestore
             control = store if is_firestore(store) else Firestore(Session(cfg))
-            claims_box.append(Claims(control, store, cfg.machine))
+            from .config import data_dir
+            from .identity import load_names
+
+            claims_box.append(Claims(control, store, cfg.machine, former=load_names(data_dir())))
         return claims_box[0]
 
     @mcp.tool()

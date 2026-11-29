@@ -113,3 +113,28 @@ def test_a_dead_box_claim_expires_after_two_missed_heartbeats(tmp_path):
     control.docs.pop("bridges/BOX-B", None)
     ok, held = a.take("step", "sa", "r3", plan_id="p1", step_id="F8")
     assert not ok  # BOX-B has no registry entry: never expires, the page's Release frees it
+
+
+def test_a_renamed_box_keeps_the_claims_of_its_former_name(tmp_path):
+    from agent_bridge.identity import save_names, settle
+    from agent_bridge.localdb import LocalStore
+
+    control, local = Control(), LocalStore(tmp_path / "data.sqlite")
+    key = step_key("p", "x")
+    save_names(tmp_path, ["Old"])
+    Claims(control, local, "Old").take("step", "s", "r1", plan_id="p", step_id="x")
+    _, former = settle(local, "New", tmp_path, control)
+    assert Claims(control, FakeStore(), "Other").take("step", "s3", "r3", plan_id="p", step_id="x")[0] is False
+    new = Claims(control, local, "New", former=former)
+    ok, mine = new.take("step", "s", "r2", plan_id="p", step_id="x")  # the rerun of the step
+    assert ok and mine["machine"] == "New" and "tookOver" not in mine and control.get(f"claims/{key}")["runId"] == "r2"
+    new.release_run("r2", "s")
+    assert control.get(f"claims/{key}") is None and new.mine() == []
+    # released under the new name without a rerun
+    Claims(control, local, "Old").take("step", "s", "r4", plan_id="p", step_id="x")
+    settle(local, "New", tmp_path, control)
+    assert new.release_run("r4") == [key] and control.get(f"claims/{key}") is None
+    # another box registered under the former name now: its claim is its own
+    control.put_many({"bridges/Old": {"name": "Old"}})
+    Claims(control, FakeStore(), "Old").take("step", "s5", "r5", plan_id="p", step_id="x")
+    assert new.take("step", "s", "r6", plan_id="p", step_id="x")[0] is False and new.release(key) is False

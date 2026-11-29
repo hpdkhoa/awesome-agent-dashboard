@@ -56,8 +56,14 @@ def holder_text(c: dict) -> str:
 
 
 class Claims:
-    def __init__(self, control, local, machine: str, clock=time.time):
+    def __init__(self, control, local, machine: str, clock=time.time, former=()):
         self.fs, self.local, self.machine, self.clock = control, local, machine, clock  # control: Firestore
+        self.former = set(former) - {machine}  # this box's other names (identity.py): their claims are this box's own
+
+    def ours(self, machine: str) -> bool:
+        """This box's name, or one it had (the owner, 2026-11-30: "Fix it", a renamed box was refused its own step).
+        A former name another box is registered under now is that box's."""
+        return machine == self.machine or (machine in self.former and not self.fs.get(f"bridges/{machine}"))
 
     def dead(self, machine: str) -> float | None:
         """Seconds since the box's last registry heartbeat when that is over EXPIRE_SECONDS; None while it lives or when
@@ -88,7 +94,7 @@ class Claims:
                 "sessionId": session_id, "runId": run_id, "by": by, "at": now_iso()}
         if not self.fs.create(f"claims/{key}", mine):
             held = self.fs.get(f"claims/{key}") or {}
-            if held and held.get("machine") != self.machine:
+            if held and not self.ours(str(held.get("machine") or "")):
                 age = self.dead(held["machine"])
                 if age is None:
                     return False, held
@@ -102,7 +108,7 @@ class Claims:
     def release(self, key: str) -> bool:
         """Drops one claim of this box: on the control plane (only when this box holds it) and in the local copy."""
         held = self.fs.get(f"claims/{key}")
-        ok = bool(held) and held.get("machine") == self.machine
+        ok = bool(held) and self.ours(str(held.get("machine") or ""))
         if ok:
             self.fs.delete(f"claims/{key}")
         if self.local.get(f"{LOCAL}/{key}") is not None:
