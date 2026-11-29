@@ -59,7 +59,14 @@ def ask(inbox, question: str, title: str = "", options: list[dict] | None = None
                              "owner's inbox, so leave review out.")
         return COORDINATOR, [post(inbox, *q) for q in [first, *rest]]
     tie = {}
-    if review:
+    # the owner, 2026-11-29: "make the pass review= automatically": a follow-up question joins the parent review
+    if not review:
+        parents = [p for p in inbox.current_parents() if not (inbox.store.get(f"inbox/{p}") or {}).get("verdict")]
+        if len(parents) > 1:
+            raise ValueError("The owner answered several reviews: name the one this question belongs to with review= ("
+                             + ", ".join(parents) + '), or review="none" for a separate question.')
+        review = parents[0] if parents else ""
+    if review and review != "none":
         # listed inside the review card (the owner, 2026-11-28): only a result this session can see
         r = inbox.store.get(f"inbox/{review}")
         if not r or r.get("kind") != "result":

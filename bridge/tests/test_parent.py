@@ -127,3 +127,78 @@ def test_the_bare_word_applies_while_questions_wait_and_never_answers_them():
     owner_answers(store, q, "ok")  # a question is never a review: its answer still goes
     deliver(store, "PC", "claude")
     assert len(runs(store)) == 1 and runs(store)[0]["parentIds"] == [rid]
+
+
+def test_a_follow_up_question_joins_the_parent_by_itself():
+    store = FakeStore()
+    ib = make(store)
+    rid, _ = ib.result("r", "x")
+    owner_answers(store, rid, "Reviewed, see note", "change it")
+    deliver(store, "PC", "claude")
+    start(store)
+    _, (q,) = co.ask(ib, "Q?", "Follow up", OPTS, 0, route="scope")
+    _, batch = co.ask(ib, "Q?", "Second one", OPTS, 0, route="scope",
+                      more_questions=[{"question": "Third?", "title": "Third", "options": OPTS, "route": "scope"}])
+    assert all(store.get(f"inbox/{i}")["reviewId"] == rid for i in (q, *batch))
+    _, (own,) = co.ask(ib, "Q?", "Apart", OPTS, 0, route="scope", review="none")
+    assert "reviewId" not in store.get(f"inbox/{own}")
+
+
+def test_no_parent_or_a_closed_one_leaves_the_question_alone_and_several_need_a_name():
+    store = FakeStore()
+    ib = make(store)
+    _, (q,) = co.ask(ib, "Q?", "Alone", OPTS, 0, route="scope")
+    assert "reviewId" not in store.get(f"inbox/{q}")
+    a, _ = ib.result("a", "x")
+    b, _ = ib.result("b", "x")
+    ib.parents = [a, b]
+    with pytest.raises(ValueError, match="several reviews"):
+        co.ask(ib, "Q?", "Which", OPTS, 0, route="scope")
+    store.update(f"inbox/{a}", {"verdict": "done", "status": "closed"})
+    _, (q2,) = co.ask(ib, "Q?", "Left", OPTS, 0, route="scope")
+    assert store.get(f"inbox/{q2}")["reviewId"] == b
+
+
+def step_card(report=True):
+    import test_revise_gate as g
+    store, ib, pid = g.make()
+    if report:
+        ib.step_update(pid, "s1", "done", "built", report=g.REP)
+    else:
+        ib.step_update(pid, "s1", "now", "working")
+        ib.result("part", "half of it", plan_id=pid, step_id="s1")
+    (card,) = cards(store)
+    return store, pid, card["id"]
+
+
+def run_gate_commands(store):
+    from types import SimpleNamespace
+
+    from agent_bridge.runs import Runs
+    moved = []
+    fake = SimpleNamespace(store=store, machine="PC", push=None, chains=SimpleNamespace(after=moved.append))
+    for c in store.where("commands", "action", "step_gate"):
+        Runs._step_gate(fake, c)
+    return moved
+
+
+@pytest.mark.parametrize("state", ["checking", "done"])
+def test_cancel_on_a_full_step_review_fails_the_step_and_starts_no_run(state):
+    store, pid, rid = step_card()
+    store.update(f"planSteps/{pid}_s1", {"state": state})
+    owner_answers(store, rid, "Reviewed, see note", "cancel")
+    deliver(store, "PC", "claude")
+    moved = run_gate_commands(store)
+    step = store.get(f"planSteps/{pid}_s1")
+    assert step["state"] == "failed" and step["versions"][-1]["by"] == "owner"
+    assert store.get(f"inbox/{rid}")["verdict"] == "failed" and moved == [{"planId": pid}]
+    assert not [i for i in store.where("inbox", "planId", pid) if i.get("stepGate") and i["status"] == "open"]
+    assert runs(store) == [] and store.where("commands", "action", "step_gate") == []
+
+
+def test_cancel_on_a_partial_review_or_a_working_step_fails_only_the_review():
+    store, pid, rid = step_card(report=False)
+    owner_answers(store, rid, "Reviewed, see note", "cancel")
+    deliver(store, "PC", "claude")
+    assert store.where("commands", "action", "step_gate") == []
+    assert store.get(f"inbox/{rid}")["verdict"] == "failed" and store.get(f"planSteps/{pid}_s1")["state"] == "now"

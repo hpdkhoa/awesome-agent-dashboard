@@ -1377,13 +1377,19 @@ class Inbox:
             self.push.notify(f"{PUSH_TITLE[kind]}: {title}", body[:200] or title, f"/?item={item_id}", item_id)
         return item_id
 
+    def current_parents(self) -> list[str]:
+        """The reviews whose answers this session works on: the run's parentIds, then those taken live (parent_of)."""
+        ids = dict.fromkeys([*((self.running_command() or {}).get("parentIds") or []), *self.parents])
+        return [p for p in ids if (self.store.get(f"inbox/{p}") or {}).get("kind") == "result"]
+
     def result(self, title: str, text: str, files: list[str] | None = None, plan_id: str = "", step_id: str = "",
                edit_of: str = "", extra: dict | None = None, changes: list[dict] | None = None,
                report: bool = False, result_report: dict | None = None,
                written: list[dict] | None = None, new: bool = False) -> tuple[str, int]:
         """F12, one result per item, later ones edit it (plan bf73af63; the owner's picks 2026-11-19 "Start F12, build
         now", "Same plan step"). The item is the plan step: a result on a step edits that step's newest result (any
-        session, so a handoff keeps one card); a result with no step edits edit_of when given, else it is a new card.
+        session, so a handoff keeps one card); a result with no step edits edit_of when given, else the parent review of
+        the answers this session works on, else it is a new card.
         The edit keeps the earlier title, text, files, status and answer as a version, opens the card again for review
         and pushes it as edited. plan_id / step_id default to the dashboard run's step. Returns (item id, version).
 
@@ -1396,11 +1402,8 @@ class Inbox:
         by_parent = False
         # a named step, or a step run's own step, keeps F12's rule
         if not (new or edit_of or step_id or (c.get("stepId") and plan_id in ("", c.get("planId")))):
-            parents = []
-            for p in dict.fromkeys([*(c.get("parentIds") or []), *self.parents]):
-                r = self.store.get(f"inbox/{p}") or {}
-                if r.get("kind") == "result" and (not plan_id or r.get("planId") == plan_id):
-                    parents.append(p)
+            parents = [p for p in self.current_parents()
+                       if not plan_id or (self.store.get(f"inbox/{p}") or {}).get("planId") == plan_id]
             if len(parents) > 1:
                 raise ValueError("The owner answered several reviews: name the one this updates with edit_of ("
                                  + ", ".join(parents) + "), or new=true for separate work.")
@@ -1939,6 +1942,8 @@ def server():
         note) reach you once, when the last one is answered (the owner, 2026-11-28: "the question will listed inside
         the review/report if it is belong to this review, not like current 2 messages and send two times when I
         answered each"). Ask on a review only for what that result needs; never repeat the question in its report.
+        Left out after the owner answered a review: the question joins that review (its parent) by itself; after answers
+        on several reviews, name the one. review="none": a separate question, its own inbox message.
         """
         from . import coordinator as co
         try:

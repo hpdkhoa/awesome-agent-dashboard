@@ -112,6 +112,37 @@ def gate_for_result(store, item: dict) -> dict | None:
     return open_gate(store, item["planId"], item["stepId"])
 
 
+def full_step_review(store, item: dict) -> bool:
+    """The card is the review of the whole step: its done report is on it (stepVersion, inbox.py step_update) and the
+    step still stands as reported done (checking or done). A result posted while the step works is not."""
+    from .stepcheck import CHECKING
+
+    if item.get("kind") != "result" or not item.get("stepVersion") or not item.get("planId") or not item.get("stepId"):
+        return False
+    step = store.get(f"planSteps/{item['planId']}_{item['stepId']}") or {}
+    return step.get("state") in (CHECKING, "done")
+
+
+def cancel_step(store, item: dict, push=None) -> tuple[str, bool]:
+    """The owner's cancel on a full step review fails the step too (the owner, 2026-11-29: "fail the review, but if the
+    review is the full step review then fail the step too"). Its open gate question closes: nothing is left to check.
+    Returns (what happened, the step settled)."""
+    from .stepcheck import CHECKING, settle
+
+    iid, pid, sid = item["id"], item.get("planId", ""), item.get("stepId", "")
+    plan = store.get(f"plans/{pid}") or {}
+    if not plan or not full_step_review(store, item):
+        return f"{iid}: step {sid} is not waiting or done, only the review failed", False
+    path = f"planSteps/{pid}_{sid}"
+    if (store.get(path) or {}).get("state") != CHECKING:  # done: settle only moves a checking step
+        store.update(path, {"state": CHECKING})
+    settled = settle(store, {**plan, "id": pid}, sid, None, "- The owner cancelled the step's review", "owner", push)
+    gate = open_gate(store, pid, sid)
+    if gate:
+        store.update(f"inbox/{gate['id']}", {"status": "closed", "closedWhy": "the owner cancelled the step's review"})
+    return f"{iid}: step {sid} failed, the owner cancelled its review", settled
+
+
 def tell_session(store, item: dict, text: str, machine: str) -> str:
     """The owner's own words on a gate question, as a message run to the plan's session, so they are never only kept
     on the card (the owner, 2026-11-27: "inbox message đang có lỗi, không gửi answer và không thấy chạy": "resend the

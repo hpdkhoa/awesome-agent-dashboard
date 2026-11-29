@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from .inbox import (answer_text, ask_back_text, is_polling, now_iso, open_ask, parent_note, parents_of, review_waits,
                     settle_review)
 from .snapshot import take as take_snapshot
-from .stepgate import gate_for_result
+from .stepgate import full_step_review, gate_for_result
 
 RETRY_SECONDS = 600
 
@@ -87,6 +87,12 @@ def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = N
             verdict = settle_review(store, item)  # a bare ok / approved / cancel: status only, also while questions wait
             if verdict:
                 log.append(f"{item['id']}: review {verdict}, status only")
+                if verdict == "failed" and full_step_review(store, item):
+                    cid = uuid.uuid4().hex[:20]
+                    store.put_many({f"commands/{cid}": {
+                        "id": cid, "action": "step_gate", "machine": machine, "inboxId": item["id"],
+                        "planId": item["planId"], "stepId": item["stepId"], "status": "new", "createdAt": now_iso()}})
+                    log.append(f"{item['id']}: step {item['stepId']} fails with its review ({cid})")
                 continue
         if (item.get("reviewId") or item.get("kind") == "result") and review_waits(
                 rows if rows is not None else store.where("inbox", "reviewId", item.get("reviewId") or item["id"]), item):

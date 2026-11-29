@@ -1338,12 +1338,13 @@ class Runs:
     def _step_gate(self, c: dict) -> str:
         """C, the owner's answer on a step's gate question (stepgate.act): bridge work only, no Claude run; the plan's
         chain moves on when the step settled."""
-        from .stepgate import act
+        from .stepgate import act, cancel_step
         item = self.store.get(f"inbox/{c.get('inboxId', '')}") or {}
-        if not item.get("stepGate"):
+        cancelled = item.get("kind") == "result" and item.get("verdict") == "failed"
+        if not item.get("stepGate") and not cancelled:
             self.store.update(f"commands/{c['id']}", {"status": "failed", "endedAt": now_iso(), "error": "no gate question"})
             return f"{c['id']}: no gate question {c.get('inboxId')}"
-        line, settled = act(self.store, item, self.machine, self.push)
+        line, settled = cancel_step(self.store, item, self.push) if cancelled else act(self.store, item, self.machine, self.push)
         self.store.delete(f"commands/{c['id']}")
         if settled:
             try:
