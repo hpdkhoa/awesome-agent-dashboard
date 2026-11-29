@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { PcText } from "./FileView";
-import { answerItem, askBack, batchOf, cancelAnswer, forceAnswer, saveDraft, sendApproveGenerated, sendBatch, sendHeld, type InboxItem, type Plan, type Session } from "./data";
+import { answerItem, askBack, batchOf, cancelAnswer, cancelHeld, forceAnswer, saveDraft, sendApproveGenerated, sendBatch, sendHeld, type InboxItem, type Plan, type Session } from "./data";
 import { relPath, tmpFolderOf, versionFolderOf } from "./planCheck";
 import { dotState, isSaved, nextTodo, step, swipeDir } from "./phone";
 import { Example } from "./Example";
@@ -250,18 +250,24 @@ export function WrittenWork({ item }: { item: InboxItem }) {
 }
 // The questions a sent review note still waits for (bridge inbox.py review_waits): the note is held until they are
 // answered, and the card says so (the owner, 2026-11-29: "Vẫn giữ, hiện rõ là đang giữ").
+// A bare cancel is never held: the bridge closes the review as failed on its next pass (inbox.py SAYS_FAILED).
+export const cancelPending = (i: InboxItem) =>
+  i.kind === "result" && i.status === "answered" && /^\s*cancel(l?ed)?[\s.!]*$/i.test(i.answer?.text ?? "")
+  && ["", "Approve", "Reviewed, see note"].includes(i.answer?.choice ?? "");
 export const heldFor = (item: InboxItem, items: InboxItem[]) =>
-  item.kind === "result" && item.status === "answered" && !item.sendNow
+  item.kind === "result" && item.status === "answered" && !item.sendNow && !cancelPending(item)
     ? reviewQuestions(item, items).filter((q) => isWaiting(q) && !q.withdrawn) : [];
 export function HeldNote({ item, items }: { item: InboxItem; items: InboxItem[] }) {
   const qs = heldFor(item, items);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  if (cancelPending(item))
+    return <p className="small wait-fg" data-cancel-pending>Cancelled: nothing is sent. The bridge marks the review failed and closes its questions on its next pass.</p>;
   if (qs.length === 0) return null;
-  async function now() {
+  async function act(go: (i: InboxItem) => Promise<void>) {
     setBusy(true);
     try {
-      await sendHeld(item);
+      await go(item);
     } catch (e) {
       setError(String((e as { code?: string }).code ?? e));
     }
@@ -273,7 +279,8 @@ export function HeldNote({ item, items }: { item: InboxItem; items: InboxItem[] 
         <b>Note held</b>, not sent yet. It waits for your answer to
         <ul>{qs.map((q) => <li key={q.id}>{q.title}</li>)}</ul>
       </div>
-      <button disabled={busy} onClick={now}>Send now</button>
+      <button disabled={busy} onClick={() => act(sendHeld)}>Send now</button>
+      <button disabled={busy} onClick={() => act(cancelHeld)} title="Reject this review: failed, its questions close, nothing goes to the session">Cancel</button>
       {error && <p className="bad small">{error}</p>}
     </div>
   );
@@ -671,7 +678,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
           title="Your answer"
           extra={item.deliveredVia ? (item.deliveredVia === "live" ? "delivered to the open session" : "delivered by resume") : ""}
         >
-          <Md text={[item.answer?.choice && `**${item.answer.choice}**`, item.answer?.text].filter(Boolean).join("\n\n") || "Reviewed, no note"} />
+          <Md text={[item.answer?.choice && `**${item.answer.choice}**`, item.answer?.text, item.answer?.note && `Note before Cancel, not sent:\n\n${item.answer.note}`].filter(Boolean).join("\n\n") || "Reviewed, no note"} />
         </Section>
       )}
       {item.deliveredVia === "resume" && item.commandId && (

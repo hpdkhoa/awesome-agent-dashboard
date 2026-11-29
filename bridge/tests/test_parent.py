@@ -239,3 +239,19 @@ def test_every_question_answered_and_cancelled_together_starts_no_run():
     owner_answers(store, rid, "", "cancel")
     deliver(store, "PC", "claude")
     assert runs(store) == [] and store.get(f"inbox/{q}")["status"] == "closed"
+
+
+def test_the_cancel_button_on_a_held_note_rejects_the_review():
+    # the owner, 2026-11-29: the "Cancel" button "which does as reject the review message" (web data.ts cancelHeld)
+    store = FakeStore()
+    ib = make(store)
+    rid, _ = ib.result("r", "x")
+    _, (q,) = co.ask(ib, "Q?", "One", OPTS, 0, route="scope", review=rid)
+    owner_answers(store, rid, "Reviewed, see note", "change the title")
+    assert deliver(store, "PC", "claude") == [] and runs(store) == []  # held
+    store.update(f"inbox/{rid}", {"status": "answered", "sendNow": False, "error": None,
+                                  "answer": {"choice": "", "text": "cancel", "at": "3", "note": "change the title"}})
+    deliver(store, "PC", "claude")
+    item = store.get(f"inbox/{rid}")
+    assert item["status"] == "closed" and item["verdict"] == "failed" and item["answer"]["note"] == "change the title"
+    assert store.get(f"inbox/{q}")["status"] == "closed" and runs(store) == [] and ib.other_replies() == []

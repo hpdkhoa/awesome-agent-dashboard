@@ -35,8 +35,19 @@ describe("held review note", () => {
     expect(html).toContain("Note held");
     expect(html).toContain("Pick one");
     expect(html).toContain("Send now");
+    expect(html).toContain(">Cancel</button>");
     expect(heldFor({ ...item, sendNow: true }, [item, q])).toEqual([]);
     expect(heldFor(item, [item, { ...q, status: "answered" } as InboxItem])).toEqual([]);
     expect(heldFor({ ...item, status: "delivered" } as InboxItem, [item, q])).toEqual([]);
+  });
+  // the owner, 2026-11-29: the "Cancel" button "which does as reject the review message"
+  it("once cancelled shows it is not sent, keeps the note, and has no buttons", () => {
+    const c = { ...item, answer: { choice: "", text: "cancel", at: "3", note: "my note" } } as InboxItem;
+    expect(heldFor(c, [c, q])).toEqual([]);
+    const html = renderToStaticMarkup(createElement(HeldNote, { item: c, items: [c, q] }));
+    expect(html).toContain("data-cancel-pending");
+    expect(html).not.toContain("<button");
+    const card = renderToStaticMarkup(createElement(InboxView, { item: c, items: [c, q] }));
+    expect(card).toContain("Note before Cancel, not sent");
   });
 });

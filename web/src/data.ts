@@ -82,7 +82,7 @@ export type InboxItem = {
   closedWhy?: string; // why the bridge closed it, as shown on the card (a cancelled review closes its questions)
   verdict?: "done" | "failed" | null; // the owner's bare ok / approved / cancel on a review: status only, no run (2026-11-29)
   createdAt: string;
-  answer: { choice: string; text: string; at: string } | null;
+  answer: { choice: string; text: string; at: string; note?: string } | null; // note: what the owner had written before Cancel
   deliveredAt?: string;
   deliveredVia?: "live" | "resume";
   waitReason?: "turn" | "app" | "upgrade" | "resources" | "round" | null; // why an answer has not reached the session yet (bridge runs.py)
@@ -557,6 +557,15 @@ export const forceAnswer = async (item: InboxItem) => {
 
 // Send now on a held review note (the owner, 2026-11-29: "Vẫn giữ, hiện rõ là đang giữ"): the bridge stops holding it.
 export const sendHeld = (item: InboxItem) => updateDoc(doc(db, "inbox", item.id), { sendNow: true });
+// Cancel beside Send now (the owner, 2026-11-29: "which does as reject the review message"): the same bare cancel the
+// bridge settles (inbox.py review_verdict): review failed, its questions closed, no run. The written note stays as note.
+export const cancelHeld = (item: InboxItem) => {
+  const a = item.answer;
+  const note = [a?.choice !== "Reviewed, see note" && a?.choice, a?.text].filter(Boolean).join("\n\n");
+  return updateDoc(doc(db, "inbox", item.id), {
+    status: "answered", answer: { choice: "", text: "cancel", at: new Date().toISOString(), note }, sendNow: false, error: null,
+  });
+};
 
 // "Check now" on a session page: one command, one write back from the bridge. Nothing is written until a tap.
 export const checkSession = (machine: string, sessionId: string) => {
