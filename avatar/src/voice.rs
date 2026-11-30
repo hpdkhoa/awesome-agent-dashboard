@@ -221,10 +221,27 @@ pub fn whisper_text(ctx: &whisper_rs::WhisperContext, s: &[f32]) -> Result<Strin
     Ok(clean(&t))
 }
 
+/// where the sound file of a piece goes: TEMP_DIR (the owner, 2026-11-30: "make the rule and code to use K: to store temp
+/// files"), from the environment or the .env of the repo this program runs from; not set, or not usable: the machine's own
+fn temp_dir() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_default();
+    temp_from(std::env::var("TEMP_DIR").ok(), &exe).unwrap_or_else(std::env::temp_dir)
+}
+
+fn temp_from(env: Option<String>, exe: &std::path::Path) -> Option<PathBuf> {
+    let set = env.filter(|v| !v.trim().is_empty()).or_else(|| {
+        let repo = exe.ancestors().find(|d| d.join("bridge").join("agent_bridge").is_dir())?;
+        let text = std::fs::read_to_string(repo.join(".env")).ok()?;
+        text.lines().filter_map(|l| l.trim().strip_prefix("TEMP_DIR")?.trim_start().strip_prefix('=').map(str::to_string)).last()
+    })?;
+    let d = PathBuf::from(set.trim().trim_matches(|c| c == '"' || c == '\''));
+    (d.is_absolute() && std::fs::create_dir_all(&d).is_ok()).then_some(d)
+}
+
 #[cfg(target_os = "windows")]
 pub fn os_text(s: &[f32]) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
-    let wav = std::env::temp_dir().join(format!("hayaku-voice-{}.wav", std::process::id()));
+    let wav = temp_dir().join(format!("hayaku-voice-{}.wav", std::process::id()));
     {
         let spec = hound::WavSpec { channels: 1, sample_rate: RATE as u32, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
         let mut w = hound::WavWriter::create(&wav, spec).map_err(|e| e.to_string())?;
@@ -327,6 +344,24 @@ pub fn voice_on(app: AppHandle) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_sound_file_goes_to_temp_dir() {
+        let root = std::env::temp_dir().join(format!("hayaku-temp-test-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("bridge").join("agent_bridge")).unwrap();
+        let exe = root.join("avatar").join("target").join("release").join("agent-avatar.exe");
+        let want = root.join("t");
+        assert_eq!(temp_from(None, &exe), None);   // no .env
+        std::fs::write(root.join(".env"), format!("A=1\r\nTEMP_DIR={}\r\nTEMP_DIRECTORY=x\r\n", want.display())).unwrap();
+        assert_eq!(temp_from(None, &exe), Some(want.clone()));
+        assert!(want.is_dir());
+        assert_eq!(temp_from(Some(root.join("e").display().to_string()), &exe), Some(root.join("e")));   // the environment first
+        std::fs::write(root.join(".env"), "TEMP_DIR=some/temp").unwrap();
+        assert_eq!(temp_from(None, &exe), None);   // not a full path
+        std::fs::write(root.join(".env"), format!("TEMP_DIR={}", root.join(".env").display())).unwrap();
+        assert_eq!(temp_from(None, &exe), None);   // not a folder
+        assert_eq!(temp_from(None, std::path::Path::new("agent-avatar.exe")), None);   // not run from the repo
+        std::fs::remove_dir_all(&root).unwrap();
+    }
     #[test]
     fn resampler_keeps_a_tone_and_the_length() {
         let tone: Vec<f32> = (0..48000).map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 48000.0).sin()).collect();
