@@ -200,6 +200,8 @@ plan stays one session. The session list shows the last
 - `cd bridge && python -m pytest` tests the log reading: one count per message, resumed sessions not counted twice,
   subagents counted, prices, redaction.
 - `TEMP_DIR` in `.env` (a full path) is where the bridge, its runs and both test sets keep temp files.
+- `COPIES_DIR` in `.env` (a full path outside every project) is where a run's copy of its plan's folders is kept; a plan
+  names its folders on its page (bridge/agent_bridge/copies.py).
 - `npm run check:secrets` fails on any email (other than `example.com` and GitHub no-reply), key, token or env file
   that git would commit. The pre-commit hook runs it: `git config core.hooksPath .githooks`. CI runs it and gitleaks.
 

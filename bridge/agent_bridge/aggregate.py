@@ -11,8 +11,15 @@ TOKEN_KEYS = ("input", "output", "cacheWrite5m", "cacheWrite1h", "cacheRead")
 
 
 def work_type_of(cwd: str, roots: list[tuple[str, str]]) -> str:
-    """The work type whose root folder holds cwd (the longest match wins), else "other"."""
+    """The work type whose root folder holds cwd (the longest match wins), else "other". A run's folder copy
+    (<COPIES_DIR>/<work type>/<plan>/<run>, copies.py) is its plan's work type."""
+    from .copies import copies_dir
+
     path = cwd.replace("\\", "/").rstrip("/").lower()
+    base = copies_dir().replace("\\", "/").rstrip("/").lower()
+    if base and path.startswith(base + "/"):
+        head = path[len(base) + 1:].split("/")[0]
+        return next((wt for wt, _ in roots if wt.lower() == head), "other")
     best, best_len = "other", -1
     for wt, root in roots:
         r = root.replace("\\", "/").rstrip("/").lower()

@@ -154,6 +154,11 @@ textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset:
 .stepcheck-row > input.mono { flex: 1 1 220px; min-width: 0; padding: 0.25rem 0.5rem; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: inherit; }
 .stepcheck-row > .small.muted { flex: 1 1 100%; }
 .stepcheck-tick { display: inline-flex; gap: 0.25rem; align-items: center; }
+.plan-folders { display: flex; flex-direction: column; gap: 0.5rem; }
+.plan-folders label { display: flex; flex-direction: column; gap: 0.25rem; }
+.plan-folders textarea { width: 100%; box-sizing: border-box; padding: 0.375rem 0.5rem; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: inherit; resize: vertical; }
+.copy-row { padding: 0.375rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.copy-row:first-child { border-top: 0; }
 .check-chip { display: inline-block; padding: 0 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
 .check-chip.pass { background: var(--live); color: var(--bg); }
 .check-chip.fail { background: var(--bad); color: var(--bg); }

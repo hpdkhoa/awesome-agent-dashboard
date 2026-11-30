@@ -80,6 +80,8 @@ from .glance import Glance
 from .boardformat import board_gaps, update_block
 from .planfrom import NO_EDITS, mark_quotes, note_command, plan_prompt, scoped, system_args
 from . import results
+from .copies import Copies
+from .endguard import is_step_run
 from .redact import redact
 from .results import root_run
 from .search import NO_KEY, SearchRun, settings as search_settings
@@ -543,6 +545,7 @@ class Runs:
         # step i4: a work folder added on the page joins self.roots in place (the same list the sync and the inbox
         # read); on_roots tells the others that keep their own copy (the file viewer); env_path is where WORK_ROOTS lives
         self.on_roots: list = []
+        self.copies = Copies(self)  # a folder copy per run (copies.py, plan 765e20f1 s2)
         self.budget = None  # budget.Budget (step i5): set by cli.py; None = no guard (tests, dry runs)
         self.env_path: Path | None = None
         # s3 (plan 1c08f4c2): this machine's Ollama models, published on machines/<machine> (status.own_state)
@@ -609,6 +612,7 @@ class Runs:
         self._step_back(c)
         try:
             results.run_ended(self.store, {**c, "status": "stopped", "endedAt": now_iso()})
+            self.copies.ended(c)
         except Exception as e:  # the minutes never stop a run's end from being written
             print(f"minutes not saved for run {c.get('id')}: {redact(str(e), 200)}", flush=True)
 
@@ -733,6 +737,7 @@ class Runs:
                     else self.glance.start(c) if action == "glance"
                     else self.rounds.command(c) if action == "round"
                     else self.coordinator.start(c) if action == "coordinator"
+                    else self._copies_answer(c) if action == "copies_answer"
                     else self._add_root(c) if action == "add_root"
                     else self._search(c) if action == "search"
                     else self._local(c) if action == "local"
@@ -750,6 +755,10 @@ class Runs:
                 log.append(self._finish(cid, p))
         log += self._archiver_freed()
         log += self._continue_due()
+        try:
+            log += self.copies.scan()
+        except Exception as e:  # noqa: BLE001: the question about a closed plan's copies never stops the runs
+            log.append(f"copies scan failed: {type(e).__name__}: {str(e)[:200]}")
         try:
             log += self.jobs.scan()
         except Exception as e:  # noqa: BLE001: a bad job folder never stops the runs
@@ -987,6 +996,11 @@ class Runs:
         # owner's screen (the owner, 2026-11-26: "the Claude CLI pop up and close directly"; pick "Fallback + no window")
         extra = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == "nt"
                  else {"start_new_session": True})
+        try:
+            cmd = [*cmd, *self.copies.guard_args(cwd, str((self.store.get(f"commands/{cid}") or {}).get("copyId") or ""))]
+        except OSError as e:  # a copy with no write block starts no session
+            self.store.update(f"commands/{cid}", {"status": "failed", "error": f"The run could not start: {e}"[:300], "finishedAt": now_iso()})
+            raise SpawnFailed(f"{cid}: could not start: {e}") from e
         cmd, prompt = stdin_prompt(cmd)
         try:
             with (
@@ -1136,6 +1150,7 @@ class Runs:
             self.store.update(path, {"status": "failed", "error": "A message needs a session and some text."})
             self._answer_back(c, {"status": "answered", "error": "A message needs a session and some text."})
             return f"{c['id']}: refused, empty"
+        cwd = self.copies.standing(cwd)  # a copy that is gone: its plan's folder
         wt = work_type_of(cwd, self.roots)
         if wt == "other" or not os.path.isdir(cwd):
             self.store.update(path, {"status": "failed",
@@ -1155,9 +1170,33 @@ class Runs:
         waits = self._resources_wait(c, cwd)
         if waits is not None:
             return waits or None
-        refused = self._claim_step(c, sid)
+        refused = None if c["id"] in self.copies.jobs else self._claim_step(c, sid)
         if refused:
             return refused
+        got, said = self.copies.prepare(c)  # its own folder copy (copies.py); no folders named: nothing changes
+        if got == "wait":
+            if c.get("status") != "waiting" or c.get("waitReason") != "copy":
+                self.store.update(path, {"status": "waiting", "waitReason": "copy", "workType": wt, "waitingSince": now_iso()})
+                self._answer_back(c, {"waitReason": "copy"})
+            return said or None
+        if got == "fail":
+            self.store.update(path, {"status": "failed", "error": said, "endedAt": now_iso()})
+            self._answer_back(c, {"status": "answered", "error": said})
+            if self.claims is not None:
+                try:
+                    self.claims.release_run(c["id"])
+                except (Exception, SystemExit):
+                    pass  # the control plane is down: the next run of the step on this box takes the claim again
+            after = self.chains.after({**c, "status": "failed", "error": said}) if c.get("chain") else None
+            return f"{c['id']}: {said}" + (f"; {after}" if after else "")
+        if got == "ready":
+            kind_, rec = self.copies.of_command(c)
+            if said != cwd or c.get("copyId") != rec["id"]:
+                c = {**c, "cwd": said, "copyId": rec["id"]}
+                self.store.update(path, {"cwd": said, "copyId": rec["id"], "copyPath": rec["path"]})
+            cwd = said
+            if is_step_run(c) and not text.startswith("<run-copy>"):
+                text = self.copies.note(rec) + text
         fresh, context = self._fresh_choice(c, sid)
         if fresh:
             return self._fresh_message(c, sid, cwd, text, wt, context)
@@ -1473,6 +1512,16 @@ class Runs:
                 pass
         return line
 
+    def _copies_answer(self, c: dict) -> str:
+        """The owner's answer on a closed plan's copies (copies.py): bridge work only, no Claude run."""
+        item = self.store.get(f"inbox/{c.get('inboxId', '')}") or {}
+        if not item.get("copiesGate"):
+            self.store.update(f"commands/{c['id']}", {"status": "failed", "endedAt": now_iso(), "error": "no question about copies"})
+            return f"{c['id']}: no question about copies {c.get('inboxId')}"
+        line = self.copies.answer(item)
+        self.store.delete(f"commands/{c['id']}")
+        return line
+
     def _check(self, c: dict) -> str:
         """"Check now" on a session page: writes what the wait rule sees, once, on the command itself."""
         st = session_status(self.logs, c.get("sessionId", ""))
@@ -1768,6 +1817,10 @@ class Runs:
             results.run_ended(self.store, c)
         except Exception as e:  # the minutes never stop a run's end from being written
             print(f"minutes not saved for run {cid}: {redact(str(e), 200)}", flush=True)
+        try:
+            self.copies.ended(c)
+        except Exception as e:  # nor the hash of the real folders
+            print(f"real folders not hashed after run {cid}: {redact(str(e), 200)}", flush=True)
         if self.claims is not None and c.get("action") in ("message", "start"):
             try:  # F8: the run ended: its claims, and its session's, go
                 self.claims.release_run(cid, c.get("sessionId", ""))

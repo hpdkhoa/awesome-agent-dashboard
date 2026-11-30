@@ -31,6 +31,7 @@ import uuid
 
 from .chain import item_hash
 from . import results
+from .copies import cwd_for
 from .inbox import now_iso, step_v
 from .redact import redact
 
@@ -91,7 +92,7 @@ def owner_confirm(store, plan: dict, sid: str, note: str = "", push=None, rid: s
         raise ValueError(f"{sid} is {step.get('state') or 'not started'}: the owner's receipt is only for a step the "
                          "session reported done (waiting for its receipt, or failed after a done report)")
     receipt = {"kind": "owner", "at": now_iso(), "note": redact(str(note or "").strip(), 2000),
-               "commit": commit_of(plan.get("cwd", "")) if plan.get("cwd") else ""}
+               "commit": commit_of(cwd_for(store, plan, rid)) if plan.get("cwd") else ""}
     ver = {"state": "done", "at": receipt["at"], "planVersion": int(plan.get("current", 0)),
            "by": "owner", "stepV": step_v(store, plan, sid), "reply": "- Receipt: the owner checked it" + (f": {receipt['note']}" if receipt["note"] else ""),
            "receipt": receipt}
@@ -228,9 +229,11 @@ class StepChecks:
         cid, pid, sid = c["id"], plan["id"], c["stepId"]
         path = f"planChecks/{pid}_{sid}"
         at = now_iso()
-        commit = commit_of(plan["cwd"])
+        # the result's own copy (copies.py), else the plan's folder
+        cwd = cwd_for(self.store, plan, str(c.get("resultId") or "") or results.step_doc(self.store, pid, sid).get("resultId") or "")
+        commit = commit_of(cwd)
         try:
-            code, out, secs = self.runner(rec["command"], plan["cwd"])
+            code, out, secs = self.runner(rec["command"], cwd)
         except OSError as e:
             code, out, secs = -1, f"could not start: {e}", 0.0
         run = {"at": at, "endedAt": now_iso(), "exit": code, "seconds": secs, "trigger": c.get("trigger") or "button",

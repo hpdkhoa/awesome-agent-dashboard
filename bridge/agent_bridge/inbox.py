@@ -1201,13 +1201,14 @@ class Inbox:
         # "checking" until the bridge's check exits 0 (stepcheck.py) or the LLM check passes the pictures (evidence.py)
         from .evidence import add_set, on_done, pictures
         from .evidence import queue as evidence_queue
+        from .copies import cwd_for, in_copies
         from .stepcheck import CHECKING, auto_tick, propose, queue, ticked
         if check_command.strip():
             propose(self.store, plan_id, step_id, check_command.strip())
         if state == "done":
             auto_tick(self.store, plan_id, step_id)  # C: the plan's Auto-tick switch (default off)
         has_check = state == "done" and ticked(self.store.get(f"planChecks/{plan_id}_{step_id}"))
-        pics = pictures(evidence, plan.get("cwd", "")) if state == "done" else []
+        pics = pictures(evidence, self.cwd if in_copies(self.cwd) else plan.get("cwd", "")) if state == "done" else []
         # C (the owner, 2026-11-25: "build a b c"): no ticked check and no picture no longer throws mid run; the step
         # waits as checking and the bridge asks the owner (stepgate.py), whose answer ticks, confirms or fails it
         gate = state == "done" and not has_check and not pics
@@ -1230,7 +1231,7 @@ class Inbox:
         sv = int(steps[step_id].get("v") or 1)
         mine = results.for_report(self.store, plan_id, step_id, state, self.machine, self.session_id, self.running_command(),
                                   self.next_run)
-        rid, cwd = mine["id"], plan.get("cwd", "") or self.cwd
+        rid, cwd = mine["id"], cwd_for(self.store, plan, mine["id"]) or self.cwd
         named = [os.path.normpath(f if os.path.isabs(f) else os.path.join(cwd, f))
                  for f in [*(evidence or []), *file_refs(reply + "\n" + report_text(rep))] if str(f).strip()]
         n = results.save(self.store, plan_id, step_id, rid, {

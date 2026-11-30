@@ -18,6 +18,7 @@ import { Example } from "./Example";
 import { MoreMenu } from "./MoreMenu";
 import { diffLines, linkEntries, PART_NAMES, partLines } from "./planDiff";
 import { phaseName, phaseOf, phaseStarts } from "./phases";
+import { PlanFoldersSection } from "./PlanFolders";
 import { HarnessSection } from "./HarnessView";
 import { GeneratedSection } from "./GeneratedView";
 import { buildNote } from "./harness";
@@ -1105,6 +1106,8 @@ export function PartsView({ plan, versions, items, runs, onOpenItem }: {
           );
         })}
       </Section>
+
+      <PlanFoldersSection plan={plan} />
 
       <LeftoverSection plan={plan} v={v} steps={steps} />
 

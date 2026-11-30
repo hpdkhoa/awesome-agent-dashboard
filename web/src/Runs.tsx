@@ -313,6 +313,7 @@ const WAIT_LABEL: Record<string, string> = {
   upgrade: "waiting: the plan is being moved to the latest format first",
   round: "waiting: this plan's round is over, open the next round on its page",
   resources: "waiting for free disk / RAM / GPU",
+  copy: "its folder copy is being made",
 };
 
 // What the wait rule saw on the last "Check now" (the owner's choice, 2026-11-02: "do both").

@@ -35,6 +35,7 @@ import uuid
 from pathlib import Path
 
 from . import results
+from .copies import cwd_for
 from .inbox import now_iso
 from .redact import redact
 
@@ -102,7 +103,7 @@ def queue(store, plan: dict, step_id: str, what: str, trigger: str, machine: str
 
 def on_done(store, plan: dict, step_id: str, attached, step_version: int, machine: str, rid: str = "") -> str:
     """Flow 1 (the owner's pick "Attach, else picture run"): the report's pictures, else a picture run."""
-    pics = pictures(attached, plan.get("cwd", ""))
+    pics = pictures(attached, cwd_for(store, plan, rid))
     if pics:
         add_set(store, plan["id"], step_id, pics, "report", "done", step_version=step_version, rid=rid)
         return f"{len(pics)} pictures from the report"
@@ -226,14 +227,15 @@ class Evidence:
         rec = store.get(path) or {}
         v = store.get(f"planVersions/{pid}_v{plan.get('current', 0)}") or {}
         step = _step(v, sid)
-        cwd = plan.get("cwd", "")
         sets, rid = rec.get("sets") or [{}], str(c.get("resultId") or "")
+        home = plan.get("cwd", "")
+        cwd = cwd_for(store, plan, rid)  # the run's own copy (copies.py), else the plan's folder
         # the pictures of the result this check is for; another run of the step may have added a newer set
         last = next((x for x in sets if rid and x.get("resultId") == rid), sets[0])
         pics = [p for p in last.get("pictures") or [] if os.path.isfile(p)]
         why = ("No such plan." if not plan else f"Plan v{plan.get('current', 0)} has no step {sid}." if not step
                else "Not a picture run or a check run." if what not in ("pictures", "check")
-               else "The plan's folder is not inside a work folder on this machine." if not (cwd and os.path.isdir(cwd) and folder_ok(cwd, r.roots))
+               else "The plan's folder is not inside a work folder on this machine." if not (home and os.path.isdir(home) and folder_ok(home, r.roots))
                else NO_CLI if not r.claude
                else "No pictures to check yet: Generate evidence first." if what == "check" and not pics
                else "")
@@ -291,7 +293,7 @@ class Evidence:
             return
         if check and check["overall"] == "pass":
             from .stepcheck import commit_of
-            receipt = {"kind": "pictures", "commit": commit_of(plan.get("cwd", "")), "at": check["at"], "overall": "pass",
+            receipt = {"kind": "pictures", "commit": commit_of(cwd_for(store, plan, str(c.get("resultId") or ""))), "at": check["at"], "overall": "pass",
                        "set": check["set"], "pictures": c.get("checkedPictures") or [], "marks": check["pictures"],
                        "note": check["note"], "findings": check["findings"], "runId": c["id"]}
             self._settle({**plan, "id": pid}, sid, receipt, "", rid)

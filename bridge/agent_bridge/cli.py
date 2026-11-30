@@ -281,6 +281,9 @@ def main(argv: list[str] | None = None) -> None:
 
             files = Files([*cfg.roots, ("plans", str(plans))], firebase_verifier(cfg.project_id, cfg.owner_email),
                           attached=lambda: list(attached_paths(store)))
+            from .copies import copies_dir
+
+            files.add_root(copies_dir())  # the runs' folder copies: their reports' files open on the page
             if runs is not None:  # step i4: a folder added on the page is served at once
                 runs.on_roots.append(lambda roots: [files.add_root(r) for _, r in roots])
             serve(files,

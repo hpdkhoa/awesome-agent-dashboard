@@ -99,6 +99,14 @@ def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = N
                 continue
         # C (stepgate.py): an answer on a step's gate question goes to the bridge, never to a session; a written ok on
         # the step's result card, while its gate question is open, answers that question
+        if item.get("copiesGate"):  # a closed plan's copies (copies.py): the answer goes to the bridge, never to a session
+            if item.get("machine") == machine:
+                cid = uuid.uuid4().hex[:20]
+                store.put_many({f"commands/{cid}": {"id": cid, "action": "copies_answer", "machine": machine, "inboxId": item["id"],
+                                                    "planId": item.get("planId", ""), "status": "new", "createdAt": now_iso()}})
+                store.update(f"inbox/{item['id']}", {"status": "delivering", "commandId": cid, "lastTryAt": now_iso()})
+                log.append(f"{item['id']}: answer on copies handed to the bridge ({cid})")
+            continue
         gate = item if item.get("stepGate") else gate_for_result(store, item)
         if gate is not None and (gate.get("machine") or machine) == machine:
             if gate is not item:

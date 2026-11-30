@@ -2,7 +2,7 @@
 multiple result"; "Claim per run.").
 
 planResults/<plan>_<step>_<run>: {id, planId, stepId, run (its number on the step, from 1), runId, machine, sessionId,
-from (the results it started from), state, report, reply, startedAt, endedAt, minutes, files, versions}. Its id holds its
+from (the results it started from), copy (its folder copy, copies.py), state, report, reply, startedAt, endedAt, minutes, files, versions}. Its id holds its
 run, so two runs of one step, on one box or on two, never write over each other. The number comes from one
 counter beside the claims on Firestore (the owner, 2026-11-30: "Share through claims."; claims.py next_run), so two boxes
 never share it, also with their own databases; with no control plane it comes from the database's own counter
@@ -111,7 +111,7 @@ def ensure(store, plan_id: str, step_id: str, run_id: str, machine: str = "", se
     cmd = store.get(f"commands/{run_id}") or {}
     r = {"id": rid, "planId": plan_id, "stepId": step_id, "run": _number(store, plan_id, step_id, share), "runId": run_id,
          "machine": machine, "sessionId": session_id, "from": list(cmd.get("fromResults") or started_from(store, plan_id, step_id)),
-         "state": "", "reply": "", "report": None, "startedAt": at or now_iso(), "endedAt": None, "minutes": None,
+         "state": "", "reply": "", "report": None, "copy": None, "startedAt": at or now_iso(), "endedAt": None, "minutes": None,
          "files": [], "versions": [], "updatedAt": now_iso()}
     # the bridge (at the run's start) and the session (at its first report) may both open it: the first one stays
     return _change(store, f"{COLL}/{rid}", lambda doc: None if doc else r) or store.get(f"{COLL}/{rid}") or r
@@ -234,6 +234,12 @@ def save(store, plan_id: str, step_id: str, rid: str, version: dict, files=()) -
 
     shown = _change(store, path, mirror)
     return len(shown["versions"]) if shown else out
+
+
+def set_copy(store, rid: str, copy: dict) -> None:
+    """The run's folder copy (copies.py): its box, its path and where its session starts."""
+    if store.get(f"{COLL}/{rid}"):
+        _change(store, f"{COLL}/{rid}", lambda r: {**r, "copy": copy, "updatedAt": now_iso()})
 
 
 def add_files(store, rid: str, files) -> None:

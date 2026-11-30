@@ -85,7 +85,7 @@ export type InboxItem = {
   answer: { choice: string; text: string; at: string; note?: string } | null; // note: what the owner had written before Cancel
   deliveredAt?: string;
   deliveredVia?: "live" | "resume";
-  waitReason?: "turn" | "app" | "upgrade" | "resources" | "round" | null; // why an answer has not reached the session yet (bridge runs.py)
+  waitReason?: "turn" | "app" | "upgrade" | "resources" | "round" | "copy" | null; // why an answer has not reached the session yet (bridge runs.py)
   commandId?: string; // the message run that carries the answer to the session
   force?: boolean;
   error?: string | null;
@@ -288,7 +288,7 @@ export type Run = {
   generate?: { kinds: Kind[]; formats?: Format[]; base?: Base; note?: string }; // the owner's Generate order (planCheck.ts)
   phaseOrder?: boolean; // the owner's order to move the plan's phase (phases.ts)
   quotes?: { checked: number; marked: number }; // plan from a session: quotes in the notes not found on their page
-  waitReason?: "turn" | "app" | "upgrade" | "resources" | "round";
+  waitReason?: "turn" | "app" | "upgrade" | "resources" | "round" | "copy";
   // F10: the readings under their limits when the run waits (bridge runs.py _resources_wait), each with its number
   resources?: { low?: string[]; at?: string; startedAfter?: string; error?: string };
   upgradeId?: string; upgradedFrom?: string; // a message on an older plan waits while the plan moves to the latest format
@@ -741,6 +741,35 @@ export function useClaims(planId: string | undefined): Claim[] {
     if (!planId || !active) return;
     return onSnapshot(query(collection(db, "boxClaims"), where("planId", "==", planId)), (s) =>
       (setC(s.docs.map((d) => d.data() as Claim))));
+  }, [planId, active]);
+  return c;
+}
+// The plan's folders and its runs' copies (plan 765e20f1 s2, bridge copies.py).
+export type PlanFolders = { planId: string; folders: string[]; skip: string; live: string[]; updatedAt: string };
+export const LIVE_DEFAULT = ["OWNER_FEEDBACK.md"]; // "Always the real log."
+export type PlanCopy = { id: string; planId: string; stepId: string; run: number; machine: string; path: string; cwd?: string;
+  state: "making" | "ready" | "failed" | "removed"; createdAt: string; removedAt?: string; files?: number; bytes?: number; total?: number;
+  seconds?: number; error?: string | null; keptFiles?: number;
+  folders?: { real: string; copy: string; git: boolean; branch: string; files: number; bytes: number; links?: string[] }[];
+  checks?: { commandId: string; endedAt: string; files?: number; changed?: string[]; others?: string[]; error?: string }[] };
+export function usePlanFolders(planId: string | undefined): PlanFolders | null {
+  const [f, setF] = useState<PlanFolders | null>(null);
+  const active = useActive();
+  useEffect(() => {
+    if (!planId || !active) return;
+    return onSnapshot(doc(db, "planFolders", planId), (s) => (setF((s.data() as PlanFolders) ?? null)));
+  }, [planId, active]);
+  return f;
+}
+export const savePlanFolders = (plan: Plan, folders: string[], skip: string, live: string[]) =>
+  setDoc(doc(db, "planFolders", plan.id), { id: plan.id, planId: plan.id, machine: plan.machine, folders, skip, live, updatedAt: new Date().toISOString() });
+export function usePlanCopies(planId: string | undefined): PlanCopy[] {
+  const [c, setC] = useState<PlanCopy[]>([]);
+  const active = useActive();
+  useEffect(() => {
+    if (!planId || !active) return;
+    return onSnapshot(query(collection(db, "planCopies"), where("planId", "==", planId)), (s) =>
+      (setC(s.docs.map((d) => d.data() as PlanCopy).sort((a, b) => b.createdAt.localeCompare(a.createdAt)))));
   }, [planId, active]);
   return c;
 }
