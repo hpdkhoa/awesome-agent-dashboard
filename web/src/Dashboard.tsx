@@ -78,7 +78,7 @@ export function Dashboard() {
   // every list newest first (the owner's words, 2026-11-14: "I want ordering from latest to older from every where
   // listing session or messages")
   const sessions = liveSessions ? newestFirst(dedupe([...liveSessions, ...moreSessions.rows]), "lastAt") : null;
-  const source = useSource(); // "bridge": the local database on the PC; "backup": Firestore, read-only, while the PC is off
+  const source = useSource(); // which bridges answer now (fs.ts)
   const [spendDays, setSpendDays] = useState(1); // the spend range: today by default (the owner's words, 2026-11-13)
   const usage = useUsage(spendDays);
   const workTypes = useWorkTypes();
@@ -189,9 +189,14 @@ export function Dashboard() {
         <button className="chip panel-btn" title={layout.leftHidden ? "Show the left panel" : "Hide the left panel"}
           onClick={() => setLayout((l) => ({ ...l, leftHidden: !l.leftHidden }))}>{layout.leftHidden ? "›" : "‹"}</button>
         <strong>Agent dashboard</strong>
-        {source.source === "backup" && <span className="stat wait-fg" title="No bridge answers: this is the Firestore backup, read-only. The page tries the boxes again every 30 s.">PC off · backup, read-only</span>}
-        {source.source === "bridge" && source.boxes.some((b) => !b.up) && (
-          <span className="stat wait-fg" title="This box's bridge does not answer: its records are missing until it is back. The page tries again every 30 s.">
+        {source.source === "none" && <span className="stat wait-fg" data-boxes="none">no bridge plugged in · no data</span>}
+        {source.source === "off" && (
+          <span className="stat wait-fg" data-boxes="off" title="No bridge answers: the page shows no data. It tries again by itself.">
+            every bridge is off ({source.boxes.map((b) => b.name || "the bridge").join(", ")}) · no data
+          </span>
+        )}
+        {source.source === "on" && source.boxes.some((b) => !b.up) && (
+          <span className="stat wait-fg" data-boxes="some" title="This box's bridge does not answer: none of its records are shown until it is back. The page tries again by itself.">
             off: {source.boxes.filter((b) => !b.up).map((b) => b.name || "the bridge").join(", ")}
           </span>
         )}
@@ -319,6 +324,12 @@ export function Dashboard() {
       <div className="gutter gl" hidden={layout.leftHidden} onPointerDown={drag("left")} title="Drag to resize the left panel" />
 
       <main className="main" ref={mainRef}>
+        {(source.source === "off" || source.source === "none") && tab !== "money" && tab !== "rates" && tab !== "settings" && (
+          <p className="bad" data-no-data>
+            {source.source === "none" ? "No bridge is plugged in: there is no data to show, and an empty list here does not mean none exists. Plug one in under Boxes."
+              : `Every bridge is off (${source.boxes.map((b) => b.name || "the bridge").join(", ")}): there is no data to show, and an empty list here does not mean none exists.`}
+          </p>
+        )}
         <SelectAsk root={mainRef} />
         <BackToTop main={mainRef} />
         {tab === "settings" ? (

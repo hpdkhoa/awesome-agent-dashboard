@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { doc, getDoc } from "./fs";
+import { doc, getDoc, useUpKey } from "./fs";
 import { db } from "./firebase";
 import { LocalImg, openFile, ticket } from "./FileView";
 import { Md } from "./Markdown";
-import { countReads } from "./pageReads";
 import { partLines } from "./planDiff";
 import type { Parts, PlanStep } from "./data";
 import type { Rec } from "./Records";
@@ -114,9 +113,10 @@ function SourceText({ id, ctx }: { id: string; ctx: SrcCtx }) {
 
 function RecordText({ id, cwd }: { id: string; cwd: string }) {
   const [rec, setRec] = useState<Rec | null | undefined>(undefined);
+  const upKey = useUpKey();
   useEffect(() => {
-    getDoc(doc(db, "records", id)).then((s) => { countReads(1, "records"); setRec(s.exists() ? (s.data() as Rec) : null); }, () => setRec(null));
-  }, [id]);
+    getDoc(doc(db, "records", id)).then((s) => { setRec(s.exists() ? (s.data() as Rec) : null); }, () => setRec(null));
+  }, [id, upKey]);
   if (rec === undefined) return <p className="small muted">reading {id}…</p>;
   if (rec === null) return <p className="small bad">{id}: no such record</p>;
   const v = rec.versions?.length ? ` · v${rec.versions[rec.versions.length - 1].v}` : "";

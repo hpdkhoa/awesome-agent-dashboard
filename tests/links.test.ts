@@ -1,28 +1,23 @@
 // Delete with linked records (the owner's choice, 2026-11-03): links go down only, the list is what gets deleted, and
 // a deleted bridge record (a session) goes on meta/deleted so sync never writes it back.
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeBox, fakeBridge } from "./fakeBox";
 
-const state = vi.hoisted(() => ({ db: null as unknown }));
-vi.mock("../web/src/firebase", () => ({ get db() { return state.db; } }));
-const fsShim = await import("../web/src/fs");
-fsShim.forceSource("firestore"); // the page's logic against the emulator; the bridge path has its own tests
+const state = vi.hoisted(() => ({ boxes: [] as never[] }));
+vi.mock("../web/src/firebase", () => ({ db: {}, auth: {} }));
+vi.mock("../web/src/bridge", () => fakeBridge(state as never));
+const { reloadBoxes } = await import("../web/src/fs");
 const { deleteRecords, linkedRecords, stopRunning } = await import("../web/src/links");
 const { removeRows } = await import("../web/src/storeData");
 
-let env: RulesTestEnvironment;
-beforeAll(async () => {
-  env = await initializeTestEnvironment({
-    projectId: "demo-links",
-    firestore: { host: "127.0.0.1", port: 8080, rules: "rules_version = '2'; service cloud.firestore { match /databases/{d}/documents { match /{x=**} { allow read, write: if true; } } }" },
-  });
-  state.db = env.unauthenticatedContext().firestore();
+let box: FakeBox;
+beforeEach(async () => {
+  box = new FakeBox("PC", "http://pc");
+  state.boxes = [box] as never[];
+  await reloadBoxes();
 });
-beforeEach(() => env.clearFirestore());
-afterAll(() => env.cleanup());
 
-const put = (p: string, d: Record<string, unknown>) => setDoc(doc(state.db as never, p), d);
+const put = async (p: string, d: Record<string, unknown>) => box.put(p, d);
 
 describe("delete with linked records", () => {
   it("a session takes its runs, plans with their versions and steps, inbox items and heartbeat; a run never takes its session", async () => {
@@ -43,9 +38,9 @@ describe("delete with linked records", () => {
     expect((await linkedRecords("commands/c1")).map((x) => x.path).sort()).toEqual(["commands/c1", "commands/stop1"]);
 
     await deleteRecords(all);
-    for (const p of all) expect((await getDoc(doc(state.db as never, p))).exists()).toBe(false);
-    expect((await getDoc(doc(state.db as never, "sessions/s2"))).exists()).toBe(true);
-    const gone = (await getDoc(doc(state.db as never, "meta/deleted"))).data()?.paths ?? {};
+    for (const p of all) expect(!!box.get(p)).toBe(false);
+    expect(!!box.get("sessions/s2")).toBe(true);
+    const gone = (box.get("meta/deleted")?.paths ?? {}) as Record<string, unknown>;
     expect(Object.keys(gone)).toEqual(["sessions/s1"]);
   });
 
@@ -73,9 +68,8 @@ describe("delete with linked records", () => {
     expect(run.find((x) => x.path === "commands/r1")?.running).toBe("PC");
 
     await stopRunning(run);
-    const { getDocs, collection, query, where } = await import("firebase/firestore");
-    const stops = await getDocs(query(collection(state.db as never, "commands"), where("action", "==", "stop")));
-    expect(stops.docs.map((d) => [d.data().target, d.data().machine, d.data().deleting])).toEqual([["r1", "PC", true]]);
+    const stops = [...box.docs].filter(([p, d]) => p.startsWith("commands/") && d.action === "stop").map(([, d]) => d);
+    expect(stops.map((d) => [d.target, d.machine, d.deleting])).toEqual([["r1", "PC", true]]);
   });
 
   it("the Storage tab's bulk delete of sessions takes each session's heartbeat too", async () => {
@@ -86,7 +80,7 @@ describe("delete with linked records", () => {
     await put("liveSessions/c", { beatAt: "x" });
     await removeRows("sessions", ["sessions/a", "sessions/b"]);
     for (const p of ["sessions/a", "liveSessions/a", "sessions/b", "liveSessions/b"])
-      expect((await getDoc(doc(state.db as never, p))).exists()).toBe(false);
-    expect((await getDoc(doc(state.db as never, "liveSessions/c"))).exists()).toBe(true);
+      expect(!!box.get(p)).toBe(false);
+    expect(!!box.get("liveSessions/c")).toBe(true);
   });
 });

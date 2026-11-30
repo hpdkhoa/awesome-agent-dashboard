@@ -76,7 +76,7 @@ def port_open(host: str, port: int, timeout: float = PORT_TIMEOUT) -> bool:
 class Status:
     def __init__(self, store, machine: str, hosts=(), runs=None, clock=time.time, probe=port_open, feeds=None):
         self.store, self.machine, self.hosts, self.runs = store, machine, list(hosts), runs
-        self.feeds = feeds  # listen.AccountFeeds: the counts from listens (p10); None = ask Firestore (the old way)
+        self.feeds = feeds  # listen.LocalAccountFeeds: the counts from the local feeds (p10); None = ask the store
         self.clock, self.probe = clock, probe
         self.lock = threading.Lock()
         self.data: dict = {}
@@ -288,11 +288,8 @@ class Publisher:
     avatar listens" and Firestore "Optimized"): only when the state changed, at least every KEEPALIVE_SECONDS so other
     avatars see it online, and at once after sync replaced the record (force). One update: the fields seenAt, avatar."""
 
-    def __init__(self, store, machine: str, clock=time.time, also=None):
+    def __init__(self, store, machine: str, clock=time.time):
         self.store, self.machine, self.clock = store, machine, clock
-        # also: Firestore, when `store` is the local database: an avatar on another machine listens to the machines
-        # records there, so this one goes at once, not with the minute's backup
-        self.also = also
         self.last: str | None = None
         self.at = 0.0
         self.writes = 0
@@ -304,12 +301,6 @@ class Publisher:
             return False
         fields = {"seenAt": _iso(now), "avatar": state}
         if self.store.update(f"machines/{self.machine}", fields):
-            if self.also is not None:
-                try:
-                    if not self.also.update(f"machines/{self.machine}", fields):
-                        self.also.put_many({f"machines/{self.machine}": {"name": self.machine, **fields}})
-                except (Exception, SystemExit):
-                    pass  # the minute's backup carries it
             self.last, self.at = key, now
             self.writes += 1
             return True

@@ -115,14 +115,14 @@ describe.skipIf(!BOX1 || !BOX2 || !TOKEN)("two boxes: plug, merge, route, unplug
     expect((await getDocs(collection(db, T))).docs.length).toBe(3);
   });
 
-  it("a box that does not answer: the other box still serves; every box off: the backup, read-only", async () => {
+  it("a box that does not answer: the other box still serves; every box off: no data, said so", async () => {
     await use(box(NAME1, BOX1), box("dead", "http://127.0.0.1:9"));
     expect((await getDocs(query(collection(db, T), orderBy("createdAt", "desc")))).docs.map((d) => d.id)).toEqual(["p1"]);
     expect(state.backupReads).toBe(0);
     await use(box("dead", "http://127.0.0.1:9"));
-    const fromBackup = await getDocs(collection(db, T));
-    expect(fromBackup.docs.map((d) => d.id)).toEqual(["from-backup"]);
-    await expect(setDoc(doc(db, T, "z"), { id: "z" })).rejects.toThrow(/read-only|off/);
+    await expect(getDocs(collection(db, T))).rejects.toThrow("Every bridge is off");
+    await expect(setDoc(doc(db, T, "z"), { id: "z" })).rejects.toThrow(/off/);
+    expect(state.backupReads).toBe(0);
     expect(state.backupWrites).toBe(0);
   });
 

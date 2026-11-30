@@ -1999,8 +1999,7 @@ def server(slog=None):
         """F8: the claims client, made on first use (the control plane: Firestore; this box's copy: the store)."""
         if not claims_box:
             from .claims import Claims
-            from .store import is_firestore
-            control = store if is_firestore(store) else Firestore(Session(cfg))
+            control = Firestore(Session(cfg))
             from .config import data_dir
             from .identity import load_names
 

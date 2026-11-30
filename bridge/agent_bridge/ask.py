@@ -100,9 +100,7 @@ def handle(event: dict, inbox: Inbox, **waits) -> dict | None:
 def main() -> None:
     try:
         event = json.load(sys.stdin)
-        from .auth import Session
         from .config import Config
-        from .firestore import Firestore
 
         cfg = Config.load()
         from .push import pusher

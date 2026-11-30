@@ -5,7 +5,6 @@ import pytest
 from agent_bridge.dataapi import DataApi
 from agent_bridge.files import Files, serve
 from agent_bridge.localdb import LocalDeletedFeed, LocalStore, RemoteStore, command_feed
-from agent_bridge.mirror import Mirror
 from test_files import call, verify
 from test_inbox import FakeStore
 
@@ -47,29 +46,6 @@ def test_changes_feed_and_local_feeds(tmp_path):
     last, changed = s.changes(seq)
     assert last == seq + 2 and {(c["path"], c["op"]) for c in changed} == {("commands/a", "set"), ("meta/deleted", "delete")}
     assert feed.current() == []
-
-
-def test_mirror_writes_changes_to_firestore_and_never_reads(tmp_path):
-    s, fs = store_at(tmp_path), FakeStore()
-    fs.get = fs.where = lambda *a, **k: (_ for _ in ()).throw(AssertionError("the backup must not read Firestore"))
-    m = Mirror(s, fs)
-    assert m.step() is None
-    s.put_many({"plans/p": {"id": "p", "title": "t"}, "liveSessions/s": {"beatAt": "x"}, "commands/c": {"id": "c"}})
-    s.update("plans/p", {"title": "t2"})
-    s.delete("commands/c")
-    assert m.step() == "backup: 1 written, 1 deleted on Firestore"
-    assert fs.docs == {"plans/p": {"id": "p", "title": "t2"}}  # the last content once; heartbeats never
-    assert m.step() is None
-
-    class Refusing(FakeStore):
-        def put_many(self, docs):
-            raise SystemExit("Firestore refused (429): quota")
-
-    m2 = Mirror(s, Refusing())
-    s.put_many({"plans/q": {"id": "q"}})
-    with pytest.raises(SystemExit):
-        m2.step()
-    assert Mirror(s, fs).step() == "backup: 1 written, 0 deleted on Firestore"  # a refused round goes again
 
 
 def test_data_api_and_remote_store(tmp_path):

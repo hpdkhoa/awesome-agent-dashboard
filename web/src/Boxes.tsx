@@ -29,11 +29,11 @@ export function Boxes() {
     <div className="boxes">
       {list === null && <p className="muted small">loading</p>}
       {list?.length === 0 && (
-        <p className="muted small">No box has registered yet. A bridge registers itself once it keeps its data locally; until then the page uses the one address it knows.</p>
+        <p className="muted small">No box has registered yet. A bridge registers itself when it starts.</p>
       )}
       {list?.map((b) => {
         const up = live.find((x) => x.url === b.url)?.up;
-        const state = b.plugged === false ? "unplugged" : b.db !== "local" ? "data on Firestore" : up === false ? "off" : "on";
+        const state = b.plugged === false ? "unplugged" : b.db !== "local" ? "old bridge, update it" : up === false ? "off" : "on";
         return (
           <div key={b.name} className="ucheck">
             <div className="ucheck-head">
@@ -53,8 +53,8 @@ export function Boxes() {
       })}
       {error && <p className="bad small">{error}</p>}
       <p className="small muted">
-        {source === "backup" ? "Every box is off: the page shows the Firestore backup, read-only. " : ""}
-        on: the page reads and writes this box · off: its records are missing until its bridge answers · unplugged: left out, its data stays on the box.{" "}
+        {source === "off" ? "Every bridge is off: the page shows no data. " : source === "none" ? "No bridge is plugged in: the page shows no data. " : ""}
+        on: the page reads and writes this box · off: none of its records are shown until its bridge answers · unplugged: left out, its data stays on the box.{" "}
         <button className="link" onClick={() => act("", registry(true))}>Refresh</button>
       </p>
       <p className="small muted">

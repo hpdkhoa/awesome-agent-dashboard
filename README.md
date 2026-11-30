@@ -210,17 +210,17 @@ This project follows Anthropic's terms for Claude Code: one person's own use of 
 
 ## The local database
 
-The bridge can keep all dashboard data in one SQLite file on its own machine (`%USERPROFILE%\.awesome-agent-dashboard\data.sqlite`)
-instead of Firestore. The page then reads and writes through the bridge (POST `/data` on the file viewer's address),
-and Firestore becomes the backup: the bridge writes every change to it once a minute and never reads it.
+The bridge keeps all agent data (runs, sessions, plans, inbox) in one SQLite file on its own machine
+(`%USERPROFILE%\.awesome-agent-dashboard\data.sqlite`). The page reads and writes through the bridge (POST `/data` on
+the file viewer's address). Firestore holds no agent data and is no backup of it: keep your own copy of the file.
 
-- Switch: stop the bridge, run `python -m agent_bridge import-firestore` once (copies every collection but the money
-  ones), start the bridge. Its log says `database: the local file`. Restart open Claude sessions so their inbox servers
-  use the file too.
-- Back to Firestore: set `DB=firestore` in `.env` and restart.
+- New machine: `python -m agent_bridge init-local` once makes the empty file.
 - Another machine's bridge: set `DB_HOST_URL` to the host bridge's `FILES_URL`; it then calls the host's data API.
-- The PC is off: the page shows the Firestore backup, read-only, and tries the bridge again every 30 s.
-- Money (entries, rates, gold) stays on Firestore.
+- A bridge is off: the page names it and shows none of its data, and tries it again by itself. Every bridge off: the page
+  says so and shows no data.
+- Firestore keeps: money (entries, rates, gold), the bridge list, claims, and the sign-in check.
+- Agent data an older version left on Firestore: `python -m agent_bridge export-firestore` writes it to one file in the
+  data folder's `exports` and compares the counts. It deletes nothing.
 
 ### Several boxes
 
@@ -237,4 +237,4 @@ answers; a record's changes go back to the box that holds it.
   registered. The box then shows under Boxes on the dashboard. `--dry-run` / `-DryRun` says what it would do; over ssh
   add `--signin-port 8790`. Safe to run again.
 - Unplug: Boxes, Unplug. The page stops asking that box; its data and bridge stay as they are. Plug in brings it back.
-- A box that is off: its records are missing until its bridge answers; the header names it.
+- A box that is off: none of its records are shown until its bridge answers; the header names it.

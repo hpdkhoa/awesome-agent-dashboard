@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { bridgePost } from "./FileView";
-import { collection, getDocs, limit, onSnapshot, orderBy, query, startAfter, where, type QueryDocumentSnapshot } from "./fs";
+import { collection, getDocs, limit, onSnapshot, orderBy, query, isGone, startAfter, useUpKey, where, type QueryDocumentSnapshot } from "./fs";
 import { db } from "./firebase";
 import { Md } from "./Markdown";
 import { Section } from "./Section";
-import { countReads, useActive } from "./pageReads";
+import { useActive } from "./pageReads";
 import { dd } from "./fmt";
 
 // Records with ids (plan bf73af63 step F1; the owner, 2026-11-18, on the KB mockup: "good add this to plan"; "I pick
@@ -34,21 +34,20 @@ export function useRecords(on: boolean): Rec[] | null {
   useEffect(() => {
     if (!active || !on) return;
     const offs = REC_TYPES.map((t) => onSnapshot(query(collection(db, "records"), where("type", "==", t.id), orderBy("n", "desc"), limit(CAP)), (s) => {
-      countReads(s.docChanges().length, "records");
       setByType((m) => ({ ...m, [t.id]: s.docs.map((d) => d.data() as Rec) }));
       if (s.docs.length === CAP) void loadOlder(t.id, s.docs.at(-1)!).then((rows) => setOlder((m) => ({ ...m, [t.id]: rows })));
     }));
     return () => offs.forEach((f) => f());
   }, [active, on]);
+  useUpKey(); // drawn again when a bridge goes off or comes back
   const got = REC_TYPES.filter((t) => byType[t.id]);
-  return got.length < REC_TYPES.length ? null : got.flatMap((t) => [...byType[t.id], ...(older[t.id] ?? [])]);
+  return got.length < REC_TYPES.length ? null : got.flatMap((t) => [...byType[t.id], ...(older[t.id] ?? []).filter((r) => !isGone("records", r.id))]);
 }
 
 async function loadOlder(type: string, after: QueryDocumentSnapshot): Promise<Rec[]> {
   const out: Rec[] = [];
   for (let last = after; ;) {
     const s = await getDocs(query(collection(db, "records"), where("type", "==", type), orderBy("n", "desc"), startAfter(last), limit(CAP)));
-    countReads(s.docs.length, "records");
     out.push(...s.docs.map((d) => d.data() as Rec));
     if (s.docs.length < CAP) return out;
     last = s.docs.at(-1)!;

@@ -1,9 +1,9 @@
 """Which database this process uses (the owner's words, 2026-11-13: "switch firestore into local DB in the place bridge
-is hosted ... firestore can keep as backup"; pick 4a: other machines call this PC's bridge).
+is hosted"; pick 4a: other machines call this PC's bridge; 2026-11-29: "only the data about run, session, plan, inbox
+will no need write anymore, no need backup agent work data to firestore").
 
 - DB_HOST_URL set: another machine: the bridge that hosts the database, over its data API (RemoteStore).
-- else the local file exists (made by `agent-bridge import-firestore`) and DB is not "firestore": the local database.
-- else Firestore, as before: nothing changes until the import ran.
+- else the local file (made by `agent-bridge init-local`). Agent data is never read from or written to Firestore.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 
 from .auth import Session
-from .firestore import Firestore
 from .localdb import LocalStore, RemoteStore
 
 DB_FILE = "data.sqlite"
@@ -32,14 +31,10 @@ def db_path() -> Path:
 def open_store(cfg):
     if getattr(cfg, "db_host_url", ""):
         return RemoteStore(cfg.db_host_url, Session(cfg))
-    if getattr(cfg, "db", "") != "firestore" and db_path().is_file():
+    if db_path().is_file():
         return LocalStore(db_path())
-    return Firestore(Session(cfg))
+    raise SystemExit(f"No local database at {db_path()}: run `python -m agent_bridge init-local` once.")
 
 
 def is_local(store) -> bool:
     return isinstance(store, LocalStore)
-
-
-def is_firestore(store) -> bool:
-    return isinstance(store, Firestore)

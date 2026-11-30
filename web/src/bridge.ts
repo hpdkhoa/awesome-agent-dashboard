@@ -5,14 +5,12 @@
 // Firestore holds only the registry: one small document per box, bridges/<name> {name, url, db, seenAt, plugged}. A
 // bridge writes its own (bridge/agent_bridge/registry.py); `plugged` belongs to the owner, set here on the page. The
 // registry is read at most every 10 minutes per browser and kept in localStorage, so a load costs no Firestore read.
-// Before any box registered, the one address in meta/files is used, as before.
-import { collection, doc, getDoc, getDocs, setDoc } from "firebase/firestore";
+import { collection, doc, getDocs, setDoc } from "firebase/firestore";
 import { auth, db } from "./firebase";
 
 export type Box = { name: string; url: string; plugged: boolean; db?: string; seenAt?: string };
 
 const KEY = "aad.boxes";
-const LEGACY = "aad.filesUrl";
 const FRESH_MS = 10 * 60 * 1000;
 
 function kept<T>(key: string): T | null {
@@ -50,20 +48,9 @@ export function registry(force = false): Promise<Box[]> {
     }));
 }
 
-async function legacyUrl(): Promise<string | null> {
-  const k = kept<string>(LEGACY);
-  if (k) return k;
-  const url = await getDoc(doc(db, "meta", "files")).then((d) => (d.data()?.url as string | undefined) ?? null, () => null);
-  if (url) keep(LEGACY, url);
-  return url;
-}
-
-// The boxes the page talks to: the plugged ones that keep their data locally; else the one legacy address.
+// The boxes the page talks to: the plugged ones that keep their data locally.
 export async function boxes(): Promise<Box[]> {
-  const live = (await registry()).filter((b) => b.plugged !== false && b.db === "local");
-  if (live.length) return live;
-  const url = await legacyUrl();
-  return url ? [{ name: "", url, plugged: true }] : [];
+  return (await registry()).filter((b) => b.plugged !== false && b.db === "local");
 }
 export const filesUrl = async (): Promise<string | null> => (await boxes())[0]?.url ?? null;
 
@@ -75,8 +62,6 @@ export async function setPlugged(name: string, plugged: boolean): Promise<Box[]>
 }
 
 export class BridgeDown extends Error {}
-// The bridge answers but has no data API: it still uses Firestore as its database (before the import, or DB=firestore).
-export class NoDataApi extends BridgeDown {}
 const DOWN = "The PC does not answer: is the bridge running and the tunnel up?";
 
 // One signed POST to one box. Throws BridgeDown when it does not answer at all (off, no tunnel), Error on a refusal.
@@ -95,7 +80,7 @@ export async function postTo<T>(url: string, path: string, body: unknown, signal
   }
   if (r.status === 502 || r.status === 503 || r.status === 504 || r.status === 530) throw new BridgeDown(DOWN);
   const j = await r.json().catch(() => ({}));
-  if (r.status === 404 && path === "/data") throw new NoDataApi("The bridge keeps its data on Firestore.");
+  if (r.status === 404 && path === "/data") throw new BridgeDown("This bridge has no data API: update it.");
   if (!r.ok) throw Object.assign(new Error(j.error ?? `The bridge answered ${r.status}.`), { status: r.status });
   return j as T;
 }

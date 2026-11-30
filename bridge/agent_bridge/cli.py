@@ -22,6 +22,7 @@ from .deliver import deliver, find_claude, settle_cancels
 from .runs import Runs
 from .sync import run
 
+KEEP_CHANGES = 5000  # the change log's newest rows kept for the page's live updates
 COMMAND_SECONDS = 5  # how often watch acts on the commands the listener holds and checks its runs
 
 
@@ -104,7 +105,8 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("ask-hook", help="the question hook: Claude Code's question box goes to the inbox first")
     sub.add_parser("push-setup", help="make this machine's push key once and publish its public half for the page")
     sub.add_parser("push-test", help="send a test notification to every subscribed phone")
-    sub.add_parser("import-firestore", help="copy Firestore into the local database once; from then the bridge uses the local file")
+    e = sub.add_parser("export-firestore", help="s8: the old agent data on Firestore into one file on this PC, counts compared; reads only")
+    e.add_argument("--to", default="", help="the file to write (default: the data folder's exports)")
     sub.add_parser("init-local", help="a new box: make an empty local database; the bridge then registers this box by itself")
     r = sub.add_parser("records-import", help="F1: import the owner feedback logs, the plans' lessons and CLAUDE.md into the records, once")
     r.add_argument("--log", action="append", default=[], metavar="PATH=AREA", help="an owner feedback log and its area")
@@ -142,8 +144,9 @@ def main(argv: list[str] | None = None) -> None:
     if a.cmd in ("push-setup", "push-test"):
         from .push import pusher, setup
 
-        store = Firestore(Session(cfg))
-        store.check_owner()
+        from .store import open_store
+
+        store = open_store(cfg)
         if a.cmd == "push-setup":
             print(f"Push key ready. Public key: {setup(store)}")
         else:
@@ -183,26 +186,18 @@ def main(argv: list[str] | None = None) -> None:
         print(f"embedded: {rec.reindex()} records")
         return
 
-    if a.cmd == "import-firestore":
-        # the owner's words, 2026-11-13: "switch firestore into local DB in the place bridge is hosted"
-        from .localdb import LocalStore
-        from .mirror import import_firestore
-        from .store import db_path
+    if a.cmd == "export-firestore":
+        # plan 1c08f4c2 s8 (the owner's pick, 2026-11-29: "Export, then you OK a delete."): reads only
+        from .oldcloud import export
 
         fs = Firestore(Session(cfg))
         fs.check_owner()
-        tmp = db_path().with_suffix(".importing")
-        for f in (tmp, tmp.with_name(tmp.name + "-wal"), tmp.with_name(tmp.name + "-shm")):
-            f.unlink(missing_ok=True)
-        local = LocalStore(tmp)
-        counts = import_firestore(fs, local)
-        local.settle()
-        if db_path().exists():
-            raise SystemExit(f"{db_path()} already exists: the import is in {tmp}; move it by hand if you mean to replace the database")
-        os.replace(tmp, db_path())
-        for f in (tmp.with_name(tmp.name + "-wal"), tmp.with_name(tmp.name + "-shm")):
-            f.unlink(missing_ok=True)
-        print(f"imported {sum(counts.values())} documents of {len(counts)} collections into {db_path()}. Restart the bridge to use it.")
+        to = Path(a.to) if a.to else data_dir() / "exports" / f"firestore-{time.strftime('%Y-%m-%d-%H%M%S')}.json"
+        got = export(fs, to)
+        print(f"{sum(got['counts'].values())} documents of {len(got['counts'])} collections in {to}")
+        print(f"counts equal: {got['equal']}, {got['bytes']} bytes, sha256 {got['sha256']}")
+        if not got["equal"]:
+            raise SystemExit(1)
         return
 
     if a.cmd == "watch" and not one_bridge(data_dir()):
@@ -210,18 +205,16 @@ def main(argv: list[str] | None = None) -> None:
         print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} another bridge is running on this PC: not starting", flush=True)
         return
     store = None
-    from .store import is_firestore, is_local, open_store
+    from .store import is_local, open_store
 
     if not getattr(a, "dry_run", False):
         store = open_store(cfg)
         patient("owner check", store.check_owner)
         from .store import db_path
 
-        why = "" if not is_firestore(store) else (" (DB=firestore in .env)" if cfg.db == "firestore"
-                                                   else f" (no local file at {db_path()}: run import-firestore or init-local)")
         print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} database: "
-              f"{'the local file ' + str(db_path()) if is_local(store) else 'Firestore' + why if is_firestore(store) else 'the host bridge at ' + cfg.db_host_url}", flush=True)
-    mirror = registry = None
+              f"{'the local file ' + str(db_path()) if is_local(store) else 'the host bridge at ' + cfg.db_host_url}", flush=True)
+    registry = None
     claude = find_claude(cfg.claude_bin)
     runs = gone = publisher = health = None
     if store is not None and a.cmd == "watch":
@@ -297,44 +290,28 @@ def main(argv: list[str] | None = None) -> None:
 
         status = Status(store, cfg.machine, cfg.status_hosts, runs)
         serve_status(status, cfg.status_port)
-        publisher = Publisher(store, cfg.machine, also=Firestore(Session(cfg)) if is_local(store) else None)
+        publisher = Publisher(store, cfg.machine)
         print(f"avatar status on 127.0.0.1:{cfg.status_port}/status", flush=True)
         feed = gone = None
-        if not is_firestore(store):
-            # the local database (or its host): the feeds ask it, no Firestore listen; Firestore gets the backup writes
-            from .listen import STATUSES, LocalAccountFeeds
-            from .localdb import LocalDeletedFeed, command_feed, doc_feed
+        # the local database (or its host) answers the feeds. Firestore holds the bridge list and the claims only
+        from .listen import STATUSES, LocalAccountFeeds
+        from .localdb import LocalDeletedFeed, command_feed, doc_feed
 
-            feed, gone = command_feed(store, STATUSES), LocalDeletedFeed(store)
-            status.feeds = LocalAccountFeeds(store)
-            if runs is not None:
-                runs.prefs_feed = doc_feed(store, "meta/runs")
-            if is_local(store):
-                from .mirror import Mirror
-                from .registry import Registry
+        feed, gone = command_feed(store, STATUSES), LocalDeletedFeed(store)
+        status.feeds = LocalAccountFeeds(store)
+        if runs is not None:
+            runs.prefs_feed = doc_feed(store, "meta/runs")
+        if is_local(store):
+            from .registry import Registry
 
-                backup = Firestore(Session(cfg))
-                mirror = Mirror(store, backup)
-                if runs is not None:  # F8: claims on the control plane every box shares
-                    from .claims import Claims
-                    runs.claims = Claims(backup, store, cfg.machine, former=runs.former)
-                registry = Registry(backup, cfg.machine, cfg.files_url, "local")
-        else:
-            try:
-                from .listen import AccountFeeds, CommandFeed, DeletedFeed, firestore_client
-
-                client = firestore_client(store.s)
-                feed, gone = CommandFeed(client), DeletedFeed(client)
-                status.feeds = AccountFeeds(client)  # p10: the avatar's counts from listens, not a 20-read round
-                if runs is not None:  # p16: the owner's run settings (meta/runs) from a listen, not a read each turn
-                    from .listen import QueryFeed
-
-                    runs.prefs_feed = QueryFeed(client, lambda c: c.collection("meta").document("runs"), name="meta/runs")
-            except ImportError:
-                print("google-cloud-firestore is not installed: asking for commands every 5 s instead of listening", flush=True)
+            control = Firestore(Session(cfg))
+            if runs is not None:  # F8: claims on the control plane every box shares
+                from .claims import Claims
+                runs.claims = Claims(control, store, cfg.machine, former=runs.former)
+            registry = Registry(control, cfg.machine, cfg.files_url, "local")
     stamp = lambda: time.strftime("%Y-%m-%d %H:%M:%S")
     next_sync = 0.0
-    next_mirror = 0.0
+    next_minute = 0.0
     while True:
         try:
             if time.time() >= next_sync:
@@ -362,21 +339,15 @@ def main(argv: list[str] | None = None) -> None:
             if runs is not None:
                 for line in runs.step(feed.current() if feed is not None else None):
                     print(f"{stamp()} run {line}", flush=True)
-            if mirror is not None and time.time() >= next_mirror:
-                next_mirror = time.time() + 60  # the backup: every change, batched each minute (the owner's pick 3a)
-                try:
-                    if registry is not None:  # this box in the registry: on start, then every 15 minutes
-                        line = registry.step()
-                        if line:
-                            print(f"{stamp()} {line}", flush=True)
-                except (Exception, SystemExit) as e:
-                    print(f"{stamp()} registry waits: {str(e).splitlines()[0][:120]}", flush=True)
-                try:
-                    line = mirror.step()
+            if registry is not None and time.time() >= next_minute:
+                next_minute = time.time() + 60
+                try:  # this box in the registry: on start, then every 15 minutes
+                    line = registry.step()
                     if line:
                         print(f"{stamp()} {line}", flush=True)
-                except (Exception, SystemExit) as e:  # a refused backup never stops the bridge: next minute again
-                    print(f"{stamp()} backup waits: {str(e).splitlines()[0][:120]}", flush=True)
+                except (Exception, SystemExit) as e:
+                    print(f"{stamp()} registry waits: {str(e).splitlines()[0][:120]}", flush=True)
+                store.trim_changes(store.seq() - KEEP_CHANGES)  # the page's live updates never look further back
             if publisher is not None:
                 # p11: every 5 s turn; writes only when a value changed (an avatar sees it within ~5 s), else nothing
                 publisher.publish(status.publish_state())

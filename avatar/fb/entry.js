@@ -3,7 +3,9 @@
 // machines records only: each bridge publishes its own state and the account's counts there (bridge status.py).
 // Since 2026-11-13 (the owner's words: "Change the avatar to read the bridge") the records come from the boxes
 // themselves: Firestore gives the registry of boxes once (bridges/<name>, asked again every 10 minutes), then each
-// plugged box's data API gives its own machines record, live. With no registered box it listens to Firestore, as before.
+// plugged box's data API gives its own machines record, live. Agent data never comes from Firestore (the owner,
+// 2026-11-29: "when bridge off then just state it out, no more back up"): a box that does not answer is offline and
+// nothing of it is shown. Firestore gives the bridge list and the RATES records only.
 // Sign-in: the owner's Google account through the same localhost page the bridge uses (main.rs auth.rs); the Firebase
 // user it returns lives in the OS key store and only in this page's memory (session storage) while the app runs.
 import { initializeApp } from "firebase/app";
@@ -41,7 +43,10 @@ async function follow(box, onMachines) {
       onMachines([...boxRows.values()].flat());
       seq = (await ask(box, { op: "changes", since: seq, wait: 25 })).seq;   // up to 25 s, or at once on a change
     } catch (e) {
-      // the box does not answer: its last record stays and ages, so it turns offline after the usual 7 minutes
+      // the box does not answer: named as offline at once, with none of its data
+      if (boxStop || !boxes.includes(box)) return;
+      boxRows.set(box.name, [{ id: box.name, name: box.name, off: true }]);
+      onMachines([...boxRows.values()].flat());
       seq = -1;
       await new Promise((r) => setTimeout(r, 15000));
     }
@@ -49,10 +54,9 @@ async function follow(box, onMachines) {
 }
 async function startBoxes(onMachines, onError) {
   boxStop = false;
-  const list = await readRegistry(onError);
-  if (!list || !list.length) return false;
-  boxes = list;
+  boxes = (await readRegistry(onError)) || [];
   boxRows = new Map();
+  if (!boxes.length) onMachines([]);   // no bridge plugged in: shown as such; asked again with the registry
   for (const b of boxes) follow(b, onMachines);
   const again = setInterval(async () => {
     if (boxStop) return clearInterval(again);
@@ -66,7 +70,6 @@ async function startBoxes(onMachines, onError) {
     for (const b of fresh) follow(b, onMachines);                         // plugged in: followed from now
     onMachines([...boxRows.values()].flat());
   }, REGISTRY_MS);
-  return true;
 }
 function stopBoxes() { boxStop = true; boxes = []; boxRows = new Map(); }
 
@@ -84,13 +87,7 @@ async function start(cfg, user, onUser, onMachines, onError) {
     onUser(JSON.stringify(u.toJSON()));     // an hourly token refresh: kept in the key store, the listen stays open
     if (unsub) return;
     unsub = () => {};                       // taken while the registry is read, so a token refresh starts nothing twice
-    startBoxes(onMachines, onError).then((fromBoxes) => {
-      if (fromBoxes) { unsub = stopBoxes; return; }
-      // no box keeps its data locally yet: the machines records on Firestore, as before
-      unsub = onSnapshot(collection(db, "machines"),
-        (snap) => { window.FB.reads += Math.max(1, snap.docChanges().length); onMachines(snap.docs.map((d) => ({ id: d.id, ...d.data() }))); },
-        (e) => onError(e.code || e.message));
-    });
+    startBoxes(onMachines, onError).then(() => { unsub = stopBoxes; });
   });
 }
 async function stop() { ratesClose(); needsClose(); if (unsub) unsub(); unsub = null; if (auth) await signOut(auth); }
@@ -138,31 +135,24 @@ async function saveGold(q) {
   window.FB.writes += 1;
 }
 // plan c5cb9485 s1: the SEND box's CONTINUE list: one box's sessions, newest first, asked once per open or box change.
-// A registered box answers through its own data API; else Firestore (newest 100 by lastAt, this box's kept).
+// The box answers through its own data API.
 const SESSIONS = 30;
+const theBox = (name) => {
+  const box = boxes.find((b) => b.name === name);
+  if (!box) throw new Error("this box is not plugged in");
+  return box;
+};
 async function sessions(name) {
-  const box = boxes.find((b) => b.name === name);
-  if (box) {
-    const r = await ask(box, { op: "find", coll: "sessions", filters: [["machine", "==", name]], order: "lastAt", desc: true, limit: SESSIONS });
-    window.FB.boxAsks += 1;
-    return r.docs.map((d) => ({ id: d.id, ...d.data }));
-  }
-  const q = await getDocs(query(collection(db, "sessions"), orderBy("lastAt", "desc"), limit(100)));
-  window.FB.reads += Math.max(1, q.size);
-  return q.docs.map((d) => ({ id: d.id, ...d.data() })).filter((d) => d.machine === name).slice(0, SESSIONS);
+  const r = await ask(theBox(name), { op: "find", coll: "sessions", filters: [["machine", "==", name]], order: "lastAt", desc: true, limit: SESSIONS });
+  window.FB.boxAsks += 1;
+  return r.docs.map((d) => ({ id: d.id, ...d.data }));
 }
-// plan c5cb9485 s2: one command to one box: its data API when the box is registered, else Firestore. Returns the way.
+// plan c5cb9485 s2: one command to one box, through its data API. Returns the way.
 async function send(name, c) {
-  const box = boxes.find((b) => b.name === name);
-  if (box) {
-    const r = await ask(box, { op: "set", path: `commands/${c.id}`, data: c });
-    if (!r || r.ok !== true) throw new Error((r && r.error) || "the box refused the command");
-    window.FB.boxAsks += 1;
-    return "box";
-  }
-  await setDoc(doc(db, "commands", c.id), c);
-  window.FB.writes += 1;
-  return "firestore";
+  const r = await ask(theBox(name), { op: "set", path: `commands/${c.id}`, data: c });
+  if (!r || r.ok !== true) throw new Error((r && r.error) || "the box refused the command");
+  window.FB.boxAsks += 1;
+  return "box";
 }
 // plan c5cb9485 s10: the CONFIG box. The allowed keys of a box's .env, masked (the last 4), and one key written there.
 // Only through a registered box's data API: a key never goes to Firestore.
@@ -182,15 +172,11 @@ async function envSet(name, key, value, confirm = false) {
   return r;
 }
 // plan c5cb9485 s3: a sent command's record and its reply text, asked only while the SEND box is open.
-// The record: the box's data API (one get), else Firestore (one read). The text: the box's /text route ({run} when
-// ended, {live} while running), never stored; a box with no address has no text (null).
-import { getDoc } from "firebase/firestore";
+// The record: the box's data API (one get). The text: the box's /text route ({run} when ended, {live} while running),
+// never stored; a box that is not plugged in has no text (null).
 async function runState(name, id) {
-  const box = boxes.find((b) => b.name === name);
-  if (box) { window.FB.boxAsks += 1; return (await ask(box, { op: "get", path: `commands/${id}` })).doc; }
-  const d = await getDoc(doc(db, "commands", id));
-  window.FB.reads += 1;
-  return d.exists() ? d.data() : null;
+  window.FB.boxAsks += 1;
+  return (await ask(theBox(name), { op: "get", path: `commands/${id}` })).doc;
 }
 async function runText(name, id, live) {
   const box = boxes.find((b) => b.name === name);
@@ -210,20 +196,14 @@ async function replyText(name, session, item, k) {
 }
 // plan c5cb9485 s4: the NEEDS YOU deck. The owner's open asks from every box (inbox status "open"), read only while the
 // deck is open: each registered box answers through its data API, then one open "changes" call per box re-reads its
-// inbox only when the inbox changed there (deck closed = nothing asked). No registered box: one Firestore listen.
-import { updateDoc } from "firebase/firestore";
-let nStop = true, nUnsub = null;
+// inbox only when the inbox changed there (deck closed = nothing asked). A box that stops answering: its asks leave.
+let nStop = true;
 const nWait = (ms) => new Promise((r) => setTimeout(r, ms));
 function needsOpen(onItems, onError) {
   needsClose();
   nStop = false;
   const got = new Map(), push = () => onItems([...got.values()].flat());
-  if (!boxes.length) {
-    nUnsub = onSnapshot(query(collection(db, "inbox"), where("status", "==", "open")),
-      (q) => { window.FB.reads += Math.max(1, q.docChanges().length); got.set("", q.docs.map((d) => ({ id: d.id, ...d.data(), _box: "" }))); push(); },
-      (e) => onError(e.code || e.message));
-    return;
-  }
+  if (!boxes.length) { push(); onError("no bridge is plugged in"); return; }
   for (const box of boxes.slice()) (async () => {
     let seq = -1;
     while (!nStop && boxes.includes(box)) {
@@ -240,33 +220,27 @@ function needsOpen(onItems, onError) {
           if (c.reset || (c.changes || []).some((x) => x.coll === "inbox")) break;
         }
       } catch (e) {
-        onError(`${box.name}: ${String(e.message || e).slice(0, 60)}`);
+        if (nStop) return;
+        got.delete(box.name); push();
+        onError(`${box.name} is off: ${String(e.message || e).slice(0, 60)}`);
         seq = -1; await nWait(15000);
       }
     }
   })();
 }
-function needsClose() { nStop = true; if (nUnsub) nUnsub(); nUnsub = null; }
+function needsClose() { nStop = true; }
 // one answer write on one inbox record, on the box that holds it (the fields the page writes: data.ts answerItem, saveDraft)
 async function needsWrite(name, id, fields) {
-  const box = boxes.find((b) => b.name === name);
-  if (box) {
-    const r = await ask(box, { op: "update", path: `inbox/${id}`, fields });
-    if (!r || r.ok !== true) throw new Error((r && r.error) || "the box refused the answer");
-    window.FB.boxAsks += 1;
-    return "box";
-  }
-  await updateDoc(doc(db, "inbox", id), fields);
-  window.FB.writes += 1;
-  return "firestore";
+  const r = await ask(theBox(name), { op: "update", path: `inbox/${id}`, fields });
+  if (!r || r.ok !== true) throw new Error((r && r.error) || "the box refused the answer");
+  window.FB.boxAsks += 1;
+  return "box";
 }
 // a plan's title for the deck's line (one get per plan while the deck is open)
 async function planTitle(name, id) {
-  const box = boxes.find((b) => b.name === name);
-  if (box) { window.FB.boxAsks += 1; const d = (await ask(box, { op: "get", path: `plans/${id}` })).doc; return d ? d.title : ""; }
-  const d = await getDoc(doc(db, "plans", id));
-  window.FB.reads += 1;
-  return d.exists() ? d.data().title : "";
+  window.FB.boxAsks += 1;
+  const d = (await ask(theBox(name), { op: "get", path: `plans/${id}` })).doc;
+  return d ? d.title : "";
 }
 // a picture of an ask, from the box that asked (main.rs box_picture: its /ticket, then the bytes as a data URL)
 async function picture(name, path, cwd) {

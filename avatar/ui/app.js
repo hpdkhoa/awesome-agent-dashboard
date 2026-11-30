@@ -209,7 +209,7 @@ async function poll() {
   show();
 }
 
-// p11: every bridge from Firestore (the owner's picks "C: bridges publish, avatar listens", "All, merged + picker")
+// p11: every bridge, from the boxes themselves (the owner's picks "C: bridges publish, avatar listens", "All, merged + picker")
 const MACHINE_LIVE_S = 420;           // the bridge's keepalive (5 min) + 2 rounds: status.py MACHINE_LIVE_SECONDS
 let keyErr = "";   // s5
 let machines = null, signed = false, authError = "", localName = null, localSeen = false, localOk = false;
@@ -221,7 +221,7 @@ function merged() {
     const age = m.seenAt ? Math.max(0, (now - Date.parse(m.seenAt)) / 1000) : null;
     const self = !!localName && m.name === localName;
     // this PC's own bridge: /status answers or not, at once; the others: their record's age
-    const online = self && localSeen ? localOk : age != null && age < MACHINE_LIVE_S;
+    const online = self && localSeen ? localOk : !m.off && age != null && age < MACHINE_LIVE_S;
     return { name: m.name, self, online, seenAgoS: age == null ? null : Math.round(age), state: m.avatar || null, seenAt: m.seenAt || "" };
   });
   if (follow !== "all") rows = rows.filter((r) => r.name === follow);
@@ -617,7 +617,7 @@ function sendBoxes() {
   return (machines || []).map((m) => {
     const age = m.seenAt ? (now - Date.parse(m.seenAt)) / 1000 : null;
     const self = !!localName && m.name === localName;
-    return { name: m.name, online: self && localSeen ? localOk : age != null && age < MACHINE_LIVE_S, folders: m.folders || [] };
+    return { name: m.name, online: self && localSeen ? localOk : !m.off && age != null && age < MACHINE_LIVE_S, folders: m.folders || [] };
   });
 }
 function renderSend() {
@@ -677,8 +677,8 @@ for (const [id, k] of [["smodel", "model"], ["seffort", "effort"], ["smode", "mo
 
 // s2: the send path. NEW writes a start command (machine, folder, prompt), CONTINUE a message command (machine,
 // sessionId, cwd, prompt), shaped as the dashboard writes them (web/src/data.ts startRun, sendMessage), with the picked
-// exact model and effort. The command goes to the picked box: through its data API when it is a registered box, else to
-// Firestore (FB.send). The box's bridge runs it as it runs the page's commands.
+// exact model and effort. The command goes to the picked box: through its
+// data API (FB.send). The box's bridge runs it as it runs the page's commands.
 let sSending = false, sLast = null, sNote = "";
 const newCmdId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 20);
 function sendWhy() {

@@ -341,6 +341,10 @@ def handler(files: Files, origins: list[str], texts=None, usage=None, health=Non
     return H
 
 
+class Server(ThreadingHTTPServer):
+    request_queue_size = 128  # the page asks for every list at once when a bridge comes back; 5 (the default) refused some
+
+
 def serve(files: Files, origins: list[str], port: int, texts=None, usage=None, health=None, data=None, packs=None) -> ThreadingHTTPServer:
     """Starts the server on 127.0.0.1:port in a daemon thread. texts: a texts.Texts, for POST /text. usage: a
     usage.UsageCheck for POST /usage; the bridge's default one when texts is given and usage is not."""
@@ -352,7 +356,7 @@ def serve(files: Files, origins: list[str], port: int, texts=None, usage=None, h
         if fs.counter is None:
             fs.set_counter(Counter(data_dir() / "firestore-usage.json"))
         usage = UsageCheck(fs.counter, default_creds_path())
-    srv = ThreadingHTTPServer(("127.0.0.1", port), handler(files, origins, texts, usage, health, data, packs))
+    srv = Server(("127.0.0.1", port), handler(files, origins, texts, usage, health, data, packs))
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv

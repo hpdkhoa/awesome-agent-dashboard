@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { bridgePost } from "./FileView";
-import { pageReads } from "./data";
+import { pageReads } from "./pageReads";
 import { countAll } from "./storeData";
 import { dt, nf } from "./fmt";
 
@@ -136,7 +136,7 @@ function FirestoreBlock() {
           {counts && (
             <p className="small muted">
               stored: {nf(docs)} documents ·{" "}
-              {Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([n, c]) => `${n} ${nf(c)}`).join(" · ")} · counted with aggregation queries (one read per 1,000 documents)
+              {Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([n, c]) => `${n} ${nf(c)}`).join(" · ")} · counted on the bridges
             </p>
           )}
           <p className="small muted">

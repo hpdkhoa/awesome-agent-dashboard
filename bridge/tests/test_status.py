@@ -204,7 +204,7 @@ def test_background_reads_nothing_when_nobody_asks():
 # p10 (the owner's picks, 2026-11-11: "C: bridges publish, avatar listens", Firestore "Optimized")
 
 class Feeds:
-    """listen.AccountFeeds as the listens would hold it."""
+    """listen.LocalAccountFeeds as the feeds would hold it."""
 
     def __init__(self, data=None):
         self.data = data
@@ -220,14 +220,14 @@ def test_counts_come_from_the_listens_without_reads():
     st, now = make()
     st.feeds = Feeds(d)
     a = st.answer()
-    assert st.store.calls == 0  # no Firestore query: the listens hold the counts
+    assert st.store.calls == 0  # no query: the feeds hold the counts
     assert (a["runs"], a["sessions"], a["inbox"]) == (3, 2, 4)
     linux = [b for b in a["bridges"] if b["name"] == "linux"][0]
     assert linux["online"] and linux["state"]["status"] == "done"  # 400 s: inside the 420 s keepalive bar
     assert a["bridges"][0]["state"]["runs"] == 1  # this machine's own command, from the commands listen
 
 
-def test_listens_still_opening_ask_firestore_once():
+def test_feeds_still_opening_ask_the_store_once():
     st, now = make()
     st.feeds = Feeds(None)
     assert st.answer()["inbox"] == 1 and st.store.calls > 0
@@ -264,7 +264,7 @@ def test_account_feeds_read_counts_and_plan():
         def close(self):
             pass
 
-    af = listen.AccountFeeds.__new__(listen.AccountFeeds)
+    af = listen.LocalAccountFeeds.__new__(listen.LocalAccountFeeds)
     af.wall = lambda: NOW
     af.commands, af.inbox = F([{"status": "running"}]), F([{"status": "open"}, {"status": "open"}])
     af.live = None  # no listen on beats (2026-11-12): open sessions come from the process scan
@@ -351,16 +351,3 @@ def test_rest_calls_keep_one_connection_and_reopen_a_dropped_one(monkeypatch):
                                        ("GET", "/v1/projects/p/databases/(default)/documents/meta/b")]
     store._local.conn.drop = True  # the server closed the idle connection
     assert store.get("meta/c") == {} and len(made) == 2
-
-
-def test_publisher_also_writes_the_record_to_firestore_at_once():
-    from agent_bridge.status import Publisher
-    from test_inbox import FakeStore
-
-    local, fs = FakeStore(), FakeStore()
-    local.docs["machines/PC"] = {"name": "PC"}
-    p = Publisher(local, "PC", clock=lambda: 1000.0, also=fs)
-    assert p.publish({"status": "in progress", "runs": 1})
-    assert fs.docs["machines/PC"]["avatar"] == {"status": "in progress", "runs": 1} and fs.docs["machines/PC"]["seenAt"]
-    assert p.publish({"status": "done", "runs": 0})  # a change goes at once, no minute's wait
-    assert fs.docs["machines/PC"]["avatar"]["status"] == "done"

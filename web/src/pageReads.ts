@@ -2,13 +2,12 @@
 // only while their tab is open"; "A per-tab read capture written to the PC counter through the bridge, so next time
 // the page side shows too").
 //
-// - Every listener counts the documents it receives, by name. Every minute, and when the tab hides, the counts since
+// - Every Firestore listener (Money) counts the documents it receives, by name. Every minute, and when the tab hides, the counts since
 //   the last flush go to the bridge (POST /usage {what: "page"}), which adds them to its counter as "page:<name>".
 // - A tab that is hidden for more than GRACE_MS turns its listeners off; they come back when it shows again (a
 //   re-open re-reads the documents a query holds, so a quick tab switch keeps them on).
 import { useEffect, useState } from "react";
 import { bridgePost } from "./bridge";
-import { usingBackup } from "./fs";
 
 const GRACE_MS = 2 * 60 * 1000;
 const FLUSH_MS = 60 * 1000;
@@ -18,8 +17,8 @@ let total = 0;
 const pending: Record<string, number> = {};
 export const pageReads = () => total;
 export function countReads(n: number, name = "other"): void {
-  // the bridge's local database costs no Firestore read: only the backup's reads (the PC is off) are counted
-  if (n <= 0 || !usingBackup()) return;
+  // agent data comes from the bridges and costs no Firestore read: only Money's own records are counted here
+  if (n <= 0) return;
   total += n;
   pending[name] = (pending[name] ?? 0) + n;
 }
@@ -63,7 +62,7 @@ if (typeof document !== "undefined") {
   setInterval(() => void flushReads(), FLUSH_MS);
 }
 
-// Hooks that listen to Firestore depend on this: off while the tab is away, on again when it shows.
+// Hooks that listen depend on this: off while the tab is away, on again when it shows.
 export function useActive(): boolean {
   const [a, setA] = useState(active);
   useEffect(() => {

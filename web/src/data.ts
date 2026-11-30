@@ -3,10 +3,9 @@ import type { Phase } from "./phases";
 import { checkHash, itemHash, type HarnessItem, type HarnessTicks } from "./harness";
 import type { Base, Format, Kind } from "./planCheck";
 import { useEffect, useRef, useState } from "react";
-import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, setDoc, startAfter, updateDoc, where, type QueryConstraint, type QueryDocumentSnapshot } from "./fs";
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, setDoc, startAfter, updateDoc, where, type QueryConstraint, type QueryDocumentSnapshot, isGone, useUpKey } from "./fs";
 import { db } from "./firebase";
-import { countReads, useActive } from "./pageReads";
-export { pageReads, countReads } from "./pageReads";
+import { useActive } from "./pageReads";
 
 // The shapes the bridge writes (bridge/agent_bridge/aggregate.py).
 export type Tokens = {
@@ -213,7 +212,7 @@ export function usePlanRevises(planId: string | undefined): PlanRevise[] {
   useEffect(() => {
     if (!planId || !active) return;
     return onSnapshot(query(collection(db, "planRevises"), where("planId", "==", planId)), (s) =>
-      (countReads(s.docChanges().length, "planRevises"), setR(s.docs.map((d) => d.data() as PlanRevise).sort((a, b) => a.at.localeCompare(b.at)))));
+      (setR(s.docs.map((d) => d.data() as PlanRevise).sort((a, b) => a.at.localeCompare(b.at)))));
   }, [planId, active]);
   return r;
 }
@@ -227,14 +226,14 @@ export type BoardCheck = { at: string; rules: BoardRule[]; pass: number; fail: n
 export type BoardSeen = { id: string; planId: string; lines: string[]; version: number; at: string };
 export function useBoardSeen(planId: string): { loaded: boolean; prev: BoardSeen | null } {
   const [got, setGot] = useState<{ id: string; prev: BoardSeen | null } | null>(null);
+  const upKey = useUpKey();
   useEffect(() => {
     let live = true;
     getDocs(query(collection(db, "boardSeen"), where("planId", "==", planId))).then((s) => {
-      countReads(s.docs.length, "boardSeen");
       if (live) setGot({ id: planId, prev: (s.docs[0]?.data() as BoardSeen) ?? null });
     }, () => live && setGot({ id: planId, prev: null }));
     return () => { live = false; };
-  }, [planId]);
+  }, [planId, upKey]);
   return got?.id === planId ? { loaded: true, prev: got.prev } : { loaded: false, prev: null };
 }
 export const saveBoardSeen = (planId: string, version: number, lines: string[]) =>
@@ -326,7 +325,7 @@ function useCollection<T>(key: string, ...constraints: QueryConstraint[]): T[] |
   const name = key.split("@")[0]; // "usage@14": the collection, then a tag that makes the query re-open when it changes
   useEffect(() => {
     if (!active) return;
-    return onSnapshot(query(collection(db, name), ...constraints), (s) => (countReads(s.docChanges().length, name), setRows(s.docs.map((d) => d.data() as T))));
+    return onSnapshot(query(collection(db, name), ...constraints), (s) => (setRows(s.docs.map((d) => d.data() as T))));
   }, [key, active]);
   return rows;
 }
@@ -365,7 +364,6 @@ export function usePager<T extends { id: string }>(name: string, orderField: str
     const from = last ?? (seeded.length ? rowSnap(name, seeded[seeded.length - 1]) : null);
     const q = query(collection(db, name), ...constraints, orderBy(orderField, "desc"), ...(from ? [startAfter(from)] : []), limit(PAGE));
     getDocs(q).then((s) => {
-      countReads(s.docs.length, `${name} (older)`);
       setRows((r) => [...r, ...seeded, ...s.docs.map((d) => d.data() as T)]);
       setLast(s.docs[s.docs.length - 1] ?? from);
       setDone(s.docs.length < PAGE);
@@ -374,7 +372,8 @@ export function usePager<T extends { id: string }>(name: string, orderField: str
     }, () => setLoading(false));
   };
   const patch = (row: T) => setRows((r) => r.map((x) => (x.id === row.id ? row : x)));
-  return { rows, patch, more, loading, done, pages };
+  useUpKey(); // drawn again when a bridge goes off or comes back
+  return { rows: rows.filter((r) => !isGone(name, r.id)), patch, more, loading, done, pages };
 }
 // A row that leaves the live list (a cancelled review that closed) is read once more, so the copy Show more read earlier
 // never shows its old state again (the owner, 2026-11-29: "the status is not changed and the message is not became old").
@@ -386,7 +385,6 @@ export function useLeft<T extends { id: string }>(pager: Pager<T>, live: T[] | n
     if (!live) return;
     for (const id of leftLive(before.current, live, pager.rows))
       getDoc(doc(db, name, id)).then((s) => {
-        countReads(1, `${name} (left)`);
         if (s.exists()) pager.patch(s.data() as T);
       }, () => undefined);
     before.current = live.map((r) => r.id);
@@ -401,7 +399,7 @@ export function useSessions(older: boolean): Session[] | null {
     const q = older
       ? query(collection(db, "sessions"), orderBy("lastAt", "desc"), limit(PAGE))
       : query(collection(db, "sessions"), where("lastAt", ">=", since), orderBy("lastAt", "desc"), limit(PAGE));
-    return onSnapshot(q, (s) => (countReads(s.docChanges().length, "sessions"), setRows(s.docs.map((d) => d.data() as Session))));
+    return onSnapshot(q, (s) => (setRows(s.docs.map((d) => d.data() as Session))));
   }, [older, active]);
   return rows;
 }
@@ -424,7 +422,7 @@ function useScoped<T>(name: string, field: string, value: string | undefined): T
   useEffect(() => {
     if (!value) return setRows([]);
     if (!active) return;
-    return onSnapshot(query(collection(db, name), where(field, "==", value)), (s) => (countReads(s.docChanges().length, `${name} (plan)`), setRows(s.docs.map((d) => d.data() as T))));
+    return onSnapshot(query(collection(db, name), where(field, "==", value)), (s) => (setRows(s.docs.map((d) => d.data() as T))));
   }, [name, field, value, active]);
   return rows;
 }
@@ -437,7 +435,7 @@ export function usePlanVersions(planId: string | undefined): PlanVersion[] | nul
     if (!planId) return setRows(null);
     if (!active) return;
     return onSnapshot(query(collection(db, "planVersions"), where("planId", "==", planId)), (s) =>
-      (countReads(s.docChanges().length, "planVersions"), setRows(s.docs.map((d) => d.data() as PlanVersion).sort((a, b) => a.n - b.n))),
+      (setRows(s.docs.map((d) => d.data() as PlanVersion).sort((a, b) => a.n - b.n))),
     );
   }, [planId, active]);
   return rows;
@@ -638,7 +636,7 @@ export function usePlanSteps(planId: string | undefined): PlanStep[] | null {
   useEffect(() => {
     if (!planId || !active) return;
     return onSnapshot(query(collection(db, "planSteps"), where("planId", "==", planId)), (s) =>
-      (countReads(s.docChanges().length, "planSteps"), setRows(s.docs.map((d) => d.data() as PlanStep))));
+      (setRows(s.docs.map((d) => d.data() as PlanStep))));
   }, [planId, active]);
   return rows;
 }
@@ -650,7 +648,7 @@ export function usePlanGenerated(planId: string | undefined): PlanGenerated | nu
   const active = useActive();
   useEffect(() => {
     if (!planId || !active) return;
-    return onSnapshot(doc(db, "planGenerated", planId), (s) => (countReads(1, "planGenerated"), setG((s.data() as PlanGenerated) ?? { planId, versions: {} })));
+    return onSnapshot(doc(db, "planGenerated", planId), (s) => (setG((s.data() as PlanGenerated) ?? { planId, versions: {} })));
   }, [planId, active]);
   return g;
 }
@@ -661,7 +659,7 @@ export function useHarness(planId: string | undefined): HarnessTicks | null {
   const active = useActive();
   useEffect(() => {
     if (!planId || !active) return;
-    return onSnapshot(doc(db, "planHarness", planId), (s) => (countReads(1, "planHarness"), setT((s.data() as HarnessTicks) ?? { planId, items: {} })));
+    return onSnapshot(doc(db, "planHarness", planId), (s) => (setT((s.data() as HarnessTicks) ?? { planId, items: {} })));
   }, [planId, active]);
   return t;
 }
@@ -688,7 +686,7 @@ export function usePlanPicks(planId: string | undefined): PlanPicks | null {
   const active = useActive();
   useEffect(() => {
     if (!planId || !active) return;
-    return onSnapshot(doc(db, "planPicks", planId), (s) => (countReads(1, "planPicks"), setP((s.data() as PlanPicks) ?? { planId, steps: {} })));
+    return onSnapshot(doc(db, "planPicks", planId), (s) => (setP((s.data() as PlanPicks) ?? { planId, steps: {} })));
   }, [planId, active]);
   return p;
 }
@@ -707,7 +705,7 @@ export function useStepChecks(planId: string | undefined): StepCheck[] {
   useEffect(() => {
     if (!planId || !active) return;
     return onSnapshot(query(collection(db, "planChecks"), where("planId", "==", planId)), (s) =>
-      (countReads(s.docChanges().length, "planChecks"), setC(s.docs.map((d) => d.data() as StepCheck))));
+      (setC(s.docs.map((d) => d.data() as StepCheck))));
   }, [planId, active]);
   return c;
 }
@@ -722,7 +720,7 @@ export function usePlanRound(planId: string | undefined): PlanRound | null {
   const active = useActive();
   useEffect(() => {
     if (!planId || !active) return;
-    return onSnapshot(doc(db, "planRounds", planId), (s) => (countReads(1, "planRounds"), setR((s.data() as PlanRound) ?? null)));
+    return onSnapshot(doc(db, "planRounds", planId), (s) => (setR((s.data() as PlanRound) ?? null)));
   }, [planId, active]);
   return r;
 }
@@ -740,7 +738,7 @@ export function useClaims(planId: string | undefined): Claim[] {
   useEffect(() => {
     if (!planId || !active) return;
     return onSnapshot(query(collection(db, "boxClaims"), where("planId", "==", planId)), (s) =>
-      (countReads(s.docChanges().length, "boxClaims"), setC(s.docs.map((d) => d.data() as Claim))));
+      (setC(s.docs.map((d) => d.data() as Claim))));
   }, [planId, active]);
   return c;
 }
@@ -784,7 +782,7 @@ export function usePlanGlance(planId: string | undefined): PlanGlance | null {
   useEffect(() => {
     if (!planId || !active) return;
     return onSnapshot(query(collection(db, "planGlance"), where("planId", "==", planId)), (s) =>
-      (countReads(s.docChanges().length, "planGlance"), setG((s.docs[0]?.data() as PlanGlance) ?? null)));
+      (setG((s.docs[0]?.data() as PlanGlance) ?? null)));
   }, [planId, active]);
   return g;
 }
@@ -800,7 +798,7 @@ export function useStepEvidence(planId: string | undefined): StepEvidence[] {
   useEffect(() => {
     if (!planId || !active) return;
     return onSnapshot(query(collection(db, "planEvidence"), where("planId", "==", planId)), (s) =>
-      (countReads(s.docChanges().length, "planEvidence"), setE(s.docs.map((d) => d.data() as StepEvidence))));
+      (setE(s.docs.map((d) => d.data() as StepEvidence))));
   }, [planId, active]);
   return e;
 }
@@ -874,7 +872,7 @@ export function usePlanChain(planId: string | undefined): PlanChain | null {
   const active = useActive();
   useEffect(() => {
     if (!planId || !active) return;
-    return onSnapshot(doc(db, "planChains", planId), (s) => (countReads(1, "planChains"), setC((s.data() as PlanChain) ?? null)));
+    return onSnapshot(doc(db, "planChains", planId), (s) => (setC((s.data() as PlanChain) ?? null)));
   }, [planId, active]);
   return c;
 }

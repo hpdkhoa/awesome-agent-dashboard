@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { nf } from "./fmt";
-import type { QueryDocumentSnapshot } from "./fs";
+import { useUpKey, type QueryDocumentSnapshot } from "./fs";
 import { MoreMenu } from "./MoreMenu";
 import { COLLECTIONS, countAll, listPage, removeRows, type Row } from "./storeData";
 
@@ -17,7 +17,8 @@ export function StorageSide({ picked, onPick }: { picked: string; onPick: (name:
     setError("");
     countAll().then(setCounts, (e) => setError(String(e.code ?? e)));
   };
-  useEffect(load, []);
+  const upKey = useUpKey();
+  useEffect(load, [upKey]);
   return (
     <div className="pad">
       <ul className="list">
@@ -49,6 +50,7 @@ export function StorageView({ name }: { name: string }) {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  const upKey = useUpKey();
 
   async function page(after?: QueryDocumentSnapshot) {
     setBusy(true);
@@ -67,7 +69,7 @@ export function StorageView({ name }: { name: string }) {
     setSel(new Set());
     setMsg("");
     page();
-  }, [name]);
+  }, [name, upKey]);
 
   const toggle = (p: string) =>
     setSel((s) => {

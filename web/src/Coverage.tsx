@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import { collection, getDocs, query, where } from "./fs";
+import { collection, getDocs, query, useUpKey, where } from "./fs";
 import { db } from "./firebase";
 import { ticket } from "./FileView";
-import { countReads } from "./pageReads";
 import { Chunks } from "./BoardRules";
 import { SrcLine, type SrcCtx } from "./SourceChip";
 import { Section } from "./Section";
@@ -22,19 +21,20 @@ export function CoverageBar({ planId, base, ctx }: { planId: string; base: Base;
   const [records, setRecords] = useState<{ id: string; title: string; source: string }[] | null>(null);
   const [logRows, setLogRows] = useState<LogRow[] | null>(null);
   const [err, setErr] = useState("");
+  const upKey = useUpKey();
   useEffect(() => {
     let live = true;
+    setErr("");
     getDocs(query(collection(db, "records"), where("plan", "==", planId))).then((s) => {
-      countReads(s.size || 1, "records");
       const list = s.docs.map((d) => d.data() as { id: string; title?: string; text?: string; source?: string; status?: string })
         .filter((r) => r.status !== "deleted")
         // the record's first full sentence, not its stored title (some titles are stored cut mid-word; the owner's pick,
         // 2026-11-20: "First sentence of the text")
         .map((r) => ({ id: r.id, title: firstSentence(r.text ?? "") || r.title || "", source: r.source ?? "" }));
       if (live) setRecords(list);
-    }, (e) => live && setErr(String(e?.message ?? e)));
+    }, (e) => { if (live) { setRecords(null); setErr(String(e?.message ?? e)); } });
     return () => { live = false; };
-  }, [planId]);
+  }, [planId, upKey]);
   // the feedback logs: the ones the plan's KB records come from, and any the board names
   // (one path per file: "K:/a" and "K:\a" are the same log)
   const logs = records === null ? null : [...new Map([

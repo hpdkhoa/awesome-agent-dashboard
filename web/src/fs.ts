@@ -1,21 +1,19 @@
 // The page's database calls, with the names the Firestore SDK has, served by the bridges' local databases (the owner's
-// words, 2026-11-13: "switch firestore into local DB in the place bridge is hosted, and then use the bridge to read and
-// write to that DB, firestore can keep as backup but I want to least the read request from firestore"; then: "use
-// firestore as control plane, the bridge and data on dashboard will select directly from each bridge ... each bridge
-// give out their data and dashboard will render all data after filter in dashboard side").
+// words, 2026-11-13: "each bridge give out their data and dashboard will render all data after filter in dashboard
+// side"; 2026-11-29: "I want the dashboard connect to bridges and show the data from these multiple bridge, when bridge
+// off then just state it out, no more back up"). No agent data is read from or written to Firestore.
 //
 // - Every plugged box (bridge.ts) is asked; the answers are merged by id, sorted and cut here. A record belongs to the
 //   box that gave it: its updates and deletes go back there. A new record goes to the box its `machine` names, or to
 //   the box that holds its plan; settings (meta, pushSubs) go to every box.
 // - Live updates: one open "changes" call per box; a listener asks again only when its collection changed there.
-// - A box is off: its records are missing until it is back; the header says which. Every box is off (the owner's pick
-//   1b): reads fall back to the Firestore backup, read-only. Every 30 s the page tries the boxes again.
-// - No box keeps its data locally yet (before the import, or DB=firestore): Firestore itself, as before the switch.
-// Money (moneyData.ts) stays on Firestore itself (the owner's pick 2b) and does not come through here.
-import * as fb from "firebase/firestore";
+// - A box is off: none of its records are shown until it is back; the header names it. Every box is off: the page says
+//   so and shows no data. An off box is tried again after 2, 5, 10 and then every 30 s. One missed call is asked once
+//   more before a box counts as off, so a short drop does not empty the page.
+// Money (moneyData.ts), the bridge list (bridge.ts), claims (ClaimChip.tsx) and the sign-in check (owner.ts) are the
+// only things on Firestore.
 import { useEffect, useState } from "react";
-import { BridgeDown, boxes, NoDataApi, postTo, type Box } from "./bridge";
-import { db as realDb } from "./firebase";
+import { BridgeDown, boxes, postTo, type Box } from "./bridge";
 import { mergeRows, targetOf, type Row, type Write } from "./fanout";
 
 type Filter = [string, string, unknown];
@@ -48,20 +46,20 @@ export const startAfter = (snap: QueryDocumentSnapshot): QueryConstraint => ({ t
 export const query = (c: CollRef | Query, ...cons: QueryConstraint[]): Query =>
   c.kind === "coll" ? { kind: "query", name: c.name, cons } : { kind: "query", name: c.name, cons: [...c.cons, ...cons] };
 
-// the boxes and where the data comes from now -----------------------------------------------------------------------
-export type Source = "bridge" | "backup" | "firestore";
+// the boxes ---------------------------------------------------------------------------------------------------------
+// loading: the bridge list is not read yet; none: no box is plugged in; off: every plugged box is off; on: one answers
+export type Source = "loading" | "none" | "off" | "on";
 export type BoxState = { name: string; url: string; up: boolean };
 type Live = Box & { up: boolean; seq: number; pumping: boolean };
 let live: Live[] | null = null;
-let source: Source = "bridge";
 const owners = new Map<string, string>(); // record path -> the url of the box that gave it
 const seen = new Set<() => void>();
 const tell = () => seen.forEach((f) => f());
+const sourceNow = (): Source => (live === null ? "loading" : !live.length ? "none" : live.some((b) => b.up) ? "on" : "off");
 
-export const forceSource = (s: Source) => setSource(s); // tests, and nothing else: the page's logic against the emulator
-export const usingBackup = () => source !== "bridge"; // any read from Firestore itself, backup or not
+export const boxStates = (): BoxState[] => (live ?? []).map((b) => ({ name: b.name, url: b.url, up: b.up }));
 export function useSource(): { source: Source; boxes: BoxState[] } {
-  const snap = () => ({ source, boxes: (live ?? []).map((b) => ({ name: b.name, url: b.url, up: b.up })) });
+  const snap = () => ({ source: sourceNow(), boxes: boxStates() });
   const [s, setS] = useState(snap);
   useEffect(() => {
     const f = () => setS(snap());
@@ -73,41 +71,57 @@ export function useSource(): { source: Source; boxes: BoxState[] } {
   }, []);
   return s;
 }
+// The boxes that answer now, as one text: something read once (no listener) is read again when it changes.
+export const useUpKey = (): string => useSource().boxes.filter((b) => b.up).map((b) => b.url).join(" ");
+// The box that gave this record is off, unplugged or gone: a list read earlier leaves the record out.
+export const isGone = (coll: string, id: string): boolean => {
+  const url = owners.get(`${coll}/${id}`);
+  return !!url && live !== null && !live.some((b) => b.url === url && b.up);
+};
 
+let reading: Promise<void> | null = null;
 async function all(): Promise<Live[]> {
-  if (!live) live = (await boxes()).map((b) => ({ ...b, up: true, seq: -1, pumping: false }));
-  return live;
+  if (!live) {
+    reading ??= boxes().then((list) => {
+      live ??= list.map((b) => ({ ...b, up: true, seq: -1, pumping: false }));
+      tell();
+    }).finally(() => {
+      reading = null;
+    });
+    await reading;
+  }
+  return live ?? [];
 }
 // The registry changed (a box plugged or unplugged): take the new list, keep what is known about the old boxes.
 export async function reloadBoxes(): Promise<void> {
   const old = live ?? [];
   live = (await boxes()).map((b) => old.find((o) => o.url === b.url) ?? { ...b, up: true, seq: -1, pumping: false });
-  if (source !== "firestore") setSource("bridge", true);
   tell();
+  for (const l of listeners) void refresh(l);
+  for (const b of live) void pump(b);
+  if (live.some((b) => !b.up)) retryLater();
 }
 
+const RETRY_MS = [2000, 5000, 10000, 30000];
+const CONFIRM_MS = 1500;
 let retry: ReturnType<typeof setTimeout> | null = null;
-function setSource(s: Source, again = false) {
-  if (s === source && !again) return;
-  source = s;
-  tell();
-  for (const l of listeners) restart(l);
-  if (s === "bridge") for (const b of live ?? []) void pump(b);
-}
+let tries = 0;
 function retryLater() {
   if (retry) return;
   retry = setTimeout(async () => {
     retry = null;
-    for (const b of (live ?? []).filter((x) => !x.up)) {
+    tries += 1;
+    await Promise.all((live ?? []).filter((x) => !x.up).map(async (b) => {
       try {
         await postTo(b.url, "/data", { op: "seq" });
         mark(b, true);
       } catch {
         // still off
       }
-    }
+    }));
     if ((live ?? []).some((x) => !x.up)) retryLater();
-  }, 30000);
+    else tries = 0;
+  }, RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]);
 }
 function mark(b: Live, up: boolean) {
   if (b.up === up) return;
@@ -116,35 +130,47 @@ function mark(b: Live, up: boolean) {
     b.seq = -1;
     retryLater();
   }
-  const anyUp = (live ?? []).some((x) => x.up);
-  if (source !== "firestore") {
-    if (!anyUp) setSource("backup");
-    else if (source === "backup") setSource("bridge");
-    else {
-      for (const l of listeners) void refresh(l); // one box came or went: every list is asked again
-      if (up) void pump(b);
+  tell();
+  for (const l of listeners) void refresh(l); // one box came or went: every list is asked again
+  if (up) void pump(b);
+}
+const OFF = "Every bridge is off: nothing was read or saved. Try again when a bridge is back.";
+const NONE = "No bridge is plugged in: plug one in under Boxes.";
+const offText = () => (sourceNow() === "none" ? NONE : OFF);
+
+const ASKS = new Set(["get", "find", "count", "seq", "changes"]); // safe to ask again; a write never is
+const ASK_TRIES = 4;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// One probe at a time decides whether a box is off, however many calls failed together: after a bridge comes back, every
+// list asks it at once, and a few refused calls in that burst must not turn it off again.
+const probes = new Map<Live, Promise<boolean>>();
+function probe(b: Live): Promise<boolean> {
+  let p = probes.get(b);
+  if (!p) {
+    p = pause(CONFIRM_MS).then(() => postTo(b.url, "/data", { op: "seq" })).then(() => true, (e) => !(e instanceof BridgeDown))
+      .then((up) => {
+        mark(b, up);
+        return up;
+      }).finally(() => probes.delete(b));
+    probes.set(b, p);
+  }
+  return p;
+}
+async function callBox<T>(b: Live, body: { op: string; [k: string]: unknown }, signal?: AbortSignal): Promise<T> {
+  for (let n = 1; ; n++) {
+    try {
+      const r = await postTo<T>(b.url, "/data", body, signal);
+      mark(b, true);
+      return r;
+    } catch (e) {
+      if (!(e instanceof BridgeDown) || signal?.aborted || !b.up) throw e;
+      if (!(await probe(b)) || !ASKS.has(body.op) || n >= ASK_TRIES) throw e;
+      await pause(Math.random() * 300 * n); // the calls of one burst spread out
     }
   }
-  tell();
 }
-const READ_ONLY = "The PC is off: the page shows the Firestore backup, read-only. Try again when the bridge is back.";
-
-async function callBox<T>(b: Live, body: unknown, signal?: AbortSignal): Promise<T> {
-  try {
-    const r = await postTo<T>(b.url, "/data", body, signal);
-    mark(b, true);
-    return r;
-  } catch (e) {
-    if (e instanceof NoDataApi) {
-      if ((live ?? []).length <= 1) setSource("firestore");
-      else mark(b, false);
-    } else if (e instanceof BridgeDown && !signal?.aborted) mark(b, false);
-    throw e;
-  }
-}
-// The boxes that answer now; empty: use Firestore (the backup, or Firestore itself).
+// The boxes that answer now.
 async function ups(): Promise<Live[]> {
-  if (source !== "bridge") return [];
   return (await all()).filter((b) => b.up);
 }
 
@@ -176,11 +202,13 @@ function findBody(q: Query) {
   };
 }
 
-// Every box that answers is asked; null: none answered (use Firestore).
+// Every box that answers is asked; null: none answered.
 async function findAll(q: Query): Promise<Row[] | null> {
   const list = await ups();
   if (!list.length) return null;
   const got = await Promise.allSettled(list.map((b) => callBox<{ docs: Row[] }>(b, findBody(q))));
+  // a box that is on but did not answer this call: a list without its part would look complete, so it is asked again
+  if (got.some((g, i) => g.status === "rejected" && g.reason instanceof BridgeDown && list[i].up)) throw new BridgeDown("A bridge that is on did not answer: asked again.");
   const parts: Row[][] = [];
   got.forEach((g, i) => {
     if (g.status !== "fulfilled") return;
@@ -216,68 +244,32 @@ async function getAll(ref: DocRef): Promise<{ doc: Data | null } | null> {
   return answered ? { doc: null } : null;
 }
 
-// Firestore itself: the backup while every box is off, or the database before the switch ---------------------------
-function realQuery(q: Query): fb.Query {
-  const { order } = shape(q);
-  const cons = q.cons.map((c) =>
-    c.t === "where" ? fb.where(c.f[0], c.f[1] as fb.WhereFilterOp, c.f[2])
-    : c.t === "orderBy" ? fb.orderBy(c.field, c.desc ? "desc" : "asc")
-    : c.t === "limit" ? fb.limit(c.n)
-    : fb.startAfter(order ? fieldOf(c.snap.data(), order.field) : c.snap.id));
-  return fb.query(fb.collection(realDb, q.name), ...cons);
-}
-const fromReal = (s: fb.QuerySnapshot): Row[] => s.docs.map((d) => ({ id: d.id, data: d.data() as Data }));
-
-// one-shot reads -----------------------------------------------------------------------------------------------------
+// one-shot reads: with no box that answers they fail, saying so ------------------------------------------------------
 export async function getDoc(ref: DocRef): Promise<DocumentSnapshot> {
   const got = await getAll(ref);
-  if (got) return docSnap(ref, got.doc);
-  const s = await fb.getDoc(fb.doc(realDb, ref.coll, ref.id));
-  return docSnap(ref, s.exists() ? (s.data() as Data) : null);
+  if (!got) throw new BridgeDown(offText());
+  return docSnap(ref, got.doc);
 }
 export async function getDocs(q: Query | CollRef): Promise<QuerySnapshot> {
   const qq = q.kind === "coll" ? query(q) : q;
   const rows = await findAll(qq);
-  return querySnap(qq.name, rows ?? fromReal(await fb.getDocs(realQuery(qq))));
+  if (!rows) throw new BridgeDown(offText());
+  return querySnap(qq.name, rows);
 }
 export async function getCountFromServer(c: CollRef) {
   const list = await ups();
-  if (list.length) {
-    const got = await Promise.allSettled(list.map((b) => callBox<{ count: number }>(b, { op: "count", coll: c.name })));
-    const ok = got.filter((g) => g.status === "fulfilled") as PromiseFulfilledResult<{ count: number }>[];
-    if (ok.length) {
-      const n = ok.reduce((a, g) => a + g.value.count, 0);
-      return { data: () => ({ count: n }) };
-    }
-  }
-  const s = await fb.getCountFromServer(fb.collection(realDb, c.name));
-  return { data: () => ({ count: s.data().count }) };
+  const got = await Promise.allSettled(list.map((b) => callBox<{ count: number }>(b, { op: "count", coll: c.name })));
+  const ok = got.filter((g) => g.status === "fulfilled") as PromiseFulfilledResult<{ count: number }>[];
+  if (!ok.length) throw new BridgeDown(offText());
+  const n = ok.reduce((a, g) => a + g.value.count, 0);
+  return { data: () => ({ count: n }) };
 }
 
-// writes: to the box that owns the record; Firestore only before the switch; the backup is read-only ---------------
-const realRef = (path: string) => fb.doc(realDb, path.split("/")[0], path.split("/")[1]);
-async function realWrite(ws: Write[]): Promise<void> {
-  if (ws.length === 1) {
-    const w = ws[0];
-    if (w.op === "set") await fb.setDoc(realRef(w.path), w.data, { merge: w.merge });
-    else if (w.op === "update") await fb.updateDoc(realRef(w.path), w.fields);
-    else await fb.deleteDoc(realRef(w.path));
-    return;
-  }
-  const b = fb.writeBatch(realDb);
-  for (const w of ws) {
-    if (w.op === "set") b.set(realRef(w.path), w.data, { merge: w.merge });
-    else if (w.op === "update") b.update(realRef(w.path), w.fields);
-    else b.delete(realRef(w.path));
-  }
-  await b.commit();
-}
+// writes: to the box that owns the record ----------------------------------------------------------------------------
 async function write(ws: Write[]): Promise<void> {
-  if (source === "firestore") return realWrite(ws);
-  if (source === "backup") throw new Error(READ_ONLY);
   const everyone = await all();
   const list = everyone.filter((b) => b.up);
-  if (!list.length) throw new Error(READ_ONLY);
+  if (!list.length) throw new Error(offText());
   const per = new Map<Live, Write[]>();
   const anywhere: Write[] = []; // an update or delete of a record no box has shown yet: every box is asked
   for (const w of ws) {
@@ -303,8 +295,7 @@ async function write(ws: Write[]): Promise<void> {
       if (hit >= 0 && w.op === "update") owners.set(w.path, list[hit].url);
     }
   } catch (e) {
-    if (e instanceof NoDataApi && (source as Source) === "firestore") return realWrite(ws); // callBox just found the bridge keeps Firestore
-    throw e instanceof BridgeDown ? new Error(READ_ONLY) : e;
+    throw e instanceof BridgeDown ? new Error("The bridge did not answer: not saved. Try again when it is back.") : e;
   }
 }
 export const setDoc = (ref: DocRef, data: Data, opts?: { merge?: boolean }) => write([{ op: "set", path: ref.path, data, merge: !!opts?.merge }]);
@@ -322,54 +313,47 @@ export function writeBatch(_db: unknown) {
 
 // listeners ----------------------------------------------------------------------------------------------------------
 type Listener = {
-  target: Query | DocRef; cb: (s: never) => void; before?: Map<string, string>; stopReal?: () => void; gone?: boolean;
+  target: Query | DocRef; cb: (s: never) => void; before?: Map<string, string>; gone?: boolean; again?: ReturnType<typeof setTimeout>;
 };
 const listeners = new Set<Listener>();
 const collOf = (l: Listener) => (l.target.kind === "doc" ? l.target.coll : l.target.name);
 
 async function refresh(l: Listener): Promise<void> {
-  if (l.gone || source !== "bridge") return;
+  if (l.gone) return;
   try {
     if (l.target.kind === "doc") {
       const got = await getAll(l.target);
-      if (!got) return;
-      const key = JSON.stringify(got.doc);
+      if (!got && sourceNow() === "on") return; // a box went away meanwhile: mark() asks again
+      const data = got ? got.doc : null; // no box answers: nothing is shown
+      const key = JSON.stringify(data);
       if (l.before?.get("doc") === key) return;
       l.before = new Map([["doc", key]]);
-      if (!l.gone) (l.cb as (s: DocumentSnapshot) => void)(docSnap(l.target, got.doc));
+      if (!l.gone) (l.cb as (s: DocumentSnapshot) => void)(docSnap(l.target, data));
     } else {
-      const rows = await findAll(l.target);
-      if (!rows) return;
+      const found = await findAll(l.target);
+      if (!found && sourceNow() === "on") return;
+      const rows = found ?? []; // no box answers: nothing is shown
       const snap = querySnap(l.target.name, rows, l.before);
       if (l.before && snap.docChanges().length === 0) return;
       l.before = new Map(rows.map((r) => [r.id, JSON.stringify(r.data)]));
       if (!l.gone) (l.cb as (s: QuerySnapshot) => void)(snap);
     }
   } catch {
-    // a box went away: mark() asked every listener again, or moved them to the backup
+    // a box went away: mark() asked every listener again. A call that got no answer from a box that is on: asked again
+    if (!l.gone && sourceNow() === "on" && !l.again) {
+      l.again = setTimeout(() => {
+        l.again = undefined;
+        void refresh(l);
+      }, 5000);
+    }
   }
 }
-function restart(l: Listener) {
-  l.stopReal?.();
-  l.stopReal = undefined;
-  l.before = undefined;
-  if (l.gone) return;
-  if (source === "bridge") void refresh(l);
-  else if (l.target.kind === "doc") {
-    const ref = l.target;
-    l.stopReal = fb.onSnapshot(fb.doc(realDb, ref.coll, ref.id), (s) => (l.cb as (s: DocumentSnapshot) => void)(docSnap(ref, s.exists() ? (s.data() as Data) : null)), () => undefined);
-  } else {
-    const q = l.target;
-    l.stopReal = fb.onSnapshot(realQuery(q), (s) => (l.cb as (s: QuerySnapshot) => void)(querySnap(q.name, fromReal(s))), () => undefined);
-  }
-}
-
 // one open call per box for every listener: the box answers when something changed there, or after 25 s
 async function pump(b: Live): Promise<void> {
   if (b.pumping) return;
   b.pumping = true;
   try {
-    while (listeners.size > 0 && source === "bridge" && b.up && (live ?? []).includes(b)) {
+    while (listeners.size > 0 && b.up && (live ?? []).includes(b)) {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
         await new Promise((r) => setTimeout(r, 5000)); // a hidden tab asks nothing; its listeners refresh when it shows
         continue;
@@ -392,12 +376,11 @@ async function pump(b: Live): Promise<void> {
   }
 }
 async function pumpAll(): Promise<void> {
-  if (source !== "bridge") return;
   for (const b of await all()) void pump(b);
 }
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && source === "bridge") {
+    if (document.visibilityState === "visible") {
       for (const b of live ?? []) b.seq = -1; // changes while hidden were not followed: ask every listener once
       for (const l of listeners) void refresh(l);
       void pumpAll();
@@ -410,11 +393,11 @@ export function onSnapshot(target: Query | CollRef, cb: (s: QuerySnapshot) => vo
 export function onSnapshot(target: DocRef | Query | CollRef, cb: ((s: DocumentSnapshot) => void) | ((s: QuerySnapshot) => void)): () => void {
   const l: Listener = { target: target.kind === "coll" ? query(target) : target, cb: cb as (s: never) => void };
   listeners.add(l);
-  restart(l);
+  void refresh(l);
   void pumpAll();
   return () => {
     l.gone = true;
-    l.stopReal?.();
+    if (l.again) clearTimeout(l.again);
     listeners.delete(l);
   };
 }
