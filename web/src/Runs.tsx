@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useKept } from "./kept";
 import { forSession, QUOTE_EVENT, takeQuote } from "./quote";
 import {
   addRoot, localRun, newestFirst, PAGE, cancelMessage, checkSession, continueRun, forceMessage, setAutoContinue, planFromSession, PLAN_KINDS, searchRun, sendMessage, setRunMode, startRun, stopRun, useRunMode,
@@ -71,7 +72,7 @@ export function StartForm({ machines, plan = false }: { machines: Machine[]; pla
   const [pick, setPick] = useState(0);
   const [w, setW] = useState<RunWith>({});
   const [keep, setKeep] = useState(true);
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useKept(plan ? "start.plan" : "start.session");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -204,7 +205,7 @@ export function FilePicker({ machine, picked, onChange }: { machine: string; pic
 const secs = (ms?: number | null) => (ms == null ? "" : `${(ms / 1000).toFixed(1)} s`);
 export function SearchBox({ machines, runs }: { machines: Machine[]; runs: Run[] }) {
   const [box, setBox] = useState("");
-  const [q, setQ] = useState("");
+  const [q, setQ, sent] = useKept("search.web");
   const [mine, setMine] = useState<string | null>(null);
   const [error, setError] = useState("");
   const name = box || machines[0]?.name || "";
@@ -215,6 +216,7 @@ export function SearchBox({ machines, runs }: { machines: Machine[]; runs: Run[]
     setError("");
     try {
       setMine(await searchRun(name, q.trim()));
+      sent();
     } catch (e) {
       setError(String((e as { code?: string }).code ?? e));
     }
@@ -254,8 +256,8 @@ export function SearchBox({ machines, runs }: { machines: Machine[]; runs: Run[]
 function AddFolder({ machines }: { machines: Machine[] }) {
   const [open, setOpen] = useState(false);
   const [machine, setMachine] = useState(machines[0]?.name ?? "");
-  const [name, setName] = useState("");
-  const [folder, setFolder] = useState("");
+  const [name, setName] = useKept("addfolder.name");
+  const [folder, setFolder] = useKept("addfolder.path");
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   if (!open) return <p className="small"><button onClick={() => setOpen(true)}>Add a work folder</button></p>;
@@ -330,7 +332,7 @@ function StatusLine({ check }: { check?: Run }) {
 export const remoteUrl = (id: string) => `https://claude.ai/code/${id.replace(/^cse_/, "session_")}`;
 
 export function MessageBox({ s, runs }: { s: Session; runs: Run[] }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useKept(`session.${s.id}`);
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     // "Ask about this" on words of this session or of its runs (SelectAsk.tsx): the quote lands here
@@ -447,7 +449,7 @@ export function ModeSwitch() {
 // start a plan"): the bridge reads the whole log in pages, notes each page, and a new session writes the plan.
 export function PlanFromSession({ s, runs }: { s: Session; runs: Run[] }) {
   const [error, setError] = useState("");
-  const [goal, setGoal] = useState("");
+  const [goal, setGoal] = useKept(`planfrom.${s.id}`);
   const mine = runs.filter((r) => r.action === "plan" && r.sourceSessionId === s.id);
   const going = mine.some((r) => r.status === "new" || r.status === "running");
   return (

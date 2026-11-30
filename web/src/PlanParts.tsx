@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useKept } from "./kept";
 import {
   PLAN_KINDS, runAllSteps, runStep, sendPlanMessage, updateBoard, setMaxTogether, setStepPick, stopChain, useHarness, usePlanChain, usePlanPicks, usePlanSteps,
   EFFORTS, exactEffort, exactModel, MODELS, useRunPrefs, type Fresh, type PlanPicks, type StepPick,
@@ -59,7 +60,7 @@ type On = { stepId?: string; part?: string };
 
 function PlanMessage({ plan }: { plan: Plan }) {
   const [kind, setKind] = useState<PlanKind>("qa");
-  const [text, setText] = useState("");
+  const [text, setText] = useKept(`plan.${plan.id}`);
   const [w, setW] = useState<RunWith>({});
   const [on, setOn] = useState<On | null>(null);
   const [error, setError] = useState("");
@@ -1164,7 +1165,7 @@ export function PartsView({ plan, versions, items, runs, onOpenItem }: {
 // button", "Step turns failed, chain stops", "PowerShell, plan folder, 10 min"). The bridge runs only a ticked command;
 // an edit unticks it. Its last run shows the exit code, the time and the last lines of output.
 function StepCheckBox({ plan, stepId, c, done }: { plan: Plan; stepId: string; c?: StepCheck; done: boolean }) {
-  const [text, setText] = useState(c?.command ?? "");
+  const [text, setText] = useKept(`check.${plan.id}.${stepId}`, c?.command ?? "");
   const phone = usePhone();
   // the box grows to its whole wrapped text (measured, not guessed from the length)
   const grow = useRef<HTMLTextAreaElement>(null);
@@ -1174,7 +1175,6 @@ function StepCheckBox({ plan, stepId, c, done }: { plan: Plan; stepId: string; c
   }, [text, phone]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  useEffect(() => setText(c?.command ?? ""), [c?.command]);
   const ok = checkTicked(c);
   const changed = text.trim() !== (c?.command ?? "").trim();
   const going = c?.state === "queued" || c?.state === "running";

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useKept } from "./kept";
 import { isClosed, setPlanStatus, sendApproveGenerated, sendGenerate, usePlanGenerated, sendPhaseOrder, sendPlanCheck, usePlanVersions, type InboxItem, type Plan, type PlanVersion, type Run, type Session } from "./data";
 import { approvals, approvedFiles, checkGenerate, compareBase, FORMATS, generateFolder, generatePrompt, relPath, versionFolderOf, kindName, lastOrder, ownKind, PICK, resumePrompt, type Base, type Format, type GenerateCheck, type Kind } from "./planCheck";
 import { openFile } from "./FileView";
@@ -65,7 +66,7 @@ function GenerateBox({ plan, items, runs, versions }: { plan: Plan; items: Inbox
     setTyping("");
   };
   const tick = (k: Kind, on: boolean) => setKinds(on ? [...kinds, k] : kinds.filter((x) => x !== k));
-  const [note, setNote] = useState("");
+  const [note, setNote, sent] = useKept(`generate.${plan.id}`);
   const [c, setC] = useState<GenerateCheck | null>(null);
   const [error, setError] = useState("");
   const going = runs.some((r) => r.planId === plan.id && (r.generate || r.planCheck) && (r.status === "new" || r.status === "running"));
@@ -75,7 +76,7 @@ function GenerateBox({ plan, items, runs, versions }: { plan: Plan; items: Inbox
   const generate = (ks: Kind[], n: string, fs: Format[], b: Base) => {
     const cb = compareBase(b, plan.current, versions);
     const text = generatePrompt(ks, n, generateFolder(plan), { formats: fs, current: plan.current, base: b, baseSays: cb.says, baseDiff: cb.diff });
-    return sendGenerate(plan, ks, n, text, w, fs, b).then(() => setC(null)).catch(fail);
+    return sendGenerate(plan, ks, n, text, w, fs, b).then(() => (setC(null), sent())).catch(fail);
   };
   const bases: Base[] = ["last", "product", ...Array.from({ length: Math.max(0, plan.current - 1) }, (_, i) => `v${i}` as Base)];
   const [ticked, setTicked] = useState<string[]>([]);

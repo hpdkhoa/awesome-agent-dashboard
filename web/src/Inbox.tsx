@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { useKept } from "./kept";
 import { PcText } from "./FileView";
 import { answerItem, askBack, batchOf, cancelAnswer, cancelHeld, forceAnswer, saveDraft, sendApproveGenerated, sendBatch, sendHeld, type InboxItem, type Plan, type Session } from "./data";
 import { relPath, tmpFolderOf, versionFolderOf } from "./planCheck";
@@ -302,7 +303,7 @@ function ApprovalWork({ item }: { item: InboxItem }) {
 // titled: inside a review card the question has no title of its own above it, so it shows its title (2026-11-28)
 function QuestionCard({ q, batch, k, onSaved, titled }: { q: InboxItem; batch: InboxItem[]; k: number; onSaved?: (id: string) => void; titled?: boolean }) {
   const [choice, setChoice] = useState(q.draft?.choice ?? "");
-  const [text, setText] = useState(q.draft?.text ?? "");
+  const [text, setText, sent] = useKept(`question.${q.id}`, q.draft?.text ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const open = q.status === "open";
@@ -321,8 +322,8 @@ function QuestionCard({ q, batch, k, onSaved, titled }: { q: InboxItem; batch: I
     return ok;
   }
   const save = (c: string) =>
-    phone ? run(() => saveDraft(q, batch, c, text.trim(), false)).then((ok) => ok && onSaved!(q.id))
-      : run(() => saveDraft(q, batch, c, text.trim()));
+    phone ? run(() => saveDraft(q, batch, c, text.trim(), false)).then((ok) => ok && (sent(), onSaved!(q.id)))
+      : run(() => saveDraft(q, batch, c, text.trim())).then((ok) => ok && sent());
   const left = batch.filter((x) => x.status === "open" && !x.draft && x.id !== q.id).length;
   return (
     <div className="qcard">
@@ -476,7 +477,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
   phone?: boolean; onBack?: () => void;
 }) {
   const [choice, setChoice] = useState<string>("");
-  const [text, setText] = useState("");
+  const [text, setText, sent] = useKept(`inbox.${item.id}`);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -488,6 +489,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
     setBusy(true);
     try {
       await answerItem(item.id, c, text.trim());
+      sent();
       const gen = approvesNote(c, text.trim()) ? generatedApproval(item, plan) : null;
       if (gen && plan) await sendApproveGenerated(plan, gen);
     } catch (e) {

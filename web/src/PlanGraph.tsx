@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useKept } from "./kept";
 import { chooseVersion, reopenItem, type InboxItem, type Plan, type PlanVersion } from "./data";
 import { Md } from "./Markdown";
 import { chip, chosenLine, layout, lineDiff, parentOf, steps, type Step } from "./planTree";
@@ -125,7 +126,7 @@ function Tree({ plan, versions, asked, pick, onPick }: {
 function Reopen({ q }: { q: InboxItem }) {
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState("");
-  const [text, setText] = useState("");
+  const [text, setText, sent] = useKept(`reopen.${q.id}`);
   const [msg, setMsg] = useState("");
   if (!open) return <button className="link" onClick={() => setOpen(true)}>Reopen with another choice</button>;
   return (
@@ -139,7 +140,7 @@ function Reopen({ q }: { q: InboxItem }) {
       </div>
       <textarea rows={2} value={text} placeholder="Note (optional)" onChange={(e) => setText(e.target.value)} />
       <button className="primary" disabled={!choice && !text.trim()}
-        onClick={() => reopenItem(q, choice, text.trim()).then(() => setMsg("Sent. The session branches the plan from here."), (e) => setMsg(String(e)))}>
+        onClick={() => reopenItem(q, choice, text.trim()).then(() => (sent(), setMsg("Sent. The session branches the plan from here.")), (e) => setMsg(String(e)))}>
         Send new answer
       </button>{" "}
       <button onClick={() => setOpen(false)}>Cancel</button>
