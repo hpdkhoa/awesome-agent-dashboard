@@ -1378,6 +1378,15 @@ async function suProbe() {
   if (!SU.v.dir) SU.v.dir = (SU.probe.home || (SU.probe.os === "windows" ? "C:\\Users\\me" : "/home/me")) + sep + "awesome-agent-dashboard";
   suRender(); suRepo();
 }
+const suFroms = () => !window.FB || !FB.signedIn() ? [] : sendBoxes().filter((b) => b.online && FB.boxes().includes(b.name)).map((b) => b.name);
+// the 5 shared lines in full and the page key's last 4, read once at RUN or DRY RUN (the owner's pick: "Copy 5, key from hayaku")
+async function suShared() {
+  if (!SU.v.from) throw new Error("no box to copy the shared settings from");
+  const ks = await FB.envKeys(SU.v.from), one = (n) => ks.find((k) => k.name === n) || {};
+  const shared = {};
+  for (const n of ["FIREBASE_PROJECT_ID", "VITE_FIREBASE_PROJECT_ID", "VITE_FIREBASE_AUTH_DOMAIN", "OWNER_EMAIL", "SITE_ORIGINS"]) shared[n] = one(n).value || "";
+  return { shared, last4: one("VITE_FIREBASE_API_KEY").last4 || "" };
+}
 let suRepoT = null;
 function suRepo() {   // the folder's state, asked once the path is a real absolute path (and the host is set, over ssh)
   clearTimeout(suRepoT); SU.repo = null;
@@ -1399,7 +1408,7 @@ function suRepoNote() {
   if (suBad("dir")) return null;
   if (!r) return { t: "checking the folder..." };
   if (r.err) return { t: r.err, cls: "bad" };
-  if (r.script) return { t: `repo found${r.env ? ", .env found" : ", no .env: written from hayaku's sign-in at RUN"} (${r.os})`, cls: "ok" };
+  if (r.script) return { t: `repo found${r.env ? ", .env found" : ", no .env: written at RUN or DRY RUN"} (${r.os})`, cls: "ok" };
   return { t: r.exists ? "folder is there but has no repo: pick an empty or new folder" : "repo not found: CLONE gets it", cls: "bad" };
 }
 function suRender() {
@@ -1418,15 +1427,20 @@ function suRender() {
       + suField("port", "PORT", "8793", { t: "the local port the address routes to" })
       + suField("roots", "WORK FOLDERS (WORK_ROOTS)", suPosix() ? "projects=/home/me/projects" : "projects=C:\\Users\\me\\Projects", { t: "folders runs may touch" })
       + suField("dir", "BRIDGE FOLDER", suPosix() ? "/home/me/awesome-agent-dashboard" : "C:\\Users\\me\\awesome-agent-dashboard", suRepoNote());
-    h += `<div class="sk">SHARED SETTINGS</div><div class="sn">${p.signedIn ? "from hayaku's own sign-in: Firebase project, page key, auth domain, owner email, page origin; no secrets" : "hayaku has no sign-in settings here: sign in first"}</div>`;
-    const ready = ["host", "name", "url", "port", "roots", "dir"].every((k) => !suBad(k)) && SU.repo && SU.repo.script && !SU.busy;
+    const froms = suFroms();
+    if (!froms.includes(SU.v.from)) SU.v.from = froms[0] || "";
+    h += `<div class="sk">SHARED SETTINGS</div>` + (SU.repo && SU.repo.env ? `<div class="sn">the folder's own .env is kept</div>`
+      : froms.length ? `<select data-s="from">${froms.map((n) => `<option${n === SU.v.from ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`
+        + `<div class="sn">from this box: Firebase project, auth domain, owner email, page origins; the page key from hayaku's sign-in, last 4 checked against the box</div>`
+      : `<div class="sn bad">no box is online to copy from: plug one in or sign in first</div>`);
+    const ready = ["host", "name", "url", "port", "roots", "dir"].every((k) => !suBad(k)) && SU.repo && SU.repo.script && (SU.repo.env || SU.v.from) && !SU.busy;
     const clone = SU.repo && !SU.repo.err && !SU.repo.script && !SU.repo.exists && !suBad("dir") && !SU.busy;
     h += `<div class="sbt"><button data-a="next"${ready ? "" : " disabled"}>NEXT</button>${clone ? `<button class="o" data-a="clone">CLONE</button>` : ""}<button class="g" data-a="cancel">CANCEL</button></div>`;
     if (SU.note) h += `<div class="sn ${SU.noteCls || ""}">${esc(SU.note)}</div>`;
     if (SU.log.length && SU.cloning) h += `<div class="slog">${esc(SU.log.slice(-6).join("\n"))}</div>`;
   } else if (SU.view === "review") {
     h += `<div class="sk">IT WILL RUN (${esc(where)})</div><div class="scmd">${esc(SU.cmd || "")}</div>`
-      + `<div class="sn">only this script, from the list Rust allows; DRY RUN shows each step and changes nothing else${SU.repo && !SU.repo.env ? "; the new .env is written first, from hayaku's sign-in" : ""}</div>`
+      + `<div class="sn">only this script, from the list Rust allows; DRY RUN shows each step and changes nothing else${SU.repo && !SU.repo.env ? `; the new .env is written first, from ${esc(SU.v.from)}` : ""}</div>`
       + `<div class="sbt"><button data-a="run">RUN</button><button class="w" data-a="dry">DRY RUN</button><button class="g" data-a="back">BACK</button></div>`;
     if (SU.note) h += `<div class="sn ${SU.noteCls || ""}">${esc(SU.note)}</div>`;
   } else {
@@ -1434,7 +1448,7 @@ function suRender() {
     h += SSTEPS.map((n, i) => { const st = SU.steps[i]; return `<div class="sst ${st.s}"><span>${{ ok: "✓", run: "●", wait: "○", skip: "↷", fail: "✕" }[st.s]} ${esc(n)}</span><span>${esc(st.note || "")}</span></div>`; }).join("");
     if (SU.login && SU.code == null) h += `<div class="sh">Sign in with Google in your browser, with the owner email.<div class="sbt"><button class="o" data-a="login">START LOGIN</button></div></div>`;
     if (SU.code != null) h += SU.code === 0
-      ? `<div class="sn ok">${SU.dry ? "Dry run done: nothing changed. RUN to set it up." : "Bridge up. CONFIG lists its settings once the box shows on the dashboard."}</div>`
+      ? `<div class="sn ok">${SU.dry ? (SU.wrote ? "Dry run done: only the new .env was written. RUN to set it up." : "Dry run done: nothing changed. RUN to set it up.") : "Bridge up. CONFIG lists its settings once the box shows on the dashboard."}</div>`
         + `<div class="sbt">${SU.dry ? `<button data-a="run">RUN</button>` : `<button data-a="settings">OPEN SETTINGS</button>`}<button class="g" data-a="back">BACK</button></div>`
       : `<div class="sn bad">Stopped (exit ${SU.code}): ${esc(SU.stop || "see the lines below")}</div><div class="sbt"><button class="g" data-a="back">BACK</button></div>`;
     h += `<div class="slog">${esc(SU.log.slice(-8).join("\n"))}</div>`;
@@ -1476,10 +1490,10 @@ async function suClone() {
 }
 const suArgs = (dry) => ({ dir: SU.v.dir.trim(), url: SU.v.url.trim(), roots: SU.v.roots.trim(), name: SU.v.name.trim(), port: +SU.v.port, dry, host: suHost() });
 async function suRun(dry) {
-  SU.view = "run"; SU.dry = dry; SU.code = null; SU.stop = ""; SU.login = null; SU.cur = null; SU.log = [];
+  SU.view = "run"; SU.dry = dry; SU.code = null; SU.stop = ""; SU.login = null; SU.cur = null; SU.log = []; SU.wrote = false;
   SU.steps = SSTEPS.map(() => ({ s: "wait", note: "" })); suRender();
   try {
-    if (SU.repo && !SU.repo.env) suLine("hayaku: " + await invoke("setup_env", { dir: SU.v.dir.trim(), host: suHost() }));
+    if (SU.repo && !SU.repo.env) { suLine("hayaku: " + await invoke("setup_env", { dir: SU.v.dir.trim(), host: suHost(), ...(await suShared()) })); SU.repo.env = true; SU.wrote = true; }
     SU.code = await invoke("setup_run", suArgs(dry));
   } catch (e) { SU.code = -1; SU.stop = String(e).slice(0, 120); }
   if (SU.code === 0) SU.steps.forEach((st) => { if (st.s === "run") st.s = "ok"; });
@@ -1492,7 +1506,8 @@ $("csetup").addEventListener("input", (e) => {
   SU.v[k] = e.target.value; SU.note = "";
   if (k === "dir" || k === "host" || k === "target") suRepo(); else suRender();
 });
-$("csetup").addEventListener("change", (e) => { if (e.target.dataset.s === "target" && SU) { SU.v.target = e.target.value; SU.v.dir = ""; suProbe(); } });
+$("csetup").addEventListener("change", (e) => { if (e.target.dataset.s === "from" && SU) { SU.v.from = e.target.value; suRender(); return; }
+  if (e.target.dataset.s === "target" && SU) { SU.v.target = e.target.value; SU.v.dir = ""; suProbe(); } });
 $("csetup").addEventListener("click", async (e) => {
   const a = e.target.dataset && e.target.dataset.a; if (!a || !SU || e.target.disabled) return;
   if (a === "cancel") { SU = null; suRender(); return cfgLoad(); }
@@ -1508,7 +1523,7 @@ $("csetup").addEventListener("click", async (e) => {
   if (a === "settings") { SU = null; suRender(); return cfgLoad(); }
 });
 function suOpen() {
-  SU = { view: "ask", probe: null, v: { target: "here", host: "", name: "", url: "", port: "8793", roots: "", dir: "" }, repo: null, note: "", log: [], steps: [] };
+  SU = { view: "ask", probe: null, v: { target: "here", host: "", name: "", url: "", port: "8793", roots: "", dir: "", from: "" }, repo: null, note: "", log: [], steps: [] };
   suRender(); suProbe();
 }
 $("csopen").addEventListener("click", suOpen);

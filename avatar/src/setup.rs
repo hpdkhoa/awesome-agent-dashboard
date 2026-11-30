@@ -3,7 +3,7 @@
 // show interactive panel to ask for the configuration or start login?"; preview "Approve" (2026-11-22); Linux "both
 // ways" (this box, or a Linux box over ssh from here); repo missing "CLONE button".
 // The only commands this file runs: git clone of the dashboard repo, the repo's own setup-box script for the target's
-// OS (with checked values), and writing a new .env (only when none exists) from hayaku's own sign-in settings. Over ssh
+// OS (with checked values), and writing a new .env (only when none exists) from a signed-in box's shared settings. Over ssh
 // the same three run on the remote box. Nothing else.
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -125,21 +125,40 @@ pub async fn setup_clone(app: AppHandle, dir: String, host: Option<String>) -> R
     stream(app, &mut cmd).await
 }
 
-/// a new .env for a box that has none: the shared lines from hayaku's own sign-in settings (no secret: the Firebase
-/// web config is public by design, the owner's email, the page's origin). Refused when a .env is already there.
-pub fn env_text() -> Result<String, String> {
-    let c = crate::auth::config().ok_or("hayaku is not set up with Firebase here (no firebase.json)")?;
-    let s = |k: &str| c.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let site = std::env::var("AGENT_SITE").unwrap_or_else(|_| crate::SITE.to_string());
-    Ok(format!("# written by hayaku SET UP BRIDGE (s14) from its own sign-in settings\nFIREBASE_PROJECT_ID={p}\n\
-        VITE_FIREBASE_PROJECT_ID={p}\nVITE_FIREBASE_API_KEY={k}\nVITE_FIREBASE_AUTH_DOMAIN={d}\nOWNER_EMAIL={e}\nSITE_ORIGINS={site}\n",
-        p = s("projectId"), k = s("apiKey"), d = s("authDomain"), e = s("ownerEmail")))
+/// a new .env for a box that has none (the owner's picks, 2026-11-30: "Copy from a box", then "Copy 5, key from hayaku"):
+/// five shared lines as a signed-in box gives them, each checked here; the Firebase page key, which a box shows masked
+/// (rule 9), from hayaku's own sign-in file, written only when its last 4 are the box's. Refused when a .env is there.
+const SHARED: [&str; 5] = ["FIREBASE_PROJECT_ID", "VITE_FIREBASE_PROJECT_ID", "VITE_FIREBASE_AUTH_DOMAIN", "OWNER_EMAIL", "SITE_ORIGINS"];
+fn ok_shared(k: &str, v: &str) -> bool {
+    let set = |extra: &str| !v.is_empty() && v.len() <= 400 && v.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c));
+    match k {
+        "OWNER_EMAIL" => set("._%+-@") && v.matches('@').count() == 1,
+        "SITE_ORIGINS" => set(".:/-;") && v.split(';').all(|o| o.starts_with("https://") || o.starts_with("http://localhost:")),
+        _ => set(".-"),
+    }
+}
+pub fn env_lines(shared: &serde_json::Value, last4: &str, key: &str) -> Result<String, String> {
+    let o = shared.as_object().ok_or("no shared settings")?;
+    if o.len() != SHARED.len() { return Err("shared settings: exactly the 5 lines".into()) }
+    if last4.len() != 4 || key.len() < 20 || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || !key.ends_with(last4) {
+        return Err("hayaku's page key is not the box's (last 4 differ): nothing written".into());
+    }
+    let mut t = String::from("# written by hayaku SET UP BRIDGE (s14): 5 lines from a signed-in box, the page key from hayaku's sign-in\n");
+    for k in SHARED {
+        let v = o.get(k).and_then(|x| x.as_str()).unwrap_or("");
+        if !ok_shared(k, v) { return Err(format!("{k} from the box is missing or not a plain value: nothing written")) }
+        t.push_str(&format!("{k}={v}\n"));
+    }
+    t.push_str(&format!("VITE_FIREBASE_API_KEY={key}\n"));
+    Ok(t)
 }
 #[tauri::command]
-pub async fn setup_env(dir: String, host: Option<String>) -> Result<String, String> {
+pub async fn setup_env(dir: String, host: Option<String>, shared: serde_json::Value, last4: String) -> Result<String, String> {
     let posix = host.is_some() || this_os() != "windows";
     if !ok_dir(&dir, posix) { return Err("not an absolute folder path".into()) }
-    let text = env_text()?;
+    let key = crate::auth::config().and_then(|c| c.get("apiKey").and_then(|x| x.as_str()).map(str::to_string))
+        .ok_or("hayaku has no sign-in file here (firebase.json)")?;
+    let text = env_lines(&shared, &last4, &key)?;
     tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
         match host {
             Some(h) => {
@@ -157,7 +176,7 @@ pub async fn setup_env(dir: String, host: Option<String>) -> Result<String, Stri
                 std::fs::write(&f, text).map_err(|e| e.to_string())?;
             }
         }
-        Ok("written: FIREBASE_PROJECT_ID, VITE_FIREBASE_*, OWNER_EMAIL, SITE_ORIGINS".into())
+        Ok("written: 5 shared lines from the box, page key from hayaku (last 4 match)".into())
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -243,6 +262,21 @@ mod tests {
         assert!(ok_roots("projects=K:\\Projects;work=D:\\Work", false) && ok_roots("labs=/home/me/labs", true)
             && !ok_roots("projects", false) && !ok_roots("p=relative", false) && !ok_roots("a b=C:\\x", false));
         assert!(ok_host("linux") && ok_host("me@192.168.1.222") && !ok_host("-oProxyCommand=x") && !ok_host("a b"));
+    }
+    #[test]
+    fn the_new_env_holds_five_shared_lines_and_the_matching_key() {
+        let k = "ExampleExampleExample_wxyz";
+        let ok = serde_json::json!({"FIREBASE_PROJECT_ID": "my-p", "VITE_FIREBASE_PROJECT_ID": "my-p", "VITE_FIREBASE_AUTH_DOMAIN": "my-p.example.com",
+            "OWNER_EMAIL": "me@example.com", "SITE_ORIGINS": "https://a.example;http://localhost:8792"});
+        let t = env_lines(&ok, "wxyz", k).unwrap();
+        assert!(t.lines().filter(|l| l.contains('=')).count() == 6 && t.contains("SITE_ORIGINS=https://a.example;http://localhost:8792\n"));
+        assert!(env_lines(&ok, "abcd", k).is_err() && env_lines(&ok, "", k).is_err());
+        for (n, v) in [("OWNER_EMAIL", "a@b\nX=1"), ("SITE_ORIGINS", "http://evil.example"), ("FIREBASE_PROJECT_ID", ""), ("VITE_FIREBASE_AUTH_DOMAIN", "x'y")] {
+            let mut b = ok.clone(); b[n] = serde_json::json!(v);
+            assert!(env_lines(&b, "wxyz", k).is_err(), "{n}");
+        }
+        let mut more = ok.clone(); more["WORK_ROOTS"] = serde_json::json!("a=/x");
+        assert!(env_lines(&more, "wxyz", k).is_err());
     }
     #[test]
     fn only_the_setup_script_runs() {
