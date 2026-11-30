@@ -114,7 +114,6 @@ def main(argv: list[str] | None = None) -> None:
     a = p.parse_args(argv)
 
     if a.cmd == "inbox":
-        from .config import data_dir
         from .startlog import StartLog
 
         slog = StartLog(data_dir() / "inbox-start.log", os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
