@@ -300,6 +300,18 @@ html,body{margin:0;background:transparent;overflow:hidden;font-family:Tahoma,Ver
 .ntc{position:absolute;width:320px;border-radius:18px;background:#2c2c2e;color:#fff;padding:10px 14px 8px;box-shadow:0 2px 8px #000a;
  font:14px/1.35 -apple-system,"SF Pro Text",Tahoma,Verdana,sans-serif;cursor:pointer;animation:ntc-in .28s ease-out}
 .ntc[hidden]{display:none}
+/* the owner, 2026-11-30: "I want the noti bubble can be resize and the view port can grow bigger or smaller as responsive to the size" */
+.ntc.sized{display:flex;flex-direction:column}
+.ntc.sized[hidden]{display:none}
+.ntc.sized .nttext{flex:1;min-height:0;max-height:none}
+.ntc.sized .ntnav{flex:none}
+.ntc.sized .nttop{flex:none;max-height:45%;overflow-y:auto;align-items:safe center}   /* a long title scrolls, never pushes the text out */
+.ntgrip{position:absolute;width:18px;height:18px;right:3px;bottom:3px;cursor:nwse-resize;opacity:.45}
+.ntgrip::after{content:"";position:absolute;right:4px;bottom:4px;width:8px;height:8px;border-right:2px solid #ebebf5;border-bottom:2px solid #ebebf5;border-bottom-right-radius:6px}
+.ntc:hover .ntgrip{opacity:1}
+.ntgrip.l{right:auto;left:3px;cursor:nesw-resize;transform:scaleX(-1)}
+.ntgrip.t{bottom:auto;top:3px;cursor:nesw-resize;transform:scaleY(-1)}
+.ntgrip.l.t{cursor:nwse-resize;transform:scale(-1)}
 @keyframes ntc-in{from{opacity:0;transform:scale(.85)}to{opacity:1;transform:none}}
 .nttop{display:flex;align-items:center;gap:8px}
 .ntico{flex:none;width:36px;height:36px;border-radius:9px;background:var(--orange);color:#000;font:bold 22px/34px Tahoma;text-align:center}

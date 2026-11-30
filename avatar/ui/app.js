@@ -319,7 +319,7 @@ window.addEventListener("wheel", (e) => {
 
 let press = null;
 document.addEventListener("mousedown", (e) => {
-  if (e.button !== 0 || e.target === grip || e.target.closest(".btn.empty")) return;
+  if (e.button !== 0 || e.target === grip || e.target === ntGrip || e.target.closest(".btn.empty")) return;
   const rz = e.target.closest(".nctx, .ncards, .nfiles, .nthr");   // Q1 "(a) All": a box's drag edge resizes it, not the window
   if (rz) { const r = rz.getBoundingClientRect(); if (e.clientX > r.right - 18 && e.clientY > r.bottom - 18) return; }
   if (e.target.closest("select, textarea, option, input")) return;   // s1: the pickers and the message take the mouse, no drag (s10: the key field)
@@ -1148,6 +1148,8 @@ $("nnote").addEventListener("input", (e) => { const { q } = nNow(); if (q) nSelO
 // The records come from each box (fb/entry.js); what was there before hayaku first ran is taken as seen. The ids still
 // open and the ids seen are kept, so a restart shows the open ones again; the words are never stored here.
 const ntRead = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (_) { return d; } };
+const ntGrip = $("ntgrip"), NTMIN = { w: 220, h: 110 };
+let ntSize = ntRead("notice.size", null), ntDrag = null, ntOver = true;   // ntSize null: never resized, 320 px and up to 150 px of text
 let ntList = [], ntAt = 0, ntSide = "right", ntHover = false, ntDrawn = null;
 const ntFull = new Map();                          // notice id -> its full text, read when shown
 const ntSeen = ntRead("notice.seen", {});          // box -> the ids of its newest records
@@ -1233,24 +1235,73 @@ setInterval(() => { const n = ntList[ntAt]; if (n) setText($("ntwhen"), nAgo(n.a
 // over the open layer otherwise (under it when the screen ends there)
 async function noticeRect(state, rs) {
   if ($("ntc").hidden) return null;
-  const k = (zoom || 1) * (window.devicePixelRatio || 1), w = 320, h = $("ntc").offsetHeight || 90;
-  let at = null, scr = null;
+  const k = (zoom || 1) * (window.devicePixelRatio || 1);
+  let at = null, scr = null, w = ntSize ? ntSize.w : 320;
   try {
     const p = await win.outerPosition(), m = await T.window.currentMonitor();
     if (m && badgePx) { at = [p.x + badgePx[0], p.y + badgePx[1]]; scr = [m.position.x, m.position.y, m.position.x + m.size.width, m.position.y + m.size.height]; }
   } catch (_) {}
-  if (state === "closed") {
-    ntSide = at && at[0] + (52 + w) * k > scr[2] && at[0] - (52 + w) * k >= scr[0] ? "left" : "right";
+  const el = $("ntc"), closed = state === "closed";
+  // no wider or taller than the screen has room for; a resize under way keeps its side
+  if (closed && at) {
+    const right = (scr[2] - at[0]) / k - 56, left = (at[0] - scr[0]) / k - 56;
+    if (!ntDrag) ntSide = w <= right ? "right" : w <= left || left > right ? "left" : "right";
+    w = Math.min(w, Math.max(NTMIN.w, Math.floor(ntSide === "left" ? left : right)));
+  }
+  if (at) w = Math.min(w, Math.floor((scr[2] - scr[0]) / k) - 8);
+  el.classList.toggle("sized", !!ntSize);
+  el.style.width = `${w}px`;
+  el.style.height = ntSize ? `${at ? Math.min(ntSize.h, Math.floor((scr[3] - scr[1]) / k) - 8) : ntSize.h}px` : "";
+  const h = el.offsetHeight || 90;
+  ntGrip.className = "ntgrip" + (closed && ntSide === "left" ? " l" : "") + (!closed && ntOver ? " t" : "");
+  if (closed) {
     const x = ntSide === "left" ? -52 - w : 52;
-    let y = -h / 2;
+    let y = ntSize ? ntSize.top : -h / 2;
     if (at) y = Math.max(Math.min(y, (scr[3] - at[1]) / k - h - 4), (scr[1] - at[1]) / k + 4);
     y = Math.round(y);   // half pixels would let the ring creep
     return [x, y, x + w, y + h];
   }
   const top = Math.min(...rs.map((r) => r[1])), bottom = Math.max(...rs.map((r) => r[3]));
-  const y = at && at[1] + (top - 10 - h) * k < scr[1] ? bottom + 10 : top - 10 - h;
+  if (!ntDrag) ntOver = !(at && at[1] + (top - 10 - h) * k < scr[1]);
+  ntGrip.className = "ntgrip" + (ntOver ? " t" : "");
+  const y = ntOver ? top - 10 - h : bottom + 10;
   return [-38, y, -38 + w, y + h];
 }
+// the owner, 2026-11-30: "I want the noti bubble can be resize and the view port can grow bigger or smaller as responsive
+// to the size": the corner away from the ring resizes it, the text fills what the size leaves; kept in this hayaku.
+// top: where its top sits from the ring's centre (it stays there while the corner moves)
+let ntFitting = false;
+ntGrip.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  e.stopPropagation(); e.preventDefault();
+  ntGrip.setPointerCapture(e.pointerId);
+  const el = $("ntc"), closed = shown === "closed";
+  ntDrag = { x: e.screenX, y: e.screenY, w: el.offsetWidth, h: el.offsetHeight,
+    top: closed && badgeAt ? Math.round(parseFloat(el.style.top) - badgeAt[1]) : ntSize ? ntSize.top : null,
+    sx: closed && ntSide === "left" ? -1 : 1, sy: !closed && ntOver ? -1 : 1 };
+});
+ntGrip.addEventListener("pointermove", (e) => {
+  if (!ntDrag) return;
+  const z = zoom || 1, d = ntDrag;
+  const w = Math.max(NTMIN.w, Math.round(d.w + d.sx * (e.screenX - d.x) / z)), h = Math.max(NTMIN.h, Math.round(d.h + d.sy * (e.screenY - d.y) / z));
+  ntSize = { w, h, top: d.top == null ? -Math.round(h / 2) : d.top };
+  if (ntFitting) return;   // one redraw at a time: the last size is always drawn at the end
+  ntFitting = true;
+  requestAnimationFrame(() => fit().finally(() => { ntFitting = false; }));
+});
+const ntGripEnd = (e) => {
+  if (!ntDrag) return;
+  try { ntGrip.releasePointerCapture(e.pointerId); } catch (_) {}
+  if (ntSize) {   // what the screen let it be, not what the pointer asked for
+    fit().then(() => {
+      const el = $("ntc");
+      if (!el.hidden) ntSize = { ...ntSize, w: el.offsetWidth, h: el.offsetHeight };
+      localStorage.setItem("notice.size", JSON.stringify(ntSize)); ntDrag = null; fit();
+    });
+  } else ntDrag = null;
+};
+ntGrip.addEventListener("pointerup", ntGripEnd);
+ntGrip.addEventListener("pointercancel", ntGripEnd);
 // dragged: the bubble changes side when this one has no room any more
 let ntMove = 0;
 T.event.listen("tauri://move", () => {
