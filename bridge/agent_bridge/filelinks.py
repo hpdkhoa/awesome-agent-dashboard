@@ -115,7 +115,7 @@ def attached_paths(store):
             if (a := ab(m.get("path") or "", plan.get("cwd") or "")):
                 yield a
     cwds: dict[str, str] = {}
-    for sv in store.query("planSteps"):
+    for sv in [*store.query("planSteps"), *store.query("planResults")]:  # a run the step does not show has its own report
         pid = sv.get("planId") or str(sv.get("id", "")).split("_")[0]
         if pid not in cwds:
             cwds[pid] = (store.get(f"plans/{pid}") or {}).get("cwd", "") if pid else ""

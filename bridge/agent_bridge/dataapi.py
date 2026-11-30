@@ -10,6 +10,8 @@ sign-in checked there. One JSON body per call:
   {"op": "batch", "writes": [set | update | delete]}      -> {"ok": true}
   {"op": "count", "coll"}                                 -> {"count": n}
   {"op": "seq", "coll"}                                   -> {"seq": n}
+  {"op": "swap", "path", "old", "data"}                   -> {"ok": bool}   writes only when the document is still `old`
+  {"op": "bump", "key": "run:...", "least"}               -> {"n": n}       the next run number of a step (results.py)
   {"op": "changes", "since", "wait"}                      -> {"seq": n, "changes": [{"path", "coll", "op"}]}
         waits up to `wait` seconds (25 at most) for a change after `since`: the page's live updates, one open call.
   {"op": "many", "calls": [...]}                          -> {"results": [...]}   several reads in one round trip
@@ -149,6 +151,15 @@ class DataApi:
             return {"docs": [{"id": r["__id"], "data": {k: v for k, v in r.items() if k != "__id"}} for r in rows]}
         if op == "count":
             return {"count": s.count(_coll(body))}
+        if op == "swap":
+            if not isinstance(body.get("data"), dict):
+                raise ValueError("swap needs data")
+            return {"ok": bool(self.store.swap(_path(body), body.get("old"), body["data"]))}
+        if op == "bump":
+            key = str(body.get("key") or "")
+            if not key.startswith("run:"):
+                raise ValueError("bump counts a step's runs only")
+            return {"n": self.store.bump(key, int(body.get("least") or 0))}
         if op == "seq":
             return {"seq": s.seq(str(body.get("coll") or ""))}
         if op == "changes":

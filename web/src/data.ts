@@ -175,6 +175,7 @@ export const PLAN_KINDS: [PlanKind, string][] = [
 // A step version: each report on a step, its state and the session's reply (no plan version).
 export type PlanStep = {
   id: string; planId: string; stepId: string; state: "next" | "now" | "checking" | "done" | "failed"; updatedAt: string;
+  resultId?: string; // the run's result the step shows (planResults, bridge results.py)
   versions: { n: number; state: string; reply: string; at: string; planVersion: number; report?: StepReport;
     by?: string; receiptBy?: "check" | "pictures" | "owner"; receipt?: Receipt; stepV?: number }[]; // stepV: the step's v this round ran on
 };

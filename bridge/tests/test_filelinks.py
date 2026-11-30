@@ -49,6 +49,7 @@ def test_attached_paths_takes_report_text_links():
                     "inbox": [{"kind": "result", "cwd": r"K:\res", "files": ["e.png"], "text": r"see `K:\story\f.md`, and K:\plain.md."},
                               {"kind": "question", "cwd": r"K:\q", "files": [r"K:\ask\g.png"], "text": "q",
                                "options": [{"label": "a", "detail": "look at `K:/ask/h.html`"}], "thread": [{"text": r"reply K:\ask\i.txt"}]}],
+                    "planResults": [{"planId": "p1", "versions": [{"reply": r"`K:\story\j.md`"}]}],
                     "planSteps": [{"planId": "p1", "versions": [{"reply": r"- wrote `K:\story\b.md` and `notes/c.md`",
                                                                   "report": {"built": ["[map](K:/story/d.svg)"]}}]}]}[coll]
 

@@ -147,7 +147,8 @@ class Chains:
         # step i8: a done report asked for the step's check; wait for it (stepcheck.py calls back at its end)
         if status == "done" and (self.store.get(f"planChecks/{pid}_{step_id}") or {}).get("state") in ("queued", "running"):
             return "going", "", run_id
-        sv = self.store.get(f"planSteps/{pid}_{step_id}") or {}
+        from .results import read_run
+        sv = read_run(self.store, pid, step_id, run_id)  # its own run's result, whichever result the step shows
         rep = sv.get("state")
         by_check = ((sv.get("versions") or [{}])[-1] or {}).get("by") == "check"
         if status in ("failed", "stopped"):

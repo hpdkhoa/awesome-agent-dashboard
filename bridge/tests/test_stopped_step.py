@@ -1,5 +1,5 @@
 """A stopped step run never stays "running" over a bridge restart (the owner's pick, 2026-11-30: "A: All four")."""
-from agent_bridge.claims import LOCAL, Claims, step_key
+from agent_bridge.claims import LOCAL, Claims, run_key
 from agent_bridge.identity import save_names, settle
 from agent_bridge.localdb import LocalStore
 from agent_bridge.runs import Runs
@@ -31,7 +31,7 @@ def test_a_run_left_stopping_is_stopped_at_start_and_its_claim_and_step_freed(tm
     log = runs.forget_lost()
     assert store.get("commands/c1")["status"] == "stopped" and any("left stopping" in x for x in log)
     assert store.get("commands/c2")["status"] == "stopping"  # another box's run
-    assert control.get(f"claims/{step_key('p', 's3b')}") is None and store.where(LOCAL, "machine", "PC") == []
+    assert control.get(f"claims/{run_key('p', 's3b', 'c1')}") is None and store.where(LOCAL, "machine", "PC") == []
     st = store.get("planSteps/p_s3b")
     assert st["state"] == "next" and st["versions"][-1]["by"] == "stop" and len(st["versions"]) == 2
     assert store.get("plans/p")["activeStep"] is None

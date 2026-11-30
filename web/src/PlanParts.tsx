@@ -1082,12 +1082,12 @@ export function PartsView({ plan, versions, items, runs, onOpenItem }: {
                 <b>{st.id} · {st.title}</b>{st.new && <span className="tag" title="Work the session's record does not hold">new</span>}
                 {" "}<span className="tag" data-step-v={st.v ?? 1} title={`The step's own version: its text (title, does, check) changed ${(st.v ?? 1) - 1} times${st.vSince ? `; this text since plan v${st.vSince}` : ""}`}>v{st.v ?? 1}</span>
                 {" "}<ReceiptChip sv={sv} c={checks.find((x) => x.stepId === st.id)} />
-                {" "}<ClaimChip c={claims.find((x) => x.kind === "step" && x.stepId === st.id)} />
+                {claims.filter((x) => x.kind === "step" && x.stepId === st.id).map((x) => <span key={x.key}>{" "}<ClaimChip c={x} /></span>)}
               </span>}
               tools={sv ? <MoreMenu path={`planSteps/${plan.id}_${st.id}`} /> : undefined}>
               <div className="step-row" data-step={st.id}>
               <p className="step-tools"><StepActions step={st} /></p>
-              <ClaimLine c={claims.find((x) => x.kind === "step" && x.stepId === st.id)} />
+              {claims.filter((x) => x.kind === "step" && x.stepId === st.id).map((x) => <ClaimLine key={x.key} c={x} />)}
               <Md text={linkEntries(`${st.does}\n\n**Check:** ${st.check}`, plan)} cwd={plan.cwd} />
               <StepRevises id={st.id} revises={revises} />
               <ReceiptBox sv={sv} c={checks.find((x) => x.stepId === st.id)} />

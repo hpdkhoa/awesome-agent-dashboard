@@ -38,7 +38,9 @@ def is_step_run(c: dict) -> bool:
 
 def reported(store, c: dict, ended: str) -> bool:
     """The run's step got a step_update while the run went (any state)."""
-    st = store.get(f"planSteps/{c['planId']}_{c['stepId']}") or {}
+    from .results import read_run
+
+    st = read_run(store, c["planId"], str(c["stepId"]), c.get("id") or "")
     start = c.get("startedAt") or c.get("createdAt") or ""
     return any(start <= str(v.get("at") or "") <= ended for v in st.get("versions") or [])
 

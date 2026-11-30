@@ -34,6 +34,7 @@ import re
 import uuid
 from pathlib import Path
 
+from . import results
 from .inbox import now_iso
 from .redact import redact
 
@@ -73,10 +74,10 @@ def found_in(folder: Path) -> list[str]:
 
 
 def add_set(store, plan_id: str, step_id: str, pics: list[str], by: str, trigger: str, run_id: str = "",
-            step_version: int | None = None) -> None:
+            step_version: int | None = None, rid: str = "") -> None:
     path = f"planEvidence/{plan_id}_{step_id}"
     old = store.get(path) or {}
-    s = {"at": now_iso(), "by": by, "trigger": trigger, "runId": run_id, "pictures": pics}
+    s = {"at": now_iso(), "by": by, "trigger": trigger, "runId": run_id, "pictures": pics, **({"resultId": rid} if rid else {})}
     if step_version is not None:
         s["stepVersion"] = step_version
     sets = ([s] + list(old.get("sets") or []))[:KEEP_SETS]
@@ -84,13 +85,14 @@ def add_set(store, plan_id: str, step_id: str, pics: list[str], by: str, trigger
                            "state": "idle", "what": None, "error": None, "updatedAt": now_iso()}})
 
 
-def queue(store, plan: dict, step_id: str, what: str, trigger: str, machine: str) -> str:
+def queue(store, plan: dict, step_id: str, what: str, trigger: str, machine: str, rid: str = "") -> str:
     """Asks the plan's machine for a picture run or a check run. Returns the command id."""
     pid = plan["id"]
     cid = uuid.uuid4().hex[:20]
     store.put_many({f"commands/{cid}": {"id": cid, "action": "evidence", "what": what, "machine": plan.get("machine") or machine,
                                         "planId": pid, "stepId": step_id, "trigger": trigger, "status": "new",
-                                        "folder": plan.get("cwd", ""), "createdAt": now_iso()}})
+                                        "folder": plan.get("cwd", ""), "createdAt": now_iso(),
+                                        **({"resultId": rid} if rid else {})}})
     path = f"planEvidence/{pid}_{step_id}"
     old = store.get(path) or {}
     store.put_many({path: {**old, "id": f"{pid}_{step_id}", "planId": pid, "stepId": step_id, "state": "queued",
@@ -98,13 +100,13 @@ def queue(store, plan: dict, step_id: str, what: str, trigger: str, machine: str
     return cid
 
 
-def on_done(store, plan: dict, step_id: str, attached, step_version: int, machine: str) -> str:
+def on_done(store, plan: dict, step_id: str, attached, step_version: int, machine: str, rid: str = "") -> str:
     """Flow 1 (the owner's pick "Attach, else picture run"): the report's pictures, else a picture run."""
     pics = pictures(attached, plan.get("cwd", ""))
     if pics:
-        add_set(store, plan["id"], step_id, pics, "report", "done", step_version=step_version)
+        add_set(store, plan["id"], step_id, pics, "report", "done", step_version=step_version, rid=rid)
         return f"{len(pics)} pictures from the report"
-    queue(store, plan, step_id, "pictures", "done", machine)
+    queue(store, plan, step_id, "pictures", "done", machine, rid)
     return "no pictures attached: picture run queued"
 
 
@@ -225,7 +227,9 @@ class Evidence:
         v = store.get(f"planVersions/{pid}_v{plan.get('current', 0)}") or {}
         step = _step(v, sid)
         cwd = plan.get("cwd", "")
-        last = (rec.get("sets") or [{}])[0]
+        sets, rid = rec.get("sets") or [{}], str(c.get("resultId") or "")
+        # the pictures of the result this check is for; another run of the step may have added a newer set
+        last = next((x for x in sets if rid and x.get("resultId") == rid), sets[0])
         pics = [p for p in last.get("pictures") or [] if os.path.isfile(p)]
         why = ("No such plan." if not plan else f"Plan v{plan.get('current', 0)} has no step {sid}." if not step
                else "Not a picture run or a check run." if what not in ("pictures", "check")
@@ -238,10 +242,10 @@ class Evidence:
             store.put_many({path: {**rec, "id": f"{pid}_{sid}", "planId": pid, "stepId": sid, "state": "idle", "what": None,
                                    "error": why, "updatedAt": now_iso()}})
             if what == "check" and plan:
-                self._gate({**plan, "id": pid}, sid, "refused", f"The LLM check of the pictures could not run: {why}")
+                self._gate({**plan, "id": pid}, sid, "refused", f"The LLM check of the pictures could not run: {why}", rid)
             return f"{cid}: evidence refused, {why}"
         if what == "pictures":
-            sv = store.get(f"planSteps/{pid}_{sid}") or {}
+            sv = results.read(store, pid, sid, rid)
             reply = ((sv.get("versions") or [{}])[-1]).get("reply", "")
             folder = evidence_dir(cwd, pid, sid, cid)
             prompt, extra = picture_prompt(plan, step, reply, folder), []
@@ -262,13 +266,13 @@ class Evidence:
     def finished(self, c: dict, status: str, result: str, error: str = "") -> None:
         """After an evidence run ends (runs._finish): keeps the pictures it saved, or the marks it gave."""
         store = self.runs.store
-        pid, sid, what = c.get("planId", ""), c.get("stepId", ""), c.get("what")
+        pid, sid, what, rid = c.get("planId", ""), c.get("stepId", ""), c.get("what"), str(c.get("resultId") or "")
         path = f"planEvidence/{pid}_{sid}"
         if what == "pictures":
             pics = found_in(Path(c.get("evidenceDir") or ""))
             if pics:
-                sv = store.get(f"planSteps/{pid}_{sid}") or {}
-                add_set(store, pid, sid, pics, "run", c.get("trigger") or "button", c["id"], len(sv.get("versions") or []))
+                sv = results.read(store, pid, sid, rid)
+                add_set(store, pid, sid, pics, "run", c.get("trigger") or "button", c["id"], len(sv.get("versions") or []), rid)
                 return
             err = error or "The picture run saved no picture. " + (result.strip().splitlines() or [""])[-1][:300]
             store.update(path, {"state": "idle", "what": None, "error": redact(err, 500), "updatedAt": now_iso()})
@@ -290,27 +294,27 @@ class Evidence:
             receipt = {"kind": "pictures", "commit": commit_of(plan.get("cwd", "")), "at": check["at"], "overall": "pass",
                        "set": check["set"], "pictures": c.get("checkedPictures") or [], "marks": check["pictures"],
                        "note": check["note"], "findings": check["findings"], "runId": c["id"]}
-            self._settle({**plan, "id": pid}, sid, receipt, "")
+            self._settle({**plan, "id": pid}, sid, receipt, "", rid)
         elif check and check["overall"] == "fail":
             why = f"- LLM check of the pictures: fail" + (f": {check['note']}" if check["note"] else "")
-            self._settle({**plan, "id": pid}, sid, None, why)
+            self._settle({**plan, "id": pid}, sid, None, why, rid)
         elif check:  # C: unclear goes to the owner, never failed by itself
-            self._gate({**plan, "id": pid}, sid, "unclear", check["note"] or "")
+            self._gate({**plan, "id": pid}, sid, "unclear", check["note"] or "", rid)
         else:
-            self._gate({**plan, "id": pid}, sid, "refused", error or "The LLM check gave no marks (no JSON line).")
+            self._gate({**plan, "id": pid}, sid, "refused", error or "The LLM check gave no marks (no JSON line).", rid)
 
-    def _gate(self, plan: dict, sid: str, kind: str, detail: str) -> None:
+    def _gate(self, plan: dict, sid: str, kind: str, detail: str, rid: str = "") -> None:
         """C: a step waiting for its receipt that the pictures cannot settle asks the owner (stepgate.py)."""
         r = self.runs
-        if (r.store.get(f"planSteps/{plan['id']}_{sid}") or {}).get("state") != "checking":
+        if results.read(r.store, plan["id"], sid, rid).get("state") != "checking":
             return
         from .stepgate import ask
-        ask(r.store, plan, sid, kind, detail, getattr(r, "machine", ""), getattr(r, "push", None))
+        ask(r.store, plan, sid, kind, detail, getattr(r, "machine", ""), getattr(r, "push", None), rid)
 
-    def _settle(self, plan: dict, sid: str, receipt: dict | None, why: str) -> None:
+    def _settle(self, plan: dict, sid: str, receipt: dict | None, why: str, rid: str = "") -> None:
         from .stepcheck import settle
         r = self.runs
-        if settle(r.store, plan, sid, receipt, why, "llm", getattr(r, "push", None)):
+        if settle(r.store, plan, sid, receipt, why, "llm", getattr(r, "push", None), rid):
             chains = getattr(r, "chains", None)
             if chains is not None:
                 try:

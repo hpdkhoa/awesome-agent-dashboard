@@ -22,6 +22,7 @@ previous 2026-11-01 version will be the step version, which in each step I can s
 message"):
 - plan version (planVersions): only when the plan's data changes, never when a step moves;
 - step version (planSteps): each report on a step (step_update), its state and its reply; no plan version.
+- result (planResults, results.py): one per run of a step; planSteps shows the chosen one.
 A message on the plan has a kind: qa, goal, step, rule, lesson or action. A Q&A or an Action run never changes the plan:
 plan_version is refused in it until the owner confirms a switch to another kind (plan_switch). An Action run does the
 work asked (step i11).
@@ -895,6 +896,7 @@ class Inbox:
         # a push.Pusher: tells the owner's phone about each question, suggestion, result and plan version (the owner's
         # choice, 2026-11-01, "do #1 and #2"); approvals push from inbox_approve with the call in the body
         self.push = push
+        self.last_result: dict | None = None  # the result the last step report went to (results.py)
         self.beats = 0  # the heartbeat is made once; after that it is only updated, so a deleted one stays deleted
         # the items an inbox_ask / inbox_wait of this session polls right now, written with each beat as waitingOn: the
         # bridge holds an answer back only while the session really polls (deliver.is_polling); a session that is merely
@@ -1221,30 +1223,36 @@ class Inbox:
                              "of the later steps). Then report this step now again.")
         cited = self.check_cites(state, reply, rep)
         saved = CHECKING if state == "done" else state
-        path = f"planSteps/{plan_id}_{step_id}"
-        versions = list((self.store.get(path) or {}).get("versions") or [])
-        n = len(versions) + 1
+        # plan 765e20f1 s1: the report goes to its own run's result; the step shows it when that result is the chosen one
+        from . import results
+        from .filelinks import file_refs
         sv = int(steps[step_id].get("v") or 1)
-        versions.append({"n": n, "state": saved, "reply": redact(reply, 8000), "at": now_iso(), "stepV": sv,
-                         "planVersion": int(plan.get("current", 0)), **({"report": rep} if rep else {}),
-                         **({"receiptBy": "owner" if gate else "check" if has_check else "pictures"} if state == "done" else {})})
-        self.store.put_many({path: {"id": f"{plan_id}_{step_id}", "planId": plan_id, "stepId": step_id, "state": saved,
-                                    "versions": versions, "updatedAt": now_iso()}})
+        mine = results.for_report(self.store, plan_id, step_id, state, self.machine, self.session_id, self.running_command())
+        rid, cwd = mine["id"], plan.get("cwd", "") or self.cwd
+        named = [os.path.normpath(f if os.path.isabs(f) else os.path.join(cwd, f))
+                 for f in [*(evidence or []), *file_refs(reply + "\n" + report_text(rep))] if str(f).strip()]
+        n = results.save(self.store, plan_id, step_id, rid, {
+            "state": saved, "reply": redact(reply, 8000), "at": now_iso(), "stepV": sv,
+            "planVersion": int(plan.get("current", 0)), **({"report": rep} if rep else {}),
+            **({"receiptBy": "owner" if gate else "check" if has_check else "pictures"} if state == "done" else {})},
+            [f for f in named if os.path.isfile(f)])
+        shown = results.is_chosen(self.store, plan_id, step_id, rid)
+        self.last_result = {**mine, "shown": shown}
         # step i8: a done report asks the bridge to run the ticked check
         if has_check:
-            queue(self.store, {**plan, "id": plan_id}, step_id, "done", self.machine)
+            queue(self.store, {**plan, "id": plan_id}, step_id, "done", self.machine, rid)
             # 8. Evidence, flow 1 (the owner's pick, 2026-11-12: "Attach, else picture run")
-            on_done(self.store, {**plan, "id": plan_id}, step_id, evidence or [], n, self.machine)
+            on_done(self.store, {**plan, "id": plan_id}, step_id, evidence or [], n, self.machine, rid)
         elif gate:
             from .stepgate import ask as gate_ask
             cmd = str((self.store.get(f"planChecks/{plan_id}_{step_id}") or {}).get("command") or "").strip()
             gate_ask(self.store, {**plan, "id": plan_id}, step_id, "tick" if cmd else "none",
-                     "Pictures named in the report were not found." if evidence else "", self.machine, self.push)
+                     "Pictures named in the report were not found." if evidence else "", self.machine, self.push, rid)
         elif state == "done":  # F4: no ticked check: the LLM check on the attached pictures gives the receipt
-            add_set(self.store, plan_id, step_id, pics, "report", "done", step_version=n)
-            evidence_queue(self.store, {**plan, "id": plan_id}, step_id, "check", "receipt", self.machine)
-        active = step_id if state == "now" else (None if plan.get("activeStep") == step_id else plan.get("activeStep"))
-        if state in ("done", "failed"):
+            add_set(self.store, plan_id, step_id, pics, "report", "done", step_version=n, rid=rid)
+            evidence_queue(self.store, {**plan, "id": plan_id}, step_id, "check", "receipt", self.machine, rid)
+        active = step_id if state == "now" else (None if plan.get("activeStep") == step_id and shown else plan.get("activeStep"))
+        if state in ("done", "failed") and shown:  # a revise follows the result the step shows
             due[step_id] = {"round": n, "stepV": sv, "at": now_iso()}
         self.store.update(f"plans/{plan_id}", {"activeStep": active, "updatedAt": now_iso(), "reviseDue": due})
         if state in ("done", "failed"):
@@ -1252,8 +1260,9 @@ class Inbox:
             # owner's words: "the result report is not visible"); its push replaces the step's own push
             by = "your answer in the inbox" if gate else "the ticked check" if has_check else "the LLM check of the pictures"
             said = f"done, waiting for its receipt ({by})" if state == "done" else state
-            self.result(f"Step {said}: {step_id} · {steps[step_id]['title']}", report_text(rep) or reply, evidence or [],
-                        plan_id=plan_id, step_id=step_id, extra={"round": int(plan.get("current", 0)), "stepVersion": n},
+            many = f" · run {mine['run']}" if int(mine.get("run") or 1) > 1 else ""
+            self.result(f"Step {said}: {step_id}{many} · {steps[step_id]['title']}", report_text(rep) or reply, evidence or [],
+                        plan_id=plan_id, step_id=step_id, extra={"round": int(plan.get("current", 0)), "stepVersion": n, "resultId": rid},
                         report=True)
         return n
 
@@ -1477,6 +1486,11 @@ class Inbox:
                 except ValueError:
                     secs = None
             ex["report"] = {**rr, "runId": str(run.get("id") or ""), "startedAt": started, "seconds": secs, "at": at}
+        if plan_id and step_id and files:
+            from . import results
+            run = self.running_command() or {}
+            mine = results.result_id(plan_id, step_id, results.root_run(self.store, run["id"])) if run.get("stepId") == step_id else ex.get("resultId", "")
+            results.add_files(self.store, mine, [f for f in files if os.path.isfile(f)])
         if not old:
             return self.post("result", title, text, files=files, extra=ex), 1
         if report and old.get("changes"):
@@ -2008,21 +2022,30 @@ def server(slog=None):
 
     @mcp.tool()
     async def claim(step: str = "", folder: str = "", release: bool = False) -> str:
-        """Claim a step of your plan, or a folder, for this box before you work on it (F8, rules-review: "Claim every
-        gap you work on"). A claim held by another box refuses you with its box, session and time: then do not work
-        on it. step: a step id of this session's plan; folder: a full path. release: drop your claim. Your claims also
-        go when your run ends."""
-        from .claims import folder_key, holder_text, step_key
+        """Claim your run of a step of your plan, or a folder, for this box before you work on it (F8, rules-review:
+        "Claim every gap you work on"). A step's claim is per run: another run of the step may go at the same time, the
+        same run never on two boxes. A claim held by another box refuses you with its box, session and time: then do
+        not work on it. step: a step id of this session's plan; folder: a full path. release: drop your claim. Your
+        claims also go when your run ends."""
+        from .claims import folder_key, holder_text, run_key
+        from .results import root_run
+
+        def my_run() -> tuple[str, str]:
+            c = inbox.running_command() or {}
+            ours = c.get("id") and step and c.get("stepId") == step and c.get("planId") == plan["id"]
+            return (c["id"], root_run(inbox.store, c["id"])) if ours else ("", "")
         plan = await asyncio.to_thread(inbox.open_plan) if step else None
         if step and not plan:
             return "No plan in this session: claim a folder instead."
         try:
             if release:
-                key = step_key(plan["id"], step) if step else folder_key(folder)
+                _, root = await asyncio.to_thread(my_run)
+                key = run_key(plan["id"], step, root or inbox.session_id) if step else folder_key(folder)
                 ok = await asyncio.to_thread(claims().release, key)
                 return f"Released {key}." if ok else f"No claim of this box on {key}."
-            ok, held = await asyncio.to_thread(claims().take, "step" if step else "folder", inbox.session_id, "",
-                                               "session", plan["id"] if plan else "", step, folder)
+            run_id, root = await asyncio.to_thread(my_run)
+            ok, held = await asyncio.to_thread(claims().take, "step" if step else "folder", inbox.session_id, run_id,
+                                               "session", plan["id"] if plan else "", step, folder, root)
         except ValueError as e:
             return f"Not claimed: {e}"
         except SystemExit as e:  # Firestore refused: the control plane is down
@@ -2195,13 +2218,18 @@ def server(slog=None):
             return str(e)
         out = f"Saved step version {n} of {step_id} ({state})."
         if state in ("done", "failed"):
-            last = ((await asyncio.to_thread(inbox.store.get, f"planSteps/{plan_id}_{step_id}")) or {}).get("versions", [{}])[-1]
+            mine = inbox.last_result or {}
+            from .results import read
+            last = ((await asyncio.to_thread(read, inbox.store, plan_id, step_id, mine.get("id", ""))).get("versions") or [{}])[-1]
             if last.get("receiptBy") == "owner":
                 out += (" No ticked check and no picture: the step waits as checking and the bridge asked the owner in "
                         "the inbox (tick, I checked it, or not done). Do not ask again.")
-            out += (f" Now post the revise for {step_id} (plan_revise): read this result against the later steps; "
-                    "steps=None when they stay as they are (every step keeps its version), else a patch of the later "
-                    "steps, with why. The next step does not start before it.")
+            if not mine.get("shown", True):
+                out += f" It is run {mine.get('run')}'s own result; the step shows another run's, so no revise is due."
+            else:
+                out += (f" Now post the revise for {step_id} (plan_revise): read this result against the later steps; "
+                        "steps=None when they stay as they are (every step keeps its version), else a patch of the later "
+                        "steps, with why. The next step does not start before it.")
         return out
 
     @mcp.tool()

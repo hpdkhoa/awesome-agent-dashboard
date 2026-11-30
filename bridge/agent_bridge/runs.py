@@ -79,7 +79,9 @@ from .evidence import Evidence
 from .glance import Glance
 from .boardformat import board_gaps, update_block
 from .planfrom import NO_EDITS, mark_quotes, note_command, plan_prompt, scoped, system_args
+from . import results
 from .redact import redact
+from .results import root_run
 from .search import NO_KEY, SearchRun, settings as search_settings
 from .localrun import NO_SERVER, Budgets, LocalModels, LocalRun, gather, server_url, settings as local_settings
 from .localtools import AgentRun, Approver, Guard, can_use_tools
@@ -605,6 +607,10 @@ class Runs:
             except (Exception, SystemExit):
                 pass  # the control plane is down: the next run of the step on this box takes the claim again
         self._step_back(c)
+        try:
+            results.run_ended(self.store, {**c, "status": "stopped", "endedAt": now_iso()})
+        except Exception as e:  # the minutes never stop a run's end from being written
+            print(f"minutes not saved for run {c.get('id')}: {redact(str(e), 200)}", flush=True)
 
     def _step_back(self, c: dict) -> None:
         """A stopped Run step leaves its step "now" with nobody working on it: back to next, with a note, unless another
@@ -615,21 +621,34 @@ class Runs:
             if not is_step_run(c):
                 return
             pid, sid = c["planId"], c["stepId"]
-            path = f"planSteps/{pid}_{sid}"
-            step = self.store.get(path) or {}
-            if step.get("state") != "now":
-                return
-            for status in ("running", "stopping", "paused"):
-                if any(o["id"] != c["id"] and o.get("planId") == pid and o.get("stepId") == sid and is_step_run(o)
-                       for o in self.store.where("commands", "status", status)):
-                    return
+            step = results.step_doc(self.store, pid, sid)
+            rid = results.result_id(pid, sid, root_run(self.store, c["id"]))
+            mine = self.store.get(f"{results.COLL}/{rid}") or {}
             plan = self.store.get(f"plans/{pid}") or {}
-            versions = list(step.get("versions") or [])
-            versions.append({"n": len(versions) + 1, "state": "next", "by": "stop", "at": now_iso(),
-                             "reply": f"- Run {c['id'][:8]} was stopped before a report; the step is back to next",
-                             "planVersion": int(plan.get("current", 0)),
-                             **({"stepV": versions[-1]["stepV"]} if versions and versions[-1].get("stepV") else {})})
-            self.store.put_many({path: {**step, "state": "next", "versions": versions, "updatedAt": now_iso()}})
+            versions = (mine if mine.get("versions") else step).get("versions") or []
+            stopped = {"state": "next", "by": "stop", "at": now_iso(),
+                       "reply": f"- Run {c['id'][:8]} was stopped before a report; the step is back to next",
+                       "planVersion": int(plan.get("current", 0)),
+                       **({"stepV": versions[-1]["stepV"]} if versions and versions[-1].get("stepV") else {})}
+            others = [o for status in ("running", "stopping", "paused") for o in self.store.where("commands", "status", status)
+                      if o["id"] != c["id"] and o.get("planId") == pid and o.get("stepId") == sid and is_step_run(o)]
+            if mine.get("versions"):
+                if mine.get("state") != "now":
+                    return  # it reported: stays as reported
+                shown = step.get("resultId") == rid
+                results.save(self.store, pid, sid, rid, stopped)
+                if not shown:
+                    return
+                going = {results.result_id(pid, sid, root_run(self.store, o["id"])) for o in others}
+                left = [r for r in results.of_step(self.store, pid, sid) if r["id"] in going and r.get("versions")]
+                if left:
+                    results.show(self.store, pid, sid, left[-1]["id"],
+                                 f"- Run {c['id'][:8]} was stopped; run {left[-1].get('run')} still works on the step", "stop")
+                    return
+            elif step.get("state") != "now" or others:
+                return
+            else:
+                results.save(self.store, pid, sid, step.get("resultId") or "", stopped)
             if plan.get("activeStep") == sid:
                 self.store.update(f"plans/{pid}", {"activeStep": None})
         except Exception as e:  # the step note never stops a run's end from being written
@@ -958,6 +977,10 @@ class Runs:
         fresh-session handoff of ~31,000 chars passed the Windows command-line limit of 32,767 (WinError 206) and the
         run never started. A spawn that still fails marks its row failed and raises SpawnFailed, which step() catches
         for that one command, so one bad run never stalls the watch loop (it retried every 6 s, every other run waited)."""
+        try:  # plan 765e20f1 s1: a Run step message opens its run's own result
+            results.run_started(self.store, self.store.get(f"commands/{cid}") or {}, self.machine)
+        except (Exception, SystemExit) as e:  # a result that is not opened never stops a run; its first report opens it
+            print(f"result not opened for run {cid}: {redact(str(e), 200)}", flush=True)
         env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
         # CREATE_NO_WINDOW: the bridge runs as pythonw, so without it every claude run opened a console window on the
         # owner's screen (the owner, 2026-11-26: "the Claude CLI pop up and close directly"; pick "Fallback + no window")
@@ -1192,12 +1215,13 @@ class Runs:
         return f"{c['id']}: waits for resources: " + "; ".join(under)
 
     def _claim_step(self, c: dict, sid: str) -> str | None:
-        """F8: a Run step claims its step for this box before it starts; another box's claim refuses it, and the run
-        never starts. Returns the refusal line, or None to go on."""
+        """F8: a Run step claims its run for this box before it starts; another box's claim of the same run refuses it,
+        and it never starts (plan 765e20f1 s1, "Claim per run."). Returns the refusal line, or None to go on."""
         if self.claims is None or not (c.get("planId") and c.get("stepId")):
             return None
         try:
-            ok, held = self.claims.take("step", sid, c["id"], "run", plan_id=c["planId"], step_id=str(c["stepId"]))
+            ok, held = self.claims.take("step", sid, c["id"], "run", plan_id=c["planId"], step_id=str(c["stepId"]),
+                                        key_run=root_run(self.store, c["id"]))
         except (Exception, SystemExit) as e:  # the control plane is down (Firestore refusals raise SystemExit): the run goes on
             self.store.update(f"commands/{c['id']}", {"claim": {"error": str(e).splitlines()[0][:200]}})
             return None
@@ -1205,7 +1229,7 @@ class Runs:
             self.store.update(f"commands/{c['id']}", {"claim": {"key": held["key"], "at": held["at"]}})
             return None
         from .claims import holder_text
-        why = "Refused: " + holder_text(held) + ". A second box never works on a claimed step."
+        why = "Refused: " + holder_text(held) + ". The same run is never taken twice."
         self.store.update(f"commands/{c['id']}", {"status": "failed", "error": why, "endedAt": now_iso(),
                                                   "claim": {"refusedBy": held.get("machine"), "key": held.get("key")}})
         self._answer_back(c, {"status": "answered", "error": why})
@@ -1739,6 +1763,10 @@ class Runs:
         if c.get("action") == "glance":
             self.glance.finished(c, fields["status"], str(r.get("result") or ""),
                                  "Stopped on the page." if stopped else fields.get("error") or "")
+        try:
+            results.run_ended(self.store, c)
+        except Exception as e:  # the minutes never stop a run's end from being written
+            print(f"minutes not saved for run {cid}: {redact(str(e), 200)}", flush=True)
         if self.claims is not None and c.get("action") in ("message", "start"):
             try:  # F8: the run ended: its claims, and its session's, go
                 self.claims.release_run(cid, c.get("sessionId", ""))

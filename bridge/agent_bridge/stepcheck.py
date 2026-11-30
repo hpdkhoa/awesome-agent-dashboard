@@ -30,6 +30,7 @@ import time
 import uuid
 
 from .chain import item_hash
+from . import results
 from .inbox import now_iso, step_v
 from .redact import redact
 
@@ -55,37 +56,35 @@ def commit_of(cwd: str) -> str:
         return ""
 
 
-def settle(store, plan: dict, sid: str, receipt: dict | None, why: str, by: str, push=None) -> bool:
+def settle(store, plan: dict, sid: str, receipt: dict | None, why: str, by: str, push=None, rid: str = "") -> bool:
     """F4: a step waiting for its receipt ("checking") becomes done with the receipt, or failed with why. Returns False
-    when the step is not checking (nothing changes)."""
+    when the step is not checking (nothing changes). rid: the result whose receipt this is (results.py); the chosen one
+    when empty."""
     pid = plan["id"]
-    path = f"planSteps/{pid}_{sid}"
-    step = store.get(path) or {}
-    if step.get("state") != CHECKING:
+    rid = rid or results.step_doc(store, pid, sid).get("resultId") or ""
+    if results.read(store, pid, sid, rid).get("state") != CHECKING:
         return False
-    versions = list(step.get("versions") or [])
     state = "done" if receipt else "failed"
-    ver = {"n": len(versions) + 1, "state": state, "at": now_iso(), "planVersion": int(plan.get("current", 0)), "by": by,
+    ver = {"state": state, "at": now_iso(), "planVersion": int(plan.get("current", 0)), "by": by,
            "stepV": step_v(store, plan, sid),
            "reply": (f"- Receipt: {receipt.get('kind')} passed" + (f" · commit {receipt['commit']}" if receipt.get("commit") else "")
                      if receipt else redact(why, 8000))}
     if receipt:
         ver["receipt"] = receipt
-    versions.append(ver)
-    store.put_many({path: {**step, "state": state, "versions": versions, "updatedAt": now_iso()}})
+    results.save(store, pid, sid, rid, ver)
     if push is not None:
         push.notify(f"Step {state}: {sid}", (f"receipt {receipt.get('kind')}" if receipt else why)[:160], f"/?plan={pid}", f"plan-{pid}-{sid}")
     return True
 
 
-def owner_confirm(store, plan: dict, sid: str, note: str = "", push=None) -> dict:
+def owner_confirm(store, plan: dict, sid: str, note: str = "", push=None, rid: str = "") -> dict:
     """The owner's "I checked it" receipt (the owner, 2026-11-22, plan 41188c93: "option C and use it to mark S6
     done"): for a check only a person can run (a real phone, a sign-in), the owner's own word on the page is the
     receipt. Only for a step whose session reported done: waiting for its receipt (checking), or failed after a done
     report. The step becomes done with receipt {kind "owner", at, note, commit}. Raises ValueError otherwise."""
     pid = plan["id"]
-    path = f"planSteps/{pid}_{sid}"
-    step = store.get(path) or {}
+    rid = rid or results.step_doc(store, pid, sid).get("resultId") or ""
+    step = results.read(store, pid, sid, rid)
     versions = list(step.get("versions") or [])
     reported = any(v.get("state") in ("checking", "done") or v.get("receiptBy") for v in versions)
     if step.get("state") not in (CHECKING, "failed") or not reported:
@@ -93,10 +92,10 @@ def owner_confirm(store, plan: dict, sid: str, note: str = "", push=None) -> dic
                          "session reported done (waiting for its receipt, or failed after a done report)")
     receipt = {"kind": "owner", "at": now_iso(), "note": redact(str(note or "").strip(), 2000),
                "commit": commit_of(plan.get("cwd", "")) if plan.get("cwd") else ""}
-    ver = {"n": len(versions) + 1, "state": "done", "at": receipt["at"], "planVersion": int(plan.get("current", 0)),
+    ver = {"state": "done", "at": receipt["at"], "planVersion": int(plan.get("current", 0)),
            "by": "owner", "stepV": step_v(store, plan, sid), "reply": "- Receipt: the owner checked it" + (f": {receipt['note']}" if receipt["note"] else ""),
            "receipt": receipt}
-    store.put_many({path: {**step, "state": "done", "versions": versions + [ver], "updatedAt": now_iso()}})
+    results.save(store, pid, sid, rid, ver)
     if push is not None:
         push.notify(f"Step done: {sid}", "receipt owner", f"/?plan={pid}", f"plan-{pid}-{sid}")
     return receipt
@@ -156,7 +155,7 @@ def propose(store, plan_id: str, step_id: str, command: str) -> None:
     auto_tick(store, plan_id, step_id)
 
 
-def queue(store, plan: dict, step_id: str, trigger: str, machine: str) -> str | None:
+def queue(store, plan: dict, step_id: str, trigger: str, machine: str, rid: str = "") -> str | None:
     """Asks the plan's machine to run the step's check, if it is ticked. Returns the command id, or None."""
     pid = plan["id"]
     path = f"planChecks/{pid}_{step_id}"
@@ -166,7 +165,7 @@ def queue(store, plan: dict, step_id: str, trigger: str, machine: str) -> str | 
     cid = uuid.uuid4().hex[:20]
     store.put_many({f"commands/{cid}": {"id": cid, "action": "step_check", "machine": plan.get("machine") or machine,
                                         "planId": pid, "stepId": step_id, "trigger": trigger, "status": "new",
-                                        "createdAt": now_iso()}})
+                                        **({"resultId": rid} if rid else {}), "createdAt": now_iso()}})
     store.update(path, {"state": "queued", "updatedAt": now_iso()})
     return cid
 
@@ -209,10 +208,11 @@ class StepChecks:
             self.store.update(f"commands/{cid}", {"status": "failed", "endedAt": now_iso(), "error": why})
             if rec:
                 self.store.update(path, {"state": "idle", "updatedAt": now_iso()})
-            if plan and (self.store.get(f"planSteps/{pid}_{sid}") or {}).get("state") == CHECKING:
+            rid = str(c.get("resultId") or "")
+            if plan and results.read(self.store, pid, sid, rid).get("state") == CHECKING:
                 # C: a check that cannot run asks the owner (stepgate.py) instead of failing the step
                 from .stepgate import ask as gate_ask
-                gate_ask(self.store, {**plan, "id": pid}, sid, "refused", f"Why: {why}", self.machine, self.push)
+                gate_ask(self.store, {**plan, "id": pid}, sid, "refused", f"Why: {why}", self.machine, self.push, rid)
             self._after(pid)
             return f"{cid}: step check refused, {why}"
         self.store.update(f"commands/{cid}", {"status": "running", "startedAt": now_iso()})
@@ -235,19 +235,20 @@ class StepChecks:
             code, out, secs = -1, f"could not start: {e}", 0.0
         run = {"at": at, "endedAt": now_iso(), "exit": code, "seconds": secs, "trigger": c.get("trigger") or "button",
                "command": rec["command"], "tail": tail(out) if code is not None else tail(out) + f"\n[stopped at {TIMEOUT_S // 60} min]",
-               "timedOut": code is None, "runId": cid}
+               "timedOut": code is None, "runId": cid, **({"resultId": c["resultId"]} if c.get("resultId") else {})}
         cur = self.store.get(path) or {}
         runs = ([run] + list(cur.get("runs") or []))[:KEEP_RUNS]
         self.store.update(path, {"state": "idle", "last": run, "runs": runs, "updatedAt": now_iso()})
         ok = code == 0
         self.store.update(f"commands/{cid}", {"status": "done", "endedAt": now_iso(), "exit": code})
-        step = self.store.get(f"planSteps/{pid}_{sid}") or {}
+        rid = str(c.get("resultId") or "") or results.step_doc(self.store, pid, sid).get("resultId") or ""
+        step = results.read(self.store, pid, sid, rid)
         if step.get("state") == CHECKING:  # F4: the done report waits for this run
             receipt = {"kind": "check", "commit": commit, "at": run["endedAt"], "exit": code, "seconds": secs,
                        "command": rec["command"], "output": run["tail"], "runId": cid} if ok else None
-            settle(self.store, plan, sid, receipt, self._why(run), "check", self.push)
+            settle(self.store, plan, sid, receipt, self._why(run), "check", self.push, rid)
         elif not ok and step.get("state") == "done":
-            self._fail(plan, sid, step, run)
+            self._fail(plan, sid, rid, run)
         self._after(pid)
 
     @staticmethod
@@ -257,16 +258,14 @@ class StepChecks:
         return (f"- Check failed ({code}, {run['seconds']} s, by the bridge): `{run['command']}`\n"
                 "- The step was reported done; the check says otherwise\n\n```\n" + "\n".join(lines) + "\n```")
 
-    def _fail(self, plan: dict, sid: str, step: dict, run: dict) -> None:
+    def _fail(self, plan: dict, sid: str, rid: str, run: dict) -> None:
         """The owner's pick "Step turns failed, chain stops": a failed step version with the exit code and the output."""
         pid = plan["id"]
-        versions = list(step.get("versions") or [])
-        n = len(versions) + 1
         code = "stopped at 10 min" if run["timedOut"] else f"exit {run['exit']}"
         reply = self._why(run)
-        versions.append({"n": n, "state": "failed", "reply": redact(reply, 8000), "at": now_iso(),
-                         "planVersion": int(plan.get("current", 0)), "by": "check", "stepV": step_v(self.store, plan, sid)})
-        self.store.put_many({f"planSteps/{pid}_{sid}": {**step, "state": "failed", "versions": versions, "updatedAt": now_iso()}})
+        results.save(self.store, pid, sid, rid, {"state": "failed", "reply": redact(reply, 8000), "at": now_iso(),
+                                                 "planVersion": int(plan.get("current", 0)), "by": "check",
+                                                 "stepV": step_v(self.store, plan, sid)})
         if self.push is not None:
             self.push.notify(f"Check failed: step {sid}", f"{code}: {run['command']}"[:160], f"/?plan={pid}", f"plan-{pid}-{sid}")
 

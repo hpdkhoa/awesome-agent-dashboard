@@ -56,16 +56,19 @@ def options_for(kind: str, command: str) -> list[str]:
     return [CHECKED, NOT_DONE]
 
 
-def open_gate(store, plan_id: str, step_id: str) -> dict | None:
+def open_gate(store, plan_id: str, step_id: str, rid: str = "") -> dict | None:
+    """The step's open gate question; of one result when rid is given (a question from before results fits any)."""
     return next((i for i in store.where("inbox", "planId", plan_id)
-                 if i.get("stepGate") and i.get("stepId") == step_id and i.get("status") == "open"), None)
+                 if i.get("stepGate") and i.get("stepId") == step_id and i.get("status") == "open"
+                 and (not rid or i.get("resultId") in (None, "", rid))), None)
 
 
-def ask(store, plan: dict, sid: str, kind: str, detail: str, machine: str, push=None) -> str:
-    """Posts the gate question for a step waiting for its receipt (one open per step: an older one closes). Returns
+def ask(store, plan: dict, sid: str, kind: str, detail: str, machine: str, push=None, rid: str = "") -> str:
+    """Posts the gate question for a step waiting for its receipt (one open per result: an older one closes). Returns
     its id."""
     pid = plan["id"]
-    old = open_gate(store, pid, sid)
+    old = open_gate(store, pid, sid, rid)
+    run = (store.get(f"planResults/{rid}") or {}).get("run") if rid else None
     if old:
         store.update(f"inbox/{old['id']}", {"status": "closed", "closedWhy": "a newer gate question on the step"})
     command = str((store.get(f"planChecks/{pid}_{sid}") or {}).get("command") or "").strip()
@@ -78,10 +81,10 @@ def ask(store, plan: dict, sid: str, kind: str, detail: str, machine: str, push=
             + "- The step waits as checking; nothing runs until you answer. Writing ok picks the recommended option.")
     store.put_many({f"inbox/{iid}": {
         "id": iid, "kind": "question", "sessionId": plan.get("sessionId") or "", "machine": plan.get("machine") or machine, "cwd": plan.get("cwd", ""),
-        "title": redact(f"Step {sid}: how is it checked?", 200), "text": redact(text, 4000), "options": opts,
+        "title": redact(f"Step {sid}{f', run {run}' if run and run > 1 else ''}: how is it checked?", 200), "text": redact(text, 4000), "options": opts,
         "recommended": 0, "files": [], "status": "open", "createdAt": now_iso(), "answer": None,
         "planId": pid, "stepId": sid, "round": int(plan.get("current", 0)), "route": "owner", "topic": "approval",
-        "stepGate": {"kind": kind, "at": now_iso()},
+        "stepGate": {"kind": kind, "at": now_iso()}, **({"resultId": rid} if rid else {}),
     }})
     if push is not None:
         push.notify(f"Step {sid} waits for you", WHY[kind][:160], f"/?item={iid}", iid)
@@ -109,17 +112,18 @@ def gate_for_result(store, item: dict) -> dict | None:
     # agree word it is the same ok (the owner, 2026-11-27: "Reviewed, see note: ok" on s3p left the gate asking)
     if not AGREE.match(str(a.get("text") or "")) or (a.get("choice") or "") not in ("", REVIEWED):
         return None
-    return open_gate(store, item["planId"], item["stepId"])
+    return open_gate(store, item["planId"], item["stepId"], str(item.get("resultId") or ""))
 
 
 def full_step_review(store, item: dict) -> bool:
     """The card is the review of the whole step: its done report is on it (stepVersion, inbox.py step_update) and the
     step still stands as reported done (checking or done). A result posted while the step works is not."""
+    from .results import read
     from .stepcheck import CHECKING
 
     if item.get("kind") != "result" or not item.get("stepVersion") or not item.get("planId") or not item.get("stepId"):
         return False
-    step = store.get(f"planSteps/{item['planId']}_{item['stepId']}") or {}
+    step = read(store, item["planId"], item["stepId"], str(item.get("resultId") or ""))
     return step.get("state") in (CHECKING, "done")
 
 
@@ -127,17 +131,25 @@ def cancel_step(store, item: dict, push=None) -> tuple[str, bool]:
     """The owner's cancel on a full step review fails the step too (the owner, 2026-11-29: "fail the review, but if the
     review is the full step review then fail the step too"). Its open gate question closes: nothing is left to check.
     Returns (what happened, the step settled)."""
+    from . import results
     from .stepcheck import CHECKING, settle
 
     iid, pid, sid = item["id"], item.get("planId", ""), item.get("stepId", "")
     plan = store.get(f"plans/{pid}") or {}
     if not plan or not full_step_review(store, item):
         return f"{iid}: step {sid} is not waiting or done, only the review failed", False
-    path = f"planSteps/{pid}_{sid}"
-    if (store.get(path) or {}).get("state") != CHECKING:  # done: settle only moves a checking step
-        store.update(path, {"state": CHECKING})
-    settled = settle(store, {**plan, "id": pid}, sid, None, "- The owner cancelled the step's review", "owner", push)
-    gate = open_gate(store, pid, sid)
+    path, rid = f"planSteps/{pid}_{sid}", str(item.get("resultId") or "")
+    if results.read(store, pid, sid, rid).get("state") != CHECKING:  # done: settle only moves a checking step
+        own = store.get(f"{results.COLL}/{rid}") if rid else None
+        if own and own.get("versions"):
+            store.update(f"{results.COLL}/{rid}", {"state": CHECKING})
+        if not own or not own.get("versions") or results.is_chosen(store, pid, sid, rid):
+            store.update(path, {"state": CHECKING})
+            shown = str(results.step_doc(store, pid, sid).get("resultId") or "")
+            if shown and shown != rid:
+                store.update(f"{results.COLL}/{shown}", {"state": CHECKING})
+    settled = settle(store, {**plan, "id": pid}, sid, None, "- The owner cancelled the step's review", "owner", push, rid)
+    gate = open_gate(store, pid, sid, rid)
     if gate:
         store.update(f"inbox/{gate['id']}", {"status": "closed", "closedWhy": "the owner cancelled the step's review"})
     return f"{iid}: step {sid} failed, the owner cancelled its review", settled
@@ -162,6 +174,7 @@ def tell_session(store, item: dict, text: str, machine: str) -> str:
 
 def act(store, item: dict, machine: str, push=None) -> tuple[str, bool]:
     """The owner's answer on a gate question, done on the step. Returns (what happened, the step settled)."""
+    from . import results
     from .evidence import queue as evidence_queue
     from .stepcheck import CHECKING, check_hash, owner_confirm, queue, settle
 
@@ -177,7 +190,8 @@ def act(store, item: dict, machine: str, push=None) -> tuple[str, bool]:
                                       "thread": list(item.get("thread") or []) + [{"who": "owner", "kind": "ask", "text": note, "at": now_iso()}]})
         return f"{iid}: gate answer names no option, words sent to the session, asked again", False
     plan = store.get(f"plans/{pid}") or {}
-    step = store.get(f"planSteps/{pid}_{sid}") or {}
+    rid = str(item.get("resultId") or "") or str(results.step_doc(store, pid, sid).get("resultId") or "")
+    step = results.read(store, pid, sid, rid)
     done = {"status": "closed", "gateDone": {"choice": pick, "at": now_iso()}, "deliveredAt": now_iso(), "error": None}
     if not plan or step.get("state") not in (CHECKING, "failed"):
         store.update(f"inbox/{iid}", {**done, "gateDone": {**done["gateDone"], "outcome": f"nothing: the step is {step.get('state') or 'gone'}"}})
@@ -193,23 +207,21 @@ def act(store, item: dict, machine: str, push=None) -> tuple[str, bool]:
         else:
             store.update(path, {"tick": {"ok": True, "hash": check_hash(cmd), "at": now_iso(), "by": "owner-inbox"}})
             if step.get("state") != CHECKING:  # failed after a done report: wait for the run again
-                vs = list(step.get("versions") or [])
-                vs.append({"n": len(vs) + 1, "state": CHECKING, "at": now_iso(), "planVersion": int(plan.get("current", 0)),
-                           "by": "owner", "reply": "- The owner ticked the check: running it", "receiptBy": "check"})
-                store.put_many({f"planSteps/{pid}_{sid}": {**step, "state": CHECKING, "versions": vs, "updatedAt": now_iso()}})
-            queue(store, plan, sid, "done", machine)
+                results.save(store, pid, sid, rid, {"state": CHECKING, "at": now_iso(), "planVersion": int(plan.get("current", 0)),
+                                                    "by": "owner", "reply": "- The owner ticked the check: running it", "receiptBy": "check"})
+            queue(store, plan, sid, "done", machine, rid)
             outcome = f"ticked and queued: {cmd}"
     elif pick == CHECKED:
         try:
-            owner_confirm(store, plan, sid, note or "inbox: " + pick, push)
+            owner_confirm(store, plan, sid, note or "inbox: " + pick, push, rid)
             outcome, settled = "done on the owner's receipt", True
         except ValueError as e:
             outcome = str(e)
     elif pick == AGAIN:
-        evidence_queue(store, plan, sid, "check", "receipt", machine)
+        evidence_queue(store, plan, sid, "check", "receipt", machine, rid)
         outcome = "LLM check queued again"
     elif pick == NOT_DONE:
-        settled = settle(store, plan, sid, None, "- The owner: not done" + (f": {note}" if note else ""), "owner", push)
+        settled = settle(store, plan, sid, None, "- The owner: not done" + (f": {note}" if note else ""), "owner", push, rid)
         outcome = "failed on the owner's word" if settled else "the step was not waiting"
     if pick == NOT_DONE and note and not AGREE.match(note):
         # not done with the owner's reason: a run on the plan's session, so the fix starts (not only a failed mark)

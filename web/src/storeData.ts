@@ -12,6 +12,7 @@ export const COLLECTIONS: { name: string; label: string; order?: string; bridge?
   { name: "inbox", label: "Inbox items", order: "createdAt", show: ["title", "kind", "status", "createdAt"] },
   { name: "plans", label: "Plans", order: "updatedAt", show: ["title", "status", "current", "updatedAt"] },
   { name: "planSteps", label: "Plan steps", order: "updatedAt", show: ["planId", "stepId", "state", "updatedAt"] },
+  { name: "planResults", label: "Run results", order: "updatedAt", show: ["planId", "stepId", "run", "state", "updatedAt"] },
   { name: "planHarness", label: "Harness ticks", show: ["planId"] },
   { name: "planPicks", label: "Per-step picks", show: ["planId"] },
   { name: "planRevises", label: "Plan revises", order: "at", show: ["planId", "after", "round", "change", "at"] },

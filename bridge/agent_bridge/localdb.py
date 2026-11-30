@@ -145,6 +145,27 @@ class LocalStore:
             db.execute("COMMIT")
         return len(docs)
 
+    def swap(self, path: str, old: dict | None, new: dict) -> bool:
+        """Writes `new` only when the document is still `old` (None: not there), in one step; False when it changed."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT data FROM docs WHERE path = ?", (path,)).fetchone()
+            same = (json.loads(row[0]) if row else None) == old
+            if same:
+                self._write(db, path, new)
+            db.execute("COMMIT")
+        return same
+
+    def bump(self, key: str, least: int = 0) -> int:
+        """The next number of a counter, never given twice (results.py: a step's run numbers); always over `least`."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT v FROM kv WHERE k = ?", (key,)).fetchone()
+            n = max(int(row[0]) if row else 0, int(least)) + 1
+            db.execute("INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", (key, str(n)))
+            db.execute("COMMIT")
+        return n
+
     def delete(self, path: str) -> None:
         coll, _ = split(path)
         with self._db() as db:
@@ -262,6 +283,12 @@ class RemoteStore:
         for i in range(0, len(items), 100):
             self._send({"op": "batch", "writes": [{"op": "set", "path": p, "data": d} for p, d in items[i:i + 100]]})
         return len(items)
+
+    def swap(self, path: str, old: dict | None, new: dict) -> bool:
+        return bool(self._send({"op": "swap", "path": path, "old": old, "data": new})["ok"])
+
+    def bump(self, key: str, least: int = 0) -> int:
+        return int(self._send({"op": "bump", "key": key, "least": least})["n"])
 
     def delete(self, path: str) -> None:
         self._send({"op": "delete", "path": path})

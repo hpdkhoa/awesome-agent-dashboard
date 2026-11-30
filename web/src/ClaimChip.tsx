@@ -1,5 +1,5 @@
-// F8, claims across boxes (plan bf73af63; the step: "a session claims a step or folder; shown on the page; a second
-// box is refused"): a claimed step shows which box holds it, for which run or session, since when. The owner's words,
+// F8, claims across boxes (plan bf73af63), per run since plan 765e20f1 s1 (the owner, 2026-11-30: "Claim per run."): a
+// step shows each of its claimed runs, with the box, the run or session and since when. The owner's words,
 // 2026-11-19: "dead box need both expiry and button": the bridge lets a dead box's claim expire (claims.py), and
 // Release here frees it by hand.
 import { useState } from "react";
@@ -15,7 +15,7 @@ export function ClaimChip({ c }: { c?: Claim }) {
   if (!c) return null;
   return (
     <span className="claim-chip" data-claim={c.key} data-box={c.machine}
-      title={`Claimed by box ${c.machine} for ${who(c)} since ${dt(c.at)}: a run of this step on another box is refused`}>
+      title={`Claimed by box ${c.machine} for ${who(c)} since ${dt(c.at)}: the same run on another box is refused; another run of the step may go`}>
       claimed · {c.machine} · {who(c)}
     </span>
   );
@@ -37,7 +37,7 @@ export function ClaimLine({ c }: { c?: Claim }) {
   return (
     <p className="small claim-line" data-claim-line={c.key}>
       <ClaimChip c={c} />{" "}
-      <span className="muted">since {dt(c.at)}; another box's run of this step is refused. A dead box's claim expires
+      <span className="muted">since {dt(c.at)}; the same run is refused on another box, another run of the step may go. A dead box's claim expires
         after 30 minutes without its heartbeat.</span>{" "}
       {state === "asking" ? (
         <>
@@ -46,7 +46,7 @@ export function ClaimLine({ c }: { c?: Claim }) {
         </>
       ) : state === "busy" ? <span className="muted">releasing…</span>
         : state === "released" ? <span>released</span>
-        : <button data-release onClick={() => setState("asking")} title="Free the step: delete this claim">Release</button>}
+        : <button data-release onClick={() => setState("asking")} title="Free the run: delete this claim">Release</button>}
       {state.startsWith("not released") && <span className="bad"> {state}</span>}
     </p>
   );
