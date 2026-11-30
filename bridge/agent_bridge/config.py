@@ -21,6 +21,45 @@ def read_env(path: Path) -> dict[str, str]:
     return env
 
 
+def main_checkout(repo: Path) -> Path:
+    """The folder of the main checkout: a git worktree has a .git file naming it, and no .env of its own."""
+    try:
+        line = (repo / ".git").read_text(encoding="utf-8").strip()
+    except OSError:  # the main checkout (.git is a folder), or no git
+        return repo
+    if not line.startswith("gitdir:"):
+        return repo
+    gitdir = (repo / line[7:].strip()).resolve()
+    return gitdir.parents[2] if gitdir.parent.name == "worktrees" else repo
+
+
+def use_temp_dir(repo: Path | None = None) -> str:
+    """TEMP_DIR from the environment or .env (the owner, 2026-11-30: "make the rule and code to use K: to store temp
+    files"): every temp file of this process and of every process it starts (runs, jobs, checks) goes there. Not set:
+    nothing changes. A folder that can't be used never stops a start: the machine's own temp stays, and the returned
+    line says so."""
+    import tempfile
+
+    repo = repo or REPO
+    want = ""
+    try:
+        env = {**read_env(main_checkout(repo) / ".env"), **read_env(repo / ".env"), **os.environ}
+        want = (env.get("TEMP_DIR") or "").strip()
+        if not want:
+            return ""
+        if not os.path.isabs(want):
+            raise OSError("not a full path")
+        os.makedirs(want, exist_ok=True)
+        with tempfile.TemporaryFile(dir=want):
+            pass
+    except (OSError, ValueError) as e:
+        return f"TEMP_DIR {want} can't be used ({e}); temp files stay in {tempfile.gettempdir()}"
+    for name in ("TEMP", "TMP", "TMPDIR"):
+        os.environ[name] = want
+    tempfile.tempdir = None  # read again from the environment
+    return ""
+
+
 def save_roots(roots: list[tuple[str, str]], env_path: Path | None = None) -> None:
     """Writes WORK_ROOTS in .env from roots (step i4: a folder added on the page). Only that line changes; every other
     line stays as it was. Written to a side file first, then swapped in, so a crash never leaves half a .env."""

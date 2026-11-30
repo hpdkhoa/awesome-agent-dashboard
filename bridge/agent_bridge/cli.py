@@ -88,6 +88,10 @@ def main(argv: list[str] | None = None) -> None:
     if sys.stdout is None:
         # Started without a console (pythonw, a scheduled task): write to a log file next to the bridge's state.
         sys.stdout = sys.stderr = open(data_dir() / "bridge.log", "a", encoding="utf-8", buffering=1)
+    from .config import use_temp_dir
+
+    if said := use_temp_dir():
+        print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {said}", file=sys.stderr, flush=True)
     for line in moved:
         print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} data folder: {line}", flush=True)
     p = argparse.ArgumentParser(prog="agent-bridge")

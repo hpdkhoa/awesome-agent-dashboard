@@ -291,6 +291,9 @@ def handler(files: Files, origins: list[str], texts=None, usage=None, health=Non
                 except Exception as e:
                     return self._json(500, {"error": f"the pack store refused: {type(e).__name__}"})
             if self.path not in ("/ticket", "/list", "/text", "/usage", "/health", "/restart") or (self.path == "/text" and texts is None) or (self.path == "/usage" and usage is None) or (self.path in ("/health", "/restart") and health is None):
+                size = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(min(size, 4 * 1024 * 1024))  # an unread body is taken as the next request on this connection
+                self.close_connection = self.close_connection or size > 4 * 1024 * 1024
                 return self._json(404, {"error": "not found"})
             auth = self.headers.get("Authorization", "")
             try:

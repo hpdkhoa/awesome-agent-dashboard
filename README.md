@@ -199,6 +199,7 @@ plan stays one session. The session list shows the last
   are all refused. It also tests the secret check.
 - `cd bridge && python -m pytest` tests the log reading: one count per message, resumed sessions not counted twice,
   subagents counted, prices, redaction.
+- `TEMP_DIR` in `.env` (a full path) is where the bridge, its runs and both test sets keep temp files.
 - `npm run check:secrets` fails on any email (other than `example.com` and GitHub no-reply), key, token or env file
   that git would commit. The pre-commit hook runs it: `git config core.hooksPath .githooks`. CI runs it and gitleaks.
 
