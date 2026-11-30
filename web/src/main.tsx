@@ -4,6 +4,7 @@ import { onAuthStateChanged, signInWithPopup, type User } from "firebase/auth";
 import { auth, google } from "./firebase";
 import { checkOwner } from "./owner";
 import { Dashboard } from "./Dashboard";
+import { Crash } from "./Crash";
 import "./styles.css";
 import "./ui.css";
 
@@ -45,6 +46,8 @@ function App() {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <Crash>
+      <App />
+    </Crash>
   </StrictMode>,
 );
