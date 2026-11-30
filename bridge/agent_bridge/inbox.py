@@ -1814,12 +1814,15 @@ def is_live(store, session_id: str) -> bool:
     return age.total_seconds() < LIVE_SECONDS
 
 
-def server():
-    """The MCP server each Claude Code session starts (stdio). Registered with `claude mcp add --scope user`."""
+def server(slog=None):
+    """The MCP server each Claude Code session starts (stdio). Registered with `claude mcp add --scope user`.
+    slog: the start log (startlog.py); each step writes its line when it is reached."""
+    step = slog.step if slog is not None else lambda name: None
     import asyncio
 
     from mcp.server.mcpserver import Context, MCPServer
 
+    step("mcp-code")
     from .auth import Session
     from .config import Config
     from .firestore import Firestore
@@ -1829,7 +1832,9 @@ def server():
 
     from .store import open_store
 
+    step("config")
     store = open_store(cfg)
+    step("database")
     push = pusher(store, cfg.owner_email)
     inbox = Inbox(store, cfg.machine, cfg.roots, os.environ.get("CLAUDE_CODE_SESSION_ID", ""), os.getcwd(), push)
 
@@ -2436,6 +2441,9 @@ def server():
         await asyncio.to_thread(hand.report, cid, action, ok, note, app_session)
         return "Reported. Call archiver_wait again."
 
+    step("ready")
+    if slog is not None:
+        threading.Thread(target=slog.trim, daemon=True).start()
     mcp.run("stdio")
 
 

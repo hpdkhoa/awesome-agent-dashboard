@@ -112,9 +112,15 @@ def main(argv: list[str] | None = None) -> None:
     a = p.parse_args(argv)
 
     if a.cmd == "inbox":
+        from .config import data_dir
+        from .startlog import StartLog
+
+        slog = StartLog(data_dir() / "inbox-start.log", os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+        slog.step("python")
         from .inbox import server
 
-        server()
+        slog.step("inbox-code")
+        server(slog)
         return
     if a.cmd == "ask-hook":
         from .ask import main as ask_main

@@ -94,6 +94,11 @@ SESSION_ARG = re.compile(r"^--(?:resume|session-id)(?:=(.+))?$")
 LIMIT_MARGIN = 120  # seconds after the reset time before an auto continue, so the limit is surely lifted
 CONTINUE_NOTE = ("The last run of this message stopped at the usage limit. Go on with the leftover work from where it "
                  "stopped; do not redo what is already done. The message was:\n\n")
+# claude's error when the inbox server did not start in its 30 s, so the run had no approval tool (2026-11-30, run
+# 481e6988; the owner's pick: "Start log and one retry")
+NO_APPROVAL = f"MCP tool {APPROVAL_TOOL} (passed via --permission-prompt-tool) not found"
+RETRY_NOTE = ("The last run of this message ended because the inbox server did not start, at its first permission "
+              "check. Go on from where it stopped; check what did land first and do not redo it. The message was:\n\n")
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 RESETS = re.compile(r"resets\s+(?:([A-Za-z]{3})[a-z]*\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)", re.I)
 CLOSE_PUSH_SECONDS = 180  # i9: a message waiting this long for a session open in the app pushes the owner once
@@ -768,7 +773,15 @@ class Runs:
             fields["stage"] = stage
         self.store.update(f"commands/{cid}", fields)
 
-    def continue_run(self, target: str) -> tuple[str | None, str]:
+    def retry_lost_server(self, cid: str, error: str) -> str | None:
+        """Sends a run that failed because the inbox server was missing again, once: the new command's id, or None
+        (another error, not a start or message, or already the one retry). A second such end fails as any run does."""
+        c = self.store.get(f"commands/{cid}") or {}
+        if NO_APPROVAL not in (error or "") or c.get("action") not in ("start", "message") or c.get("serverRetry"):
+            return None
+        return self.continue_run(cid, lost_server=True)[0]
+
+    def continue_run(self, target: str, lost_server: bool = False) -> tuple[str | None, str]:
         """The leftover run of a paused run (or a failed plan from a session): (the new command's id, a log line or
         why not). A plan goes again from its session and keeps the finished pages; a start or a message goes on in
         its session; a start whose session never got a log starts again."""
@@ -776,12 +789,13 @@ class Runs:
         act, status = old.get("action"), old.get("status")
         why = ("No such run." if not old else "That run is on another machine." if old.get("machine") != self.machine
                else f"Already continued as run {old['continuedBy']}." if old.get("continuedBy")
-               else "" if status == "paused" or (act == "plan" and status == "failed")
+               else "" if status == "paused" or (act == "plan" and status == "failed") or (lost_server and status == "failed")
                else f"Only a paused run can continue (this one is {status}).")
         if why:
             return None, why
         nid = uuid.uuid4().hex[:20]
         prompt = str(old.get("prompt") or "")
+        note = RETRY_NOTE if lost_server else CONTINUE_NOTE
         if act == "plan":
             new = {"action": "plan", **{k: old[k] for k in ("sourceSessionId", "cwd", "goal", "upgradeOf") if k in old},
                    "prompt": prompt if prompt.startswith("Plan from session") else "Plan from session (continued)"}
@@ -789,11 +803,13 @@ class Runs:
             new = {"action": "start", "folder": old.get("folder", ""), "prompt": prompt}
         else:
             new = {"action": "message", "sessionId": old.get("sessionId", ""), "cwd": old.get("cwd") or old.get("folder", ""),
-                   "prompt": prompt if prompt.startswith(CONTINUE_NOTE) else CONTINUE_NOTE + prompt,
+                   "prompt": prompt if prompt.startswith(note) else note + prompt,
                    **{k: old[k] for k in ("kind", "planId", "stepId", "answerStep", "parentIds", "inboxId", "inboxIds", "ownerText", "generate", "planCheck",
                                           "phaseOrder", "chain") if k in old}}
         self.store.put_many({f"commands/{nid}": {"id": nid, "machine": self.machine, "status": "new",
-                                                 "createdAt": now_iso(), "continueOf": target, **new}})
+                                                 "createdAt": now_iso(), "continueOf": target, **new,
+                                                 **({"serverRetry": True, **{k: old[k] for k in ("model", "effort", "fresh", "mode", "askBackId", "runner")
+                                                     if old.get(k)}} if lost_server else {})}})
         with self.auto_lock:
             (self.auto or {}).pop(target, None)
         self.store.update(f"commands/{target}", {"continuedBy": nid, "autoContinue": False, "autoBy": None})
@@ -1691,7 +1707,10 @@ class Runs:
         if fields["status"] == "done" and c.get("action") == "plan" and self.budget is not None:
             self.budget.wrote(fields.get("costUsd"))  # step i5: the plan write's measured cost for the next guard
         orphans = None
-        if fields["status"] == "done":
+        retry = self.retry_lost_server(cid, fields.get("error", "")) if fields["status"] == "failed" else None
+        if retry:
+            c = self.store.get(f"commands/{cid}") or {}  # continuedBy: a chain follows it; its answers ride on the retry
+        elif fields["status"] == "done":
             # no followUp text: the page reads the run's whole result from the PC (texts.py, the owner's choice,
             # 2026-11-08: "From the PC too")
             self._answer_back(c, {"status": "delivered", "deliveredAt": now_iso(), "deliveredVia": "resume", "error": None})
@@ -1712,7 +1731,8 @@ class Runs:
             body = next((line for line in first if line.strip(" -")), "")[:160]
             what = "message" if c.get("action") == "message" else "run"
             self.push.notify(f"{what.capitalize()} {fields['status']}: {c.get('workType') or c.get('folder') or ''}".rstrip(": "),
-                             body or "No text.", f"/?run={cid}", cid)
+                             ("Sent again once: the inbox server did not start." if retry else body) or "No text.",
+                             f"/?run={cid}", cid)
         if c.get("action") == "evidence":
             self.evidence.finished(c, fields["status"], str(r.get("result") or ""),
                                    "Stopped on the page." if stopped else fields.get("error") or "")
@@ -1730,7 +1750,8 @@ class Runs:
             self.coordinator.finished(c, fields["status"], str(r.get("result") or ""),
                                       "Stopped on the page." if stopped else fields.get("error") or "")
         after = self.chains.after(c) if c.get("chain") else None
-        return (f"{cid}: {fields['status']}" + (f"; orphan session, closed {orphans + 1} answer(s), no retry"
+        return (f"{cid}: {fields['status']}" + (f"; inbox server missing, sent again as {retry}" if retry else "")
+                + (f"; orphan session, closed {orphans + 1} answer(s), no retry"
                                                  if orphans is not None else "") + (f"; {after}" if after else ""))
 
     def _close_orphans(self, c: dict) -> int:
