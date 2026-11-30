@@ -20,6 +20,7 @@ import { diffLines, linkEntries, PART_NAMES, partLines } from "./planDiff";
 import { phaseName, phaseOf, phaseStarts } from "./phases";
 import { PlanFoldersSection } from "./PlanFolders";
 import { StepResults } from "./StepResults";
+import { ForkSection } from "./Forks";
 import { usePlanCopies, usePlanMoves, usePlanResults, type PlanCopy, type PlanResult } from "./data";
 import { HarnessSection } from "./HarnessView";
 import { GeneratedSection } from "./GeneratedView";
@@ -1122,6 +1123,8 @@ export function PartsView({ plan, versions, items, runs, onOpenItem }: {
           );
         })}
       </Section>
+
+      <ForkSection plan={plan} />
 
       <PlanFoldersSection plan={plan} />
 

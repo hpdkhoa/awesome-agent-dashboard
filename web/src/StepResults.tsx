@@ -6,6 +6,7 @@ import { FoldAll, Section } from "./Section";
 import { Md } from "./Markdown";
 import { dt } from "./fmt";
 import { startsFrom } from "./needs";
+import { ForkBox } from "./Forks";
 import { ExactFields } from "./PlanParts";
 import { sendMove, sendPut, useCommand, usePlanPuts, type Plan, type PlanCopy, type PlanMove, type PlanPut, type PlanResult, type PlanStep } from "./data";
 
@@ -86,6 +87,7 @@ function RunCard({ plan, r, shown, byOwner, next, all, copy, puts }: {
         <button data-back disabled={busy || !said} title="This run is chosen; the steps after it wait for a run from here. Nothing runs, nothing is deleted" onClick={() => go("back")}>Go back to here</button>
       </div>
       {cmd && <p className="small" data-said>{busy ? "sent…" : c?.status === "failed" ? <span className="bad">{c.error}</span> : c?.said ?? "done"}</p>}
+      <ForkBox plan={plan} r={r} copy={copy} can={said} />
       {copy && <PutBox plan={plan} r={r} copy={copy} puts={puts} />}
     </div>
   );

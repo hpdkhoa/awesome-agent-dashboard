@@ -82,6 +82,7 @@ from .planfrom import NO_EDITS, mark_quotes, note_command, plan_prompt, scoped, 
 from . import results
 from .copies import Copies
 from .puts import PutError, Puts
+from .forks import ForkError, Forks
 from .endguard import is_step_run
 from .redact import redact
 from .results import root_run
@@ -548,6 +549,7 @@ class Runs:
         self.on_roots: list = []
         self.copies = Copies(self)  # a folder copy per run (copies.py, plan 765e20f1 s2)
         self.puts = Puts(self.copies)  # Put in real folder, only by the owner's button (puts.py, s3)
+        self.forks = Forks(self.copies)  # Fork to a new goal, only by the owner's button (forks.py, s5)
         self.budget = None  # budget.Budget (step i5): set by cli.py; None = no guard (tests, dry runs)
         self.env_path: Path | None = None
         # s3 (plan 1c08f4c2): this machine's Ollama models, published on machines/<machine> (status.own_state)
@@ -583,6 +585,7 @@ class Runs:
             self._answer_back(c, {"status": "answered", "error": error})
             log.append(f"{c['id']}: lost to a bridge restart")
         log += self.puts.recover()  # a put in a real folder the last end cut half way
+        log += self.forks.recover()  # a fork the last end cut half way
         return log + self._settle_stopping() + self.chains.resume()  # chain.py: a chain left on goes on with the steps not done
 
     def _settle_stopping(self) -> list[str]:
@@ -743,6 +746,7 @@ class Runs:
                     else self._copies_answer(c) if action == "copies_answer"
                     else self._move(c) if action == "move"
                     else self._put(c) if action == "put"
+                    else self._fork(c) if action == "fork"
                     else self._add_root(c) if action == "add_root"
                     else self._search(c) if action == "search"
                     else self._local(c) if action == "local"
@@ -833,12 +837,13 @@ class Runs:
             new = {"action": "plan", **{k: old[k] for k in ("sourceSessionId", "cwd", "goal", "upgradeOf") if k in old},
                    "prompt": prompt if prompt.startswith("Plan from session") else "Plan from session (continued)"}
         elif act == "start" and (not old.get("sessionId") or find_log(self.logs, old["sessionId"]) is None):
-            new = {"action": "start", "folder": old.get("folder", ""), "prompt": prompt}
+            new = {"action": "start", "folder": old.get("folder", ""), "prompt": prompt,
+                   **{k: old[k] for k in ("planId", "forkPlan", "ownerText") if old.get("forkPlan") and k in old}}
         else:
             new = {"action": "message", "sessionId": old.get("sessionId", ""), "cwd": old.get("cwd") or old.get("folder", ""),
                    "prompt": prompt if prompt.startswith(note) else note + prompt,
                    **{k: old[k] for k in ("kind", "planId", "stepId", "answerStep", "parentIds", "inboxId", "inboxIds", "ownerText", "generate", "planCheck",
-                                          "phaseOrder", "chain") if k in old}}
+                                          "phaseOrder", "chain", "forkPlan") if k in old}}
         self.store.put_many({f"commands/{nid}": {"id": nid, "machine": self.machine, "status": "new",
                                                  "createdAt": now_iso(), "continueOf": target, **new,
                                                  **({"serverRetry": True, **{k: old[k] for k in ("model", "effort", "fresh", "mode", "askBackId", "runner")
@@ -1083,7 +1088,11 @@ class Runs:
         prompt, kb = self.kb_first(c, prompt)
         prompt, bu = self.board_first(c, prompt)
         kb = {**kb, **bu}
-        p = self._spawn(c["id"], start_command(self.claude, prompt, sid, mode, model, effort, keep), c["folder"])
+        cmd = start_command(self.claude, prompt, sid, mode, model, effort, keep)
+        if c.get("forkPlan"):  # the fork's session: it drafts the plan and changes no file (forks.py)
+            cmd += ["--disallowedTools", NO_EDITS]
+            self.store.update(f"plans/{c['planId']}", {"sessionId": sid, "updatedAt": now_iso()})
+        p = self._spawn(c["id"], cmd, c["folder"])
         self.store.update(path, {"status": "running", "sessionId": sid, "workType": wt, "pid": p.pid,
                                  "startedAt": now_iso(), "permissionMode": mode, "model": model, "effort": effort, **kb})
         return f"{c['id']}: started {'one-off (not kept) ' if not keep else ''}session {sid} in {c['folder']}"
@@ -1545,6 +1554,23 @@ class Runs:
         self.copies.ends.append(t)
         t.start()
         return f"{c['id']}: put, {c.get('stage') or 'look'}"
+
+    def _fork(self, c: dict) -> str:
+        """The owner's Fork on a result (forks.py): the new plan and its own copy, off the loop; then its session starts."""
+        self.store.update(f"commands/{c['id']}", {"status": "running", "startedAt": now_iso()})
+
+        def go():
+            try:
+                fields = {"status": "done", **self.forks.act(c)}
+            except ForkError as e:
+                fields = {"status": "failed", "error": redact(str(e), 600)}
+            except Exception as e:  # noqa: BLE001: shown on the page's button
+                fields = {"status": "failed", "error": redact(f"{type(e).__name__}: {e}", 400)}
+            self.store.update(f"commands/{c['id']}", {**fields, "endedAt": now_iso()})
+        t = threading.Thread(target=go, daemon=True)
+        self.copies.ends.append(t)
+        t.start()
+        return f"{c['id']}: fork of {c.get('forkFrom')} {c.get('resultId')}"
 
     def _copies_answer(self, c: dict) -> str:
         """The owner's answer on a closed plan's copies (copies.py): bridge work only, no Claude run."""

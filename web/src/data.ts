@@ -136,6 +136,7 @@ export type Plan = {
   chosen?: number; // the version on the chosen line (default: the newest)
   kind?: "parts"; // a plan with six parts (plan from a session, 2026-11-03)
   source?: { sessionId: string; commandId: string; pagesDir: string; pages: { file: string; first: number; last: number }[] };
+  forkOf?: { planId: string; title: string; version: number; resultId: string; stepId: string; run: number; copyId: string; goal: string; at: string }; // bridge forks.py
   activeStep?: string | null;
   phase?: Phase; // where the plan is (phases.ts); none = Explore
   reviseDue?: Record<string, { round: number; stepV: number; at: string }>; // B: steps whose revise is not posted yet
@@ -752,6 +753,7 @@ export const LIVE_DEFAULT = ["OWNER_FEEDBACK.md"]; // "Always the real log."
 export type PlanCopy = { id: string; planId: string; stepId: string; run: number; machine: string; path: string; cwd?: string;
   state: "making" | "ready" | "failed" | "removed"; createdAt: string; removedAt?: string; files?: number; bytes?: number; total?: number;
   seconds?: number; error?: string | null; keptFiles?: number; start?: string[];
+  fork?: boolean; reported?: { from: string; copy: string; bytes: number }[]; left?: string[]; // a fork's starting files (forks.py)
   merge?: { with: string; taken: string[]; removed: string[]; merged: string[]; clashes: { file: string; clashes: number }[]; beside: { file: string; other: string; why: string }[] }[];
   folders?: { real: string; copy: string; git: boolean; branch: string; files: number; bytes: number; links?: string[] }[];
   checks?: { commandId: string; endedAt: string; files?: number; changed?: string[]; put?: string[]; others?: string[]; error?: string }[] };
@@ -776,7 +778,7 @@ function usePlanRows<T>(name: string, planId: string | undefined, sort: (a: T, b
 export const usePlanResults = (planId?: string) => usePlanRows<PlanResult>("planResults", planId, (a, b) => a.run - b.run || a.startedAt.localeCompare(b.startedAt));
 export const usePlanMoves = (planId?: string) => usePlanRows<PlanMove>("planMoves", planId, (a, b) => b.at.localeCompare(a.at));
 export const usePlanPuts = (planId?: string) => usePlanRows<PlanPut>("planPuts", planId, (a, b) => b.at.localeCompare(a.at));
-export type ActCommand = { status: string; error?: string; said?: string; stage?: string };
+export type ActCommand = { status: string; error?: string; said?: string; stage?: string; newPlanId?: string };
 export function useCommand(id: string): ActCommand | null {
   const [c, setC] = useState<{ id: string; c: ActCommand | null }>({ id: "", c: null });
   useEffect(() => {
@@ -794,6 +796,22 @@ export const sendMove = (plan: Plan, r: PlanResult, move: "continue" | "again" |
   sendAct(plan, plan.machine, { action: "move", move, resultId: r.id, next, prompt: `${move === "back" ? "Go back to" : move === "again" ? "Run again, as" : "Continue from"} ${r.stepId} run ${r.run}` });
 export const sendPut = (plan: Plan, resultId: string, f: { stage: "look" | "write"; undo?: string; digest?: string; picks?: Record<string, "run" | "real"> }) =>
   sendAct(plan, plan.machine, { action: "put", resultId, ...f, prompt: `${f.undo ? "Undo a put" : "Put in real folder"}: ${f.stage === "look" ? "list the files" : "write"}` });
+// the command names the old plan as forkFrom, never planId: the old plan's records stay as they are
+export const sendFork = async (plan: Plan, r: PlanResult, goal: string, w: RunWith) => {
+  const id = newId();
+  await setDoc(doc(db, "commands", id), { id, machine: plan.machine, action: "fork", forkFrom: plan.id, resultId: r.id, goal, status: "new",
+    createdAt: new Date().toISOString(), prompt: `Fork from ${r.stepId} run ${r.run}`, ...withRun(w) });
+  return id;
+};
+export function usePlanForks(plan: Plan): Plan[] {
+  const [c, setC] = useState<Plan[]>([]);
+  const active = useActive();
+  useEffect(() => {
+    if (!active) return;
+    return onSnapshot(query(collection(db, "plans"), where("forkOf.planId", "==", plan.id)), (s) => setC(s.docs.map((d) => d.data() as Plan).sort((a, b) => a.createdAt.localeCompare(b.createdAt))));
+  }, [plan.id, active]);
+  return c;
+}
 export function usePlanFolders(planId: string | undefined): PlanFolders | null {
   const [f, setF] = useState<PlanFolders | null>(null);
   const active = useActive();

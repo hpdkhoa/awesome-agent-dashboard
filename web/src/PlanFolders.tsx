@@ -87,7 +87,7 @@ function CopyRow({ c }: { c: PlanCopy }) {
   const hit = (c.checks ?? []).flatMap((k) => k.changed ?? []);
   return (
     <div className="copy-row small" data-copy={c.id} data-state={c.state}>
-      <b>{c.stepId} run {c.run}</b> <span className={c.state === "failed" ? "tag bad" : "tag"}>{STATE[c.state] ?? c.state}</span> {c.machine} · {dt(c.createdAt)}
+      <b>{c.fork ? "the fork's starting files" : `${c.stepId} run ${c.run}`}</b> <span className={c.state === "failed" ? "tag bad" : "tag"}>{STATE[c.state] ?? c.state}</span> {c.machine} · {dt(c.createdAt)}
       {c.bytes !== undefined && <> · {c.files} files, {sizeText(c.bytes)}{c.total ? `, ${sizeText(c.total)} with git` : ""}, {c.seconds} s</>}
       <ul>
         <li><code>{c.path}</code>{c.state === "removed" && c.keptFiles ? ` · ${c.keptFiles} files of reports kept` : ""}</li>

@@ -75,9 +75,7 @@ class Puts:
         """What a put of the result would do now; nothing is written."""
         rec = self._rec(rid)
         skip = str((self.store.get(f"{cp.FOLDERS}/{rec['planId']}") or {}).get("skip") or "")
-        line = self.copies.line(rec)
-        starts = [m for x in line if (m := self.copies.manifest(x["id"]))]
-        roots = [m for x in line if not x.get("start") and (m := self.copies.manifest(x["id"]))]
+        starts, roots = self.copies.manifests(rec)
         puts = [p for p in self.done_puts(rec["planId"])]
         out = []
         for f in rec["folders"]:

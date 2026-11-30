@@ -1011,6 +1011,8 @@ class Inbox:
         """parts: the six parts of v1. source: the id of the dashboard command that read a session for this plan.
         A new plan starts in the latest format, the six parts (the owner's words, 2026-11-07: "make sure that any new
         plan will goes witb the latest version of plan"): a plan with text only is refused."""
+        if (self.running_command() or {}).get("forkPlan"):
+            raise ValueError("The fork is open already: post its version with plan_version. Nothing was opened.")
         if parts is None:
             raise ValueError("A new plan starts in the latest format: give the six parts (goal, summary, rules, "
                              "lessons, leftover, steps). A plan with text only is no longer opened.")
@@ -1086,6 +1088,8 @@ class Inbox:
         if not plan:
             raise ValueError(f"no plan {plan_id}")
         run = self.running_command()
+        from .forks import refuse as refuse_fork
+        refuse_fork(run, plan_id)
         # the owner's Update board button is the owner's order (the owner, 2026-11-21: "this workflow should be at most
         # one time accept only, I don't even want to accept it because it is my manual button press action"): its run
         # posts a board-only version with no switch; any other change in it still needs plan_switch
@@ -1128,6 +1132,7 @@ class Inbox:
         checks = None
         if parts is not None:
             parts = clean_parts(parts)
+            refuse_fork(run, plan_id, parts, (self.store.get(f"planVersions/{plan_id}_v{parent}") or {}).get("parts"))
             self.refuse_bad_sources(parts)
             # a version never loses the board its parent had (the owner's words, 2026-11-12: "I don't want to meet
             # this kind of mistake and lost my progress")
@@ -1191,6 +1196,8 @@ class Inbox:
         "not moving step"). Questions asked while a step is "now" join that step. Returns the step version number."""
         if state not in STEP_STATES:
             raise ValueError("state is one of " + ", ".join(STEP_STATES))
+        from .forks import refuse as refuse_fork
+        refuse_fork(self.running_command(), plan_id)
         rep = clean_report(report)
         if state == "done" and (not rep.get("numbers") or not rep.get("tests")):
             raise ValueError("A done report needs its numbers (metric, before, after, how measured) and its tests (method, "
@@ -1285,6 +1292,8 @@ class Inbox:
         plan = self.store.get(f"plans/{plan_id}")
         if not plan:
             raise ValueError(f"no plan {plan_id}")
+        from .forks import refuse as refuse_fork
+        refuse_fork(self.running_command(), plan_id)
         why = " ".join(str(why or "").split())
         if not why:
             raise ValueError("why: what in the step's result makes the later steps stay or change, in one line")

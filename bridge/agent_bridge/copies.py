@@ -456,6 +456,15 @@ class Copies:
                 raise CopyError(f"the copy of {r.get('stepId')} run {r.get('run')} {why}; choose another result")
             if not why:
                 out.append(rec)
+        if not out:  # a fork's run that starts from no copy of its own plan: the fork's own copy (forks.py, s5)
+            from .forks import start_of
+            rec = start_of(self.store, str(c["planId"]))
+            why = "" if not rec else f"is on box {rec.get('machine')}" if rec.get("machine") != self.machine \
+                else "was removed" if rec.get("state") != "ready" or not os.path.isdir(rec.get("path") or "") else ""
+            if why and not quiet:
+                raise CopyError(f"the copy of the fork's starting files {why}")
+            if rec and not why:
+                out.append(rec)
         return out
 
     def make(self, c: dict) -> dict:
@@ -581,6 +590,23 @@ class Copies:
             todo += [y for s in x.get("start") or [] if (y := self.store.get(f"{COLL}/{s}"))]
         return out
 
+    def manifests(self, rec: dict) -> tuple[list[dict], list[dict]]:
+        """What the copy's line started from: (every start, the first ones). A fork's starting copy brings what the line it
+        was copied from started from (forks.py)."""
+        starts, roots = [], []
+        for x in self.line(rec):
+            m = self.manifest(x["id"])
+            f = self._file(x["id"], "line")
+            old = json.loads(f.read_text(encoding="utf-8")) if x.get("fork") and f.is_file() else None
+            if m is not None:
+                starts.append(m)
+            if old:
+                starts += old["starts"]
+                roots += old["roots"]
+            elif m is not None and not x.get("start"):
+                roots.append(m)
+        return starts, roots
+
     def _file(self, rid: str, kind: str) -> Path:
         return self.data / f"{re.sub(r'[^A-Za-z0-9_-]', '-', rid)}.{kind}.json"
 
@@ -638,6 +664,9 @@ class Copies:
         src = [self.store.get(f"{results.COLL}/{x}") or {} for x in rec.get("start") or []]
         if not src:
             return "\nIts files are the real folder's."
+        if not any(src):
+            f = (self.store.get(f"plans/{rec['planId']}") or {}).get("forkOf") or {}
+            return f"\nIts files are the fork's starting files: those of plan {f.get('planId')} {f.get('stepId')} run {f.get('run')}, copied when the fork was made."
         out = "\nIts files are those of " + ", ".join(f"{x.get('stepId')} run {x.get('run')}" for x in src) + "."
         if not rec.get("merge"):
             return out
@@ -740,19 +769,20 @@ class Copies:
         return f"; Undo of {n} puts goes with it" if n else ""
 
     def ask(self, plan: dict, pid: str, rows: list[dict]) -> str:
+        from .forks import label
         rows = sorted(rows, key=lambda r: (r["stepId"], int(r.get("run") or 0)))
         ids = []
         for k in range(0, len(rows), PER_QUESTION):
             part = rows[k:k + PER_QUESTION]
             sizes = {r["id"]: self._size(r["path"]) for r in part}
-            lines = [f"- {r['stepId']} run {r.get('run')} on {self.machine}: {size(sizes[r['id']])}, {r.get('files') or 0} files copied; "
+            lines = [f"- {label(r)} on {self.machine}: {size(sizes[r['id']])}, {r.get('files') or 0} files copied; "
                      f"{self.unsaved(r)}{self._undos(r)}\n  - {r['path']}" for r in part]
             total = size(sum(sizes.values()))
             text = (f"- Plan {pid[:8]} \"{plan.get('title', '')[:120]}\" is closed; its runs' copies are still on {self.machine}\n"
                     f"- {len(part)} copies, {total}; results, reports and the files attached to them stay\n"
                     "- What is not pushed and not attached to a report is gone after a yes\n" + "\n".join(lines))
             opts = [{"label": REMOVE, "detail": f"Only the {len(part)} listed: {total}", "differs": "The listed copies are deleted",
-                     "example": {"type": "text", "draft": "Removed:\n" + "\n".join(f"{r['stepId']} run {r.get('run')}" for r in part)}},
+                     "example": {"type": "text", "draft": "Removed:\n" + "\n".join(label(r) for r in part)}},
                     {"label": KEEP, "detail": "Nothing is deleted", "differs": "Every copy stays",
                      "example": {"type": "text", "draft": "Kept: every copy, at its path."}}]
             iid = uuid.uuid4().hex[:20]
