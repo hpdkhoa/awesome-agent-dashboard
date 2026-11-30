@@ -55,6 +55,11 @@ export function ReceiptBox({ sv, c }: { sv?: PlanStep; c?: StepCheck }) {
           {r.marks.map((m) => <li key={m.path}><span className={"check-chip " + m.verdict}>{m.verdict}</span> {m.path.split(/[\\/]/).pop()} · {m.why}</li>)}
         </ul>
       )}
+      {r.lines && r.lines.length > 0 && (
+        <ul className="small">
+          {r.lines.map((x) => <li key={x.id}><span className={"check-chip " + x.state}>{x.state}</span> {x.line}{x.why ? ` · ${x.why}` : ""}</li>)}
+        </ul>
+      )}
       {r.note && <Md className="small muted" text={r.note} />}
       {r.kind === "pictures" && <Findings findings={r.findings} />}
     </div>

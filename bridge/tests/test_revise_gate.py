@@ -181,20 +181,24 @@ def test_auto_tick_is_off_by_default_and_on_it_runs_the_proposed_check():
     assert not gates(store, pid) and len(store.where("commands", "action", "step_check")) == 1
 
 
-def test_an_unclear_picture_check_asks_the_owner_and_a_fail_still_fails():
+def test_an_unclear_picture_check_or_fail_goes_back_to_the_run_then_to_the_owner():
     from agent_bridge.evidence import Evidence
 
     class R:
         machine, push, chains = "PC", None, None
 
-    for overall, state, kinds in (("unclear", "checking", ["unclear"]), ("fail", "failed", [])):
+    for overall, state, kinds in (("unclear", "checking", ["unclear"]), ("fail", "checking", ["unclear"])):
         store, ib, pid = make()
         R.store = store
         ib.step_update(pid, "s1", "done", "built", report=REP)
         for g in gates(store, pid):  # the first gate (no picture) is not this test's
             store.update(f"inbox/{g['id']}", {"status": "closed"})
-        Evidence(R()).finished({"id": "e1", "planId": pid, "stepId": "s1", "what": "check", "checkedPictures": []},
-                               "done", '{"overall": "%s", "pictures": [], "note": "blurry"}' % overall)
+        for _ in range(3):  # two tries go back to the run (the owner, 2026-12-01)
+            Evidence(R()).finished({"id": "e1", "planId": pid, "stepId": "s1", "what": "check", "checkedPictures": []},
+                                   "done", '{"overall": "%s", "pictures": [], "note": "blurry"}' % overall)
+            d = store.get(f"planProofs/{pid}_s1")
+            if d.get("fix"):
+                store.update(f"planProofs/{pid}_s1", {"fix": None})
         assert store.get(f"planSteps/{pid}_s1")["state"] == state
         assert [g["stepGate"]["kind"] for g in gates(store, pid) if g["status"] == "open"] == kinds
 

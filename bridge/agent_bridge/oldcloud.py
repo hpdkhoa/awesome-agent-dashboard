@@ -13,7 +13,7 @@ from pathlib import Path
 # what the bridge and the page wrote to Firestore before s8. The owner's sign-in may not list collection ids (403), so
 # the names the code wrote.
 COLLECTIONS = ["avatarPacks", "boardSeen", "commands", "coordinator", "inbox", "jobs", "liveSessions", "machines", "meta",
-               "planChains", "planChecks", "planEvidence", "planGenerated", "planGlance", "planHarness", "planPicks",
+               "planChains", "planChecks", "planEvidence", "planGenerated", "planGlance", "planHarness", "planPicks", "planProofs", "planScores",
                "planRevises", "planRounds", "planSteps", "planVersions", "plans", "pushSubs", "records", "sessions",
                "usage", "workTypes"]
 STAYS = {"moneyEntries", "fxRates", "goldPrices", "bridges", "claims", "runNumbers"}

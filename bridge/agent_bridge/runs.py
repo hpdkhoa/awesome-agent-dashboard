@@ -70,6 +70,7 @@ from .handoff import CHOICES, DEFAULT_FRESH_OVER, handoff_prompt, last_context, 
 from .digest import find_log, write_pages
 from .logs import window_cost
 from .inbox import KINDS, PLAN_FORMAT, Inbox, format_of, now_iso
+from . import checkscore, proof
 from .chain import Chains
 from .stepcheck import StepChecks
 from .coordinator import Coordinator
@@ -582,6 +583,9 @@ class Runs:
             self.store.update(f"commands/{c['id']}", {"status": "lost", "endedAt": now_iso(), "error": error})
             self._answer_back(c, {"status": "answered", "error": error})
             log.append(f"{c['id']}: lost to a bridge restart")
+        log += self.checks.recover() + self.evidence.recover() + proof.recover(self.store, self.machine, self.push)  # a check the last end cut is asked again
+        for p in self.store.where("plans", "status", "open"):
+            checkscore.save(self.store, p.get("id", ""))
         log += self.puts.recover()  # a put in a real folder the last end cut half way
         return log + self._settle_stopping() + self.chains.resume()  # chain.py: a chain left on goes on with the steps not done
 
@@ -613,6 +617,8 @@ class Runs:
             except (Exception, SystemExit):
                 pass  # the control plane is down: the next run of the step on this box takes the claim again
         self._step_back(c)
+        if c.get("checkFix"):
+            proof.fix_ended(self.store, {**c, "status": "stopped"}, self.machine, self.push)
         try:
             results.run_ended(self.store, {**c, "status": "stopped", "endedAt": now_iso()})
             self.copies.ended(c)
@@ -723,6 +729,10 @@ class Runs:
                 line = str(e)
             if line:
                 log.append(line)
+            if c.get("checkFix"):  # refused at its start: it never ran
+                now = self.store.get(f"commands/{c['id']}") or {}
+                if now.get("status") == "failed":
+                    proof.fix_ended(self.store, now, self.machine, self.push)
         return self._after_commands(log)
 
     def _act(self, c: dict, action) -> str | None:
@@ -832,12 +842,14 @@ class Runs:
         if act == "plan":
             new = {"action": "plan", **{k: old[k] for k in ("sourceSessionId", "cwd", "goal", "upgradeOf") if k in old},
                    "prompt": prompt if prompt.startswith("Plan from session") else "Plan from session (continued)"}
+        elif act == "evidence":  # a one-off with no session to go on in: the same check or picture run again
+            new = {"action": "evidence", **{k: old[k] for k in ("what", "planId", "stepId", "trigger", "folder", "resultId") if k in old}}
         elif act == "start" and (not old.get("sessionId") or find_log(self.logs, old["sessionId"]) is None):
             new = {"action": "start", "folder": old.get("folder", ""), "prompt": prompt}
         else:
             new = {"action": "message", "sessionId": old.get("sessionId", ""), "cwd": old.get("cwd") or old.get("folder", ""),
                    "prompt": prompt if prompt.startswith(note) else note + prompt,
-                   **{k: old[k] for k in ("kind", "planId", "stepId", "answerStep", "parentIds", "inboxId", "inboxIds", "ownerText", "generate", "planCheck",
+                   **{k: old[k] for k in ("kind", "planId", "stepId", "answerStep", "checkFix", "side", "parentIds", "inboxId", "inboxIds", "ownerText", "generate", "planCheck",
                                           "phaseOrder", "chain") if k in old}}
         self.store.put_many({f"commands/{nid}": {"id": nid, "machine": self.machine, "status": "new",
                                                  "createdAt": now_iso(), "continueOf": target, **new,
@@ -1493,6 +1505,7 @@ class Runs:
             self.store.update(path, {"status": "failed", "endedAt": now_iso(), "error": str(e)})
             return f"{c['id']}: owner receipt refused, {e}"
         self.store.delete(path)
+        checkscore.save(self.store, pid)
         try:
             self.chains.after({"planId": pid})
         except Exception:  # the chain re-checks on the next run's end and at the bridge's start
@@ -1510,6 +1523,7 @@ class Runs:
             return f"{c['id']}: no gate question {c.get('inboxId')}"
         line, settled = cancel_step(self.store, item, self.push) if cancelled else act(self.store, item, self.machine, self.push)
         self.store.delete(f"commands/{c['id']}")
+        checkscore.save(self.store, item.get("planId", ""))
         if settled:
             try:
                 self.chains.after({"planId": item.get("planId", "")})
@@ -1844,6 +1858,9 @@ class Runs:
         if c.get("action") == "evidence":
             self.evidence.finished(c, fields["status"], str(r.get("result") or ""),
                                    "Stopped on the page." if stopped else fields.get("error") or "")
+            checkscore.save(self.store, c.get("planId", ""))
+        if c.get("checkFix"):
+            proof.fix_ended(self.store, c, self.machine, self.push)
         if c.get("action") == "glance":
             self.glance.finished(c, fields["status"], str(r.get("result") or ""),
                                  "Stopped on the page." if stopped else fields.get("error") or "")

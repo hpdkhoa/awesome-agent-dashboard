@@ -101,10 +101,11 @@ def test_pictures_only_the_llm_check_pass_gives_the_receipt(tmp_path):
     assert r["findings"] == store.get("planEvidence/p1_S1")["check"]["findings"]  # F5: the receipt keeps the findings
 
 
-def test_pictures_only_the_llm_check_fail_turns_failed(tmp_path):
+def test_pictures_only_the_llm_check_fail_goes_back_to_the_run(tmp_path):
+    # the owner, 2026-12-01 ("implement all as suggested order", 4): the LLM check never fails a step by itself
     store = _pictures_done(tmp_path, "step 1")
     st = store.get("planSteps/p1_S1")
-    assert st["state"] == "failed" and "LLM check of the pictures: fail" in st["versions"][-1]["reply"]
+    assert st["state"] == "checking" and [c for c in store.where("commands", "action", "message") if c.get("checkFix")]
 
 
 def test_the_page_button_llm_check_on_a_done_step_still_marks_only(tmp_path):

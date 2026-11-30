@@ -274,11 +274,13 @@ def clean_parts(parts: dict) -> dict:
                        "appliedIn": fit(str(r.get("applied_in", r.get("appliedIn", ""))), PART_LIMITS["lesson"], f"lessons[{i}].applied_in")}
                       for i, r in enumerate(parts["lessons"] or []) if isinstance(r, dict)]
     out["leftover"] = [fit(str(x), PART_LIMITS["leftover"], f"leftover[{i}]") for i, x in enumerate(parts["leftover"] or [])]
+    from .proof import clean_proof
     out["steps"] = [{"id": str(st.get("id") or f"s{i}")[:20],
                      "title": fit(str(st.get("title", "")), PART_LIMITS["title"], f"step {st.get('id') or i} title"),
                      "does": fit(str(st.get("does", "")), PART_LIMITS["does"], f"step {st.get('id') or i} does"),
                      "check": fit(str(st.get("check", "")), PART_LIMITS["check"], f"step {st.get('id') or i} check"),
                      **({"needs": [str(x) for x in st["needs"]]} if isinstance(st.get("needs"), list) else {}),
+                     **({"proof": clean_proof(st["proof"], f"step {st.get('id') or i}")} if isinstance(st.get("proof"), list) else {}),
                      **({"new": True} if st.get("new") else {})}
                     for i, st in enumerate(parts["steps"] or [], 1) if isinstance(st, dict)]
     from .needs import clean_needs
@@ -1159,6 +1161,8 @@ class Inbox:
             version["checks"] = checks
         if parts is not None:
             parent_steps = ((self.store.get(f"planVersions/{plan_id}_v{parent}") or {}).get("parts") or {}).get("steps") if current else None
+            from .proof import keep as keep_proof
+            keep_proof(parts.get("steps") or [], parent_steps)
             number_steps(parts.get("steps") or [], parent_steps, n)  # A: the step's own version
             version["parts"] = parts
             if revise:  # B: this version is the revise after a step's result
@@ -1180,6 +1184,9 @@ class Inbox:
         if change in KINDS or change == "board":
             version["change"] = {"kind": change, "message": redact((run or {}).get("ownerText") or (run or {}).get("prompt", ""), 2000)}
         self.store.put_many({f"planVersions/{plan_id}_v{n}": version})
+        if parts is not None:
+            from .proof import propose_commands
+            propose_commands(self.store, plan_id, parts.get("steps") or [])
         self.store.update(f"plans/{plan_id}", {"current": n, "last": n, "chosen": n, "updatedAt": now_iso(), "phase": phase})
         if self.push is not None:
             self.push.notify(f"Plan v{n}: {plan.get('title', '')}", note or "New version.", f"/?plan={plan_id}", f"plan-{plan_id}")
@@ -1209,15 +1216,19 @@ class Inbox:
         from .evidence import queue as evidence_queue
         from .copies import cwd_for, in_copies
         from .stepcheck import CHECKING, auto_tick, propose, queue, ticked
-        if check_command.strip():
-            propose(self.store, plan_id, step_id, check_command.strip())
+        from . import proof as proofs
+        lines = steps[step_id].get("proof") or []  # who proves each line of the check (proof.py)
+        cmd = proofs.compose(lines, check_command.strip()) if any(p["by"] == "command" for p in lines) else check_command.strip()
+        old_cmd = self.store.get(f"planChecks/{plan_id}_{step_id}") or {}
+        if cmd and not (lines and old_cmd.get("proposedBy") == "owner"):  # the owner's own command stays
+            propose(self.store, plan_id, step_id, cmd)
         if state == "done":
             auto_tick(self.store, plan_id, step_id)  # C: the plan's Auto-tick switch (default off)
         has_check = state == "done" and ticked(self.store.get(f"planChecks/{plan_id}_{step_id}"))
         pics = pictures(evidence, self.cwd if in_copies(self.cwd) else plan.get("cwd", "")) if state == "done" else []
         # C (the owner, 2026-11-25: "build a b c"): no ticked check and no picture no longer throws mid run; the step
         # waits as checking and the bridge asks the owner (stepgate.py), whose answer ticks, confirms or fails it
-        gate = state == "done" and not has_check and not pics
+        gate = state == "done" and not has_check and not pics and not lines
         # B: a step ends -> its revise is due; another step does not start until it is posted (plan_revise)
         due = dict(plan.get("reviseDue") or {})
         # the owner's pick, 2026-11-30, "Block only what needs it": a step with a needs list waits only for the revise of
@@ -1240,15 +1251,30 @@ class Inbox:
         rid, cwd = mine["id"], cwd_for(self.store, plan, mine["id"]) or self.cwd
         named = [os.path.normpath(f if os.path.isabs(f) else os.path.join(cwd, f))
                  for f in [*(evidence or []), *file_refs(reply + "\n" + report_text(rep))] if str(f).strip()]
+        by_first = ("owner" if gate else "check" if has_check else "pictures" if not lines or any(p["by"] == "picture" for p in lines)
+                    else "owner")
         n = results.save(self.store, plan_id, step_id, rid, {
             "state": saved, "reply": redact(reply, 8000), "at": now_iso(), "stepV": sv,
             "planVersion": int(plan.get("current", 0)), **({"report": rep} if rep else {}),
-            **({"receiptBy": "owner" if gate else "check" if has_check else "pictures"} if state == "done" else {})},
+            **({"receiptBy": by_first} if state == "done" else {})},
             [f for f in named if os.path.isfile(f)])
         shown = results.is_chosen(self.store, plan_id, step_id, rid)
         self.last_result = {**mine, "shown": shown}
         # step i8: a done report asks the bridge to run the ticked check
-        if has_check:
+        if state == "done" and (lines or (pics and not has_check)):
+            # commands, then the LLM check, then the owner: only what each line needs (proof.py); a step with no proof
+            # list goes to the LLM check, which splits its check itself
+            at = (results.read(self.store, plan_id, step_id, rid).get("versions") or [{}])[-1].get("at", "")
+            proofs.begin(self.store, plan_id, step_id, rid, at, lines, has_check)
+            if pics:
+                add_set(self.store, plan_id, step_id, pics, "report", "done", step_version=n, rid=rid)
+            if lines:
+                proofs.advance(self.store, {**plan, "id": plan_id}, step_id, rid, self.machine, self.push)
+            else:
+                evidence_queue(self.store, {**plan, "id": plan_id}, step_id, "check", "receipt", self.machine, rid)
+            if not pics and not any(p["by"] == "picture" for p in lines):  # the owner's pick "Attach, else picture run"
+                on_done(self.store, {**plan, "id": plan_id}, step_id, [], n, self.machine, rid)
+        elif has_check:
             queue(self.store, {**plan, "id": plan_id}, step_id, "done", self.machine, rid)
             # 8. Evidence, flow 1 (the owner's pick, 2026-11-12: "Attach, else picture run")
             on_done(self.store, {**plan, "id": plan_id}, step_id, evidence or [], n, self.machine, rid)
@@ -1257,9 +1283,6 @@ class Inbox:
             cmd = str((self.store.get(f"planChecks/{plan_id}_{step_id}") or {}).get("command") or "").strip()
             gate_ask(self.store, {**plan, "id": plan_id}, step_id, "tick" if cmd else "none",
                      "Pictures named in the report were not found." if evidence else "", self.machine, self.push, rid)
-        elif state == "done":  # F4: no ticked check: the LLM check on the attached pictures gives the receipt
-            add_set(self.store, plan_id, step_id, pics, "report", "done", step_version=n, rid=rid)
-            evidence_queue(self.store, {**plan, "id": plan_id}, step_id, "check", "receipt", self.machine, rid)
         active = step_id if state == "now" else (None if plan.get("activeStep") == step_id and shown else plan.get("activeStep"))
         if state in ("done", "failed") and shown:  # a revise follows the result the step shows
             due[step_id] = {"round": n, "stepV": sv, "at": now_iso()}
@@ -1267,7 +1290,7 @@ class Inbox:
         if state in ("done", "failed"):
             # the report as a result to review in the inbox (the owner's choice, 2026-11-15: "v7 data + code fix"; the
             # owner's words: "the result report is not visible"); its push replaces the step's own push
-            by = "your answer in the inbox" if gate else "the ticked check" if has_check else "the LLM check of the pictures"
+            by = {"owner": "your answer in the inbox", "check": "the ticked check"}.get(by_first, "the LLM check of the pictures")
             said = f"done, waiting for its receipt ({by})" if state == "done" else state
             many = f" · run {mine['run']}" if int(mine.get("run") or 1) > 1 else ""
             self.result(f"Step {said}: {step_id}{many} · {steps[step_id]['title']}", report_text(rep) or reply, evidence or [],
@@ -1302,8 +1325,8 @@ class Inbox:
         if bad:
             raise ValueError(f"A revise changes only the steps after {step_id}; not: {', '.join(bad)}. Nothing was saved.")
         for k, f in steps.items():
-            if not isinstance(f, dict) or not f or set(f) - {"title", "does", "check", "needs", "new"}:
-                raise ValueError(f"steps.{k}: give the fields to change (title, does, check, needs). Nothing was saved.")
+            if not isinstance(f, dict) or not f or set(f) - {"title", "does", "check", "needs", "new", "proof"}:
+                raise ValueError(f"steps.{k}: give the fields to change (title, does, check, needs, proof). Nothing was saved.")
         rnd, sv = int(last.get("n") or len(rec.get("versions") or [])), int(last.get("stepV") or step_v(self.store, plan, step_id))
         info = {"after": step_id, "round": rnd, "stepV": sv, "why": redact(why, 600), "result": last.get("state")}
         n, changed = int(plan.get("current", 0)), []
@@ -2133,8 +2156,11 @@ def server(slog=None):
         parts: the six parts of a plan from a session, in this order: {"goal": markdown (quote the owner), "summary":
         markdown (cite log entries as #n), "rules": [{"rule", "source"}], "lessons": [{"lesson", "taught_by",
         "applied_in"}], "leftover": [text], "steps": [{"id", "title", "does", "check", "needs": the step
-        ids that must be done first ([] when it can start any time; left out: every step before it), "new": true for
-        work the record does not hold}],
+        ids that must be done first ([] when it can start any time; left out: every step before it), "proof": who
+        proves each line of its check, in the check's own words: [{"line", "by": "command" (tests, counts, hashes,
+        times; "command": one PowerShell command, exit 0 = proven, left out when not known yet), "picture" (what a
+        picture or an opened file shows; the LLM check judges it) or "owner" (approval, taste, a real phone)}], "new":
+        true for work the record does not hold}],
         "board": {"what_for": one line, what the plan is for, "idea": [short lines, how], "product": [{"feature": the
         final product's feature, short, "steps": [the step ids that build it]}], "materials": [{"name", "path": the
         full path (none for a material the owner gave as text), "kind": "story" (story text), "material" (the
@@ -2197,6 +2223,11 @@ def server(slog=None):
             if was.get("board") == saved["parts"]["board"] and (was.get("goal") != saved["parts"]["goal"] or was.get("steps") != saved["parts"]["steps"]):
                 out += (" The goal or the steps changed but the board did not: read What for, Idea and the features "
                         "again and post a version that adjusts them, if they no longer match.")
+        from .proof import unsplit
+        bare = unsplit((saved.get("parts") or {}).get("steps") or [])
+        if bare:
+            out += (f" No proof lines yet on: {', '.join(bare)}. Split each one's check with patch steps.<id>.proof = "
+                    "[{line, by: command | picture | owner, command}] in the check's own words.")
         split = saved.get("phaseMove", {}).get("harness")
         if split:
             out += (" Build uses only the approved harness items: " + (", ".join(split["approved"]) or "none")
@@ -2213,9 +2244,12 @@ def server(slog=None):
         check_command: propose one PowerShell command that checks this step (run in the plan's folder, 10 min max,
         exit 0 = pass). The bridge runs it only after the owner ticks it on the page, on each done report and on the
         page's Run check; a non-zero exit after done turns the step failed.
+        A step with proof lines: its command lines are run by the bridge, its picture lines are judged by the LLM
+        check, its owner lines go to the owner. A picture line not proven comes back to you as a message, 2 times at
+        most: attach a picture for every picture line. check_command then only fills command lines with no command.
         Done needs a receipt (F4): the step shows "checking" until the bridge settles it: the ticked check exits 0, or
-        (no ticked check) the LLM check passes the pictures -> done with its receipt; a failing check or a picture
-        check that says fail -> failed. With neither a ticked check nor a picture, or when the picture check is unclear
+        (no ticked check) the LLM check passes the pictures -> done with its receipt; a failing check -> failed; a picture
+        check that does not pass comes back to you, then goes to the owner. With neither a ticked check nor a picture, or when the picture check is unclear
         or a check cannot run, the bridge asks the owner in the inbox and the owner's answer settles it (C). With the
         plan's Auto-tick on, a proposed check is ticked by itself.
         After every done or failed report, post plan_revise for the step before another step reports now (B).

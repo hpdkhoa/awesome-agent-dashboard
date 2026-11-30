@@ -31,7 +31,7 @@ from .redact import redact
 
 TICK, CHECKED, AGAIN, NOT_DONE = "Tick and run the check", "I checked it", "Check the pictures again", "Not done"
 REVIEWED = "Reviewed, see note"  # the result card's button when the owner writes a note (web/src/Inbox.tsx)
-KINDS = ("tick", "none", "unclear", "refused")
+KINDS = ("tick", "none", "unclear", "refused", "owner")
 AGREE = re.compile(r"^\s*(ok(ay)?|yes|y|agree[ds]?|approve[ds]?|lgtm|go( ahead)?|đồng ý|dong y|được|duoc|ừ|uh)\b[\s.!,]*$", re.I)
 
 WHY = {
@@ -39,6 +39,7 @@ WHY = {
     "none": "The step has no check command and the report has no picture.",
     "unclear": "The LLM check of the pictures could not tell if the step is done.",
     "refused": "The check could not run.",
+    "owner": "Only your word is left on this step.",
 }
 DOES = {
     TICK: ("ticks the command and the bridge runs it now", "exit 0 = done, else failed"),
@@ -63,7 +64,8 @@ def open_gate(store, plan_id: str, step_id: str, rid: str = "") -> dict | None:
                  and (not rid or i.get("resultId") in (None, "", rid))), None)
 
 
-def ask(store, plan: dict, sid: str, kind: str, detail: str, machine: str, push=None, rid: str = "") -> str:
+def ask(store, plan: dict, sid: str, kind: str, detail: str, machine: str, push=None, rid: str = "", lines: list[dict] | None = None,
+        pictures: list[str] | None = None) -> str:
     """Posts the gate question for a step waiting for its receipt (one open per result: an older one closes). Returns
     its id."""
     pid = plan["id"]
@@ -76,15 +78,25 @@ def ask(store, plan: dict, sid: str, kind: str, detail: str, machine: str, push=
     opts = [{"label": lab, "detail": DOES[lab][0], "differs": DOES[lab][1],
              "example": {"type": "text", "draft": (f"Runs: {command}" if lab == TICK else DOES[lab][0])}} for lab in labels]
     iid = uuid.uuid4().hex[:20]
-    text = (f"- {WHY[kind]}\n" + (f"- Check command: `{command}`\n" if command else "")
+    # 5 (the owner, 2026-12-01): only the lines still open are asked, the proof of the others beside them
+    said = {"owner": "yours", "command": "command", "picture": "picture"}
+    rows = list(enumerate(lines or [], 1))
+    left, ok = [r for r in rows if r[1].get("state") != "pass"], [r for r in rows if r[1].get("state") == "pass"]
+    shown = "".join(f"- Line {k} of {len(rows)} open ({said[x['by']]}): {x['line']}" + (f" · {x['why']}" if x.get("why") else "") + "\n"
+                    for k, x in left)
+    if ok:
+        shown += "- Proven:\n" + "".join(f"  - Line {k}: {x['line']} · {x.get('why') or 'shown'}\n" for k, x in ok)
+    what = (f"line{'s' if len(left) > 1 else ''} {', '.join(str(k) for k, _ in left)} of {len(rows)} open" if left
+            else "how is it checked?")
+    text = (f"- {WHY[kind]}\n" + shown + (f"- Check command: `{command}`\n" if command else "")
             + (f"- {detail.strip()}\n" if detail.strip() else "")
             + "- The step waits as checking; nothing runs until you answer. Writing ok picks the recommended option.")
     store.put_many({f"inbox/{iid}": {
         "id": iid, "kind": "question", "sessionId": plan.get("sessionId") or "", "machine": plan.get("machine") or machine, "cwd": plan.get("cwd", ""),
-        "title": redact(f"Step {sid}{f', run {run}' if run and run > 1 else ''}: how is it checked?", 200), "text": redact(text, 4000), "options": opts,
-        "recommended": 0, "files": [], "status": "open", "createdAt": now_iso(), "answer": None,
+        "title": redact(f"Step {sid}{f', run {run}' if run and run > 1 else ''}: {what}", 200), "text": redact(text, 4000), "options": opts,
+        "recommended": 0, "files": list(pictures or []), "status": "open", "createdAt": now_iso(), "answer": None,
         "planId": pid, "stepId": sid, "round": int(plan.get("current", 0)), "route": "owner", "topic": "approval",
-        "stepGate": {"kind": kind, "at": now_iso()}, **({"resultId": rid} if rid else {}),
+        "stepGate": {"kind": kind, "at": now_iso(), **({"open": [x["id"] for _, x in left], "lines": len(rows)} if rows else {})}, **({"resultId": rid} if rid else {}),
     }})
     if push is not None:
         push.notify(f"Step {sid} waits for you", WHY[kind][:160], f"/?item={iid}", iid)

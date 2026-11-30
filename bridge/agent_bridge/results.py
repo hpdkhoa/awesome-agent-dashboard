@@ -164,7 +164,7 @@ def _outside(store, plan_id: str, step_id: str, session_id: str, c: dict) -> dic
     """Outside a Run step message: the result the answered review names, else the session's newest of the step."""
     rows = of_step(store, plan_id, step_id)
     by_id = {r["id"]: r for r in rows}
-    cur = None
+    cur = by_id.get(str(c.get("checkFix") or ""))  # the run the check sent back (proof.py)
     for i in [*(c.get("parentIds") or []), *(c.get("inboxIds") or []), c.get("inboxId")]:
         cur = cur or (by_id.get(str((store.get(f"inbox/{i}") or {}).get("resultId") or "")) if i else None)
     if cur is None and session_id and session_id != "unknown":

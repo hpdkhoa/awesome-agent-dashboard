@@ -34,8 +34,10 @@ import { OwnerReceipt, ReceiptBox, ReceiptChip } from "./Receipt";
 import { ClaimChip, ClaimLine } from "./ClaimChip";
 import { usePhone } from "./phone";
 import { StepEvidenceCard } from "./EvidenceView";
+import { ProofLines, ScoreSection } from "./ProofView";
+import { proofLabel } from "./proof";
 import { keyNumber, openItems, sortCheck, sortReply, type Item, type Sorted } from "./reportSort";
-import { useStepEvidence, type Material, type StepEvidence, type StepReport } from "./data";
+import { useCheckScore, usePlanProofs, useStepEvidence, type Material, type StepEvidence, type StepReport } from "./data";
 import { dt, tm } from "./fmt";
 import { branchMaterials, type BoardMaterial } from "./materials";
 import { gloss, SrcLine, type SrcCtx } from "./SourceChip";
@@ -964,7 +966,7 @@ function Part({ k, parts, before, plan }: { k: keyof Parts; parts: Parts; before
       return (
         <table>
           <thead><tr><th>Step</th><th>Does</th><th>Check</th><th>Needs</th></tr></thead>
-          <tbody>{parts.steps.map((s) => <tr key={s.id}><td>{s.id} · {s.title}</td><td>{md(s.does)}</td><td className="small">{md(s.check)}</td><td className="small">{needsLabel(s.needs)}</td></tr>)}</tbody>
+          <tbody>{parts.steps.map((s) => <tr key={s.id}><td>{s.id} · {s.title}</td><td>{md(s.does)}</td><td className="small">{md(s.check)}{s.proof?.length ? <div className="muted">{proofLabel(s.proof)}</div> : null}</td><td className="small">{needsLabel(s.needs)}</td></tr>)}</tbody>
         </table>
       );
   }
@@ -1010,6 +1012,8 @@ export function PartsView({ plan, versions, items, runs, onOpenItem }: {
   const checks = useStepChecks(plan.id);
   const claims = useClaims(plan.id);
   const evidence = useStepEvidence(plan.id);
+  const proofs = usePlanProofs(plan.id);
+  const score = useCheckScore(plan.id);
   const ticks = useHarness(plan.id);
   const generated = usePlanGenerated(plan.id);
   const [checked, setChecked] = useState<string | null>(null); // when Check plan was pressed
@@ -1083,6 +1087,7 @@ export function PartsView({ plan, versions, items, runs, onOpenItem }: {
             <StepBar plan={plan} rows={v.parts.steps} runs={runs} harness={harnessNote} picks={picks}
               steps={steps.filter((x) => v.parts!.steps.some((st) => st.id === x.stepId))} />
             {phaseOf(plan) !== "explore" && <PicksTable plan={plan} rows={v.parts.steps} picks={picks} />}
+            <ScoreSection s={score} planId={plan.id} />
             <RevisesSection plan={plan} revises={revises} due={Object.keys(plan.reviseDue ?? {})} />
           </>
         )}
@@ -1104,6 +1109,7 @@ export function PartsView({ plan, versions, items, runs, onOpenItem }: {
               <p className="step-tools"><StepActions step={st} /></p>
               {claims.filter((x) => x.kind === "step" && x.stepId === st.id).map((x) => <ClaimLine key={x.key} c={x} />)}
               <Md text={linkEntries(`${st.does}\n\n**Check:** ${st.check}`, plan)} cwd={plan.cwd} />
+              <ProofLines proof={st.proof} round={proofs.find((x) => x.stepId === st.id)} planId={plan.id} stepId={st.id} />
               <StepRevises id={st.id} revises={revises} />
               <StepResults plan={plan} stepId={st.id} steps={v.parts!.steps} needs={needsOf(v.parts!.steps, picks?.steps)} sv={sv}
                 results={runResults} copies={copies} moves={moves} />

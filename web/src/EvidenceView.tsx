@@ -60,7 +60,7 @@ export function StepEvidenceCard({ plan, id, title, done, e }: { plan: Plan; id:
       <div className="evidence-tools">
         <button className="primary" disabled={busy} onClick={() => go("pictures")}>Generate evidence</button>
         <button disabled={busy || !last} title={last ? undefined : "Generate evidence first"} onClick={() => go("check")}>LLM check</button>
-        <span className="small muted">each is a fresh one-off run; the LLM check marks only, the step state stays</span>
+        <span className="small muted">each is a fresh one-off run; this button marks only, the step state stays</span>
       </div>
       {err && <p className="bad small">{err}</p>}
       {e?.error && !busy && <p className="bad small">{e.error}</p>}

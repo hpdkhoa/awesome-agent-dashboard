@@ -46,6 +46,7 @@ BUSY = ("queued", "running")
 VERDICTS = ("pass", "fail", "unclear")
 DISPOSITIONS = ("confirmed", "rejected", "fixed")
 MAX_FINDINGS = 30
+LOST_TRIES = 2  # a check lost to a bridge end is asked again this many times, then the owner is asked
 
 
 def evidence_dir(cwd: str, plan_id: str, step_id: str, run_id: str) -> Path:
@@ -135,7 +136,7 @@ def open_findings(check: dict | None) -> list[dict]:
     return [f for f in (check or {}).get("findings") or [] if f.get("disposition") == "confirmed"]
 
 
-def check_prompt(plan: dict, step: dict, pics: list[str], last: dict | None = None) -> str:
+def check_prompt(plan: dict, step: dict, pics: list[str], last: dict | None = None, block: str = "") -> str:
     goal = ((plan.get("_v") or {}).get("parts") or {}).get("goal", "")
     prior = open_findings(last)
     old = ("The last check's confirmed findings, each needs a disposition again: fixed (these pictures show it solved), "
@@ -145,8 +146,9 @@ def check_prompt(plan: dict, step: dict, pics: list[str], last: dict | None = No
         f"Check the evidence pictures of step {step.get('id')}: {step.get('title', '')}.\n"
         f"The plan's goal: {str(goal)[:1500]}\n"
         f"The step's check: {step.get('check', '')}\n"
-        "Read each picture below with the Read tool and judge only what the picture shows: does it prove the step is "
-        "done as its check says? pass = it shows it, fail = it shows the step is not done, unclear = it cannot tell.\n"
+        + block +
+        "Read each picture below with the Read tool: what does it show of the check? pass = it shows it, fail = it shows "
+        "the step is not done, unclear = it cannot tell.\n"
         + "\n".join(f"- {p}" for p in pics)
         + "\nFindings: list each thing you find wrong or missing in the pictures against the step's check. Validate each "
         "finding first: look at the picture again; confirmed = it is real, rejected = it is not (say why). One finding per "
@@ -154,7 +156,8 @@ def check_prompt(plan: dict, step: dict, pics: list[str], last: dict | None = No
         + old
         + "Change nothing. End your answer with one line of JSON only: "
         '{"overall": "pass|fail|unclear", "pictures": [{"path": "...", "verdict": "pass|fail|unclear", "why": "a few words"}], '
-        '"note": "what is missing, a few words", "findings": [{"id": "an id listed above, or empty for a new one", '
+        '"note": "what is missing, a few words", "lines": [{"id": "its id", "line": "the line", "by": "picture|owner", '
+        '"verdict": "pass|fail|unclear", "why": "what shows it, or what proof is missing"}], "findings": [{"id": "an id listed above, or empty for a new one", '
         '"text": "the problem, a few words", "picture": "its path or empty", "disposition": "confirmed|rejected|fixed", '
         '"why": "the reason, a few words"}]}'
     )
@@ -206,7 +209,9 @@ def parse_marks(text: str, pics: list[str], last: dict | None = None, at: str = 
                 rows.append({"path": str(r.get("path", "")), "verdict": v if v in VERDICTS else "unclear",
                              "why": redact(str(r.get("why", "")), 300)})
         o = str(j.get("overall", "")).lower()
-        return {"overall": o if o in VERDICTS else "unclear", "pictures": rows, "note": redact(str(j.get("note", "")), 500),
+        from .proof import marks_lines, overall
+        lines = marks_lines(j.get("lines"))
+        return {"overall": overall(lines, o if o in VERDICTS else "unclear"), "lines": lines, "pictures": rows, "note": redact(str(j.get("note", "")), 500),
                 "findings": merge_findings(j.get("findings"), last, at or now_iso())}
     return None
 
@@ -253,7 +258,15 @@ class Evidence:
             prompt, extra = picture_prompt(plan, step, reply, folder), []
             fields = {"evidenceDir": str(folder)}
         else:
-            prompt, extra = check_prompt({**plan, "_v": v}, step, pics, rec.get("check")), ["--disallowedTools", NO_EDITS]
+            from .proof import changed_files, mine, prompt_block
+            sv = results.read(store, pid, sid, rid)
+            since = ((sv.get("versions") or [{}])[-1]).get("at", "")
+            chk = store.get(f"planChecks/{pid}_{sid}") or {}
+            run = chk.get("last") or {}  # only a check run on this report
+            chk = chk if run.get("at", "") >= since and run.get("resultId", "") in ("", rid) else None
+            files = changed_files(cwd, (store.get(f"planResults/{rid}") or {}).get("files") if rid else [])
+            block = prompt_block(mine(store, pid, sid, rid), sv, chk, files)
+            prompt, extra = check_prompt({**plan, "_v": v}, step, pics, rec.get("check"), block), ["--disallowedTools", NO_EDITS]
             fields = {"checkedSet": last.get("at"), "checkedPictures": pics}
         session, mode = str(uuid.uuid4()), r.mode()
         model, effort = r.run_with(c)
@@ -264,6 +277,56 @@ class Evidence:
                                          "workType": f"evidence {what} · step {sid}", **fields})
         store.update(path, {"state": "running", "what": what, "error": None, "updatedAt": now_iso()})
         return f"{cid}: evidence {what} run for {pid} {sid}"
+
+    def recover(self) -> list[str]:
+        """The bridge's start (the owner, 2026-12-01, 6: "a lost check is asked again"): a check or picture run the last
+        end cut. Every step still waiting for the LLM check, with no check on its way, is checked again, LOST_TRIES
+        times at most; then the owner is asked."""
+        from .proof import advance, mine as mine_proof
+        r, log = self.runs, []
+        store = r.store
+
+        def mine(pid, sid):
+            return sorted((c for c in store.where("commands", "planId", pid) if c.get("action") == "evidence"
+                           and c.get("stepId") == sid), key=lambda c: c.get("createdAt", ""))
+
+        def going(c):  # paused: it continues at the reset or with Continue
+            return c.get("status") in ("new", "running") or c.get("status") == "paused" and not c.get("continuedBy") and c.get("autoContinue")
+
+        def here(plan):
+            return plan and (plan.get("machine") or r.machine) == r.machine and plan.get("status") != "closed"
+
+        for state in BUSY:
+            for rec in store.where("planEvidence", "state", state):
+                pid, sid = rec.get("planId", ""), rec.get("stepId", "")
+                if (store.get(f"plans/{pid}") or {}).get("machine", r.machine) == r.machine and not any(going(c) for c in mine(pid, sid)):
+                    store.update(f"planEvidence/{pid}_{sid}", {"state": "idle", "what": None, "updatedAt": now_iso(),
+                                 "error": "The run was lost when the bridge stopped."})
+        rows = [(d, d["id"]) for d in store.where("planResults", "state", "checking")]
+        rows += [(d, "") for d in store.where("planSteps", "state", "checking") if not d.get("resultId")]
+        for d, rid in rows:
+            pid, sid = d.get("planId", ""), d.get("stepId", "")
+            plan = store.get(f"plans/{pid}") or {}
+            last = ((d.get("versions") or [{}])[-1] or {})
+            shown = results.step_doc(store, pid, sid)
+            d_proof = mine_proof(store, pid, sid, rid)
+            if not here(plan) or (last.get("receiptBy") != "pictures" and not d_proof) or (rid and shown.get("resultId") != rid and shown.get("state") == "done"):
+                continue
+            from .stepgate import open_gate
+            cs = mine(pid, sid)
+            if any(going(c) for c in cs) or open_gate(store, pid, sid, rid) or d_proof.get("fix"):
+                continue
+            since = [c for c in cs if c.get("what") == "check" and c.get("trigger") == "receipt" and c.get("createdAt", "") >= last.get("at", "")[:19]]
+            if len(since) > LOST_TRIES:
+                self._gate({**plan, "id": pid}, sid, "refused", f"The LLM check was lost {len(since)} times.", rid)
+                log.append(f"{pid} {sid}: its LLM check was lost {len(since)} times, the owner is asked")
+            elif d_proof.get("lines"):
+                advance(store, {**plan, "id": pid}, sid, rid, r.machine, getattr(r, "push", None))
+                log.append(f"{pid} {sid}: its check round goes on")
+            else:
+                queue(store, {**plan, "id": pid}, sid, "check", "receipt", r.machine, rid)
+                log.append(f"{pid} {sid}: its LLM check was lost, asked again")
+        return log
 
     def finished(self, c: dict, status: str, result: str, error: str = "") -> None:
         """After an evidence run ends (runs._finish): keeps the pictures it saved, or the marks it gave."""
@@ -287,39 +350,25 @@ class Evidence:
         else:
             store.update(path, {"state": "idle", "what": None, "updatedAt": now_iso(),
                                 "error": redact(error or "The LLM check gave no marks (no JSON line).", 500)})
-        # F4: a step waiting for its receipt ("checking") is settled by this check: pass -> done, else failed
+        # F4: a step waiting for its receipt ("checking") goes on with this check's answer (proof.py): every line passed ->
+        # done; a line not proven goes back to the run, then to the owner; the LLM never fails a step by itself
         plan = store.get(f"plans/{pid}") or {}
         if not plan:
             return
+        from .proof import after_llm
+        receipt = None
         if check and check["overall"] == "pass":
             from .stepcheck import commit_of
-            receipt = {"kind": "pictures", "commit": commit_of(cwd_for(store, plan, str(c.get("resultId") or ""))), "at": check["at"], "overall": "pass",
+            receipt = {"kind": "pictures", "commit": commit_of(cwd_for(store, plan, rid)), "at": check["at"], "overall": "pass",
                        "set": check["set"], "pictures": c.get("checkedPictures") or [], "marks": check["pictures"],
                        "note": check["note"], "findings": check["findings"], "runId": c["id"]}
-            self._settle({**plan, "id": pid}, sid, receipt, "", rid)
-        elif check and check["overall"] == "fail":
-            why = f"- LLM check of the pictures: fail" + (f": {check['note']}" if check["note"] else "")
-            self._settle({**plan, "id": pid}, sid, None, why, rid)
-        elif check:  # C: unclear goes to the owner, never failed by itself
-            self._gate({**plan, "id": pid}, sid, "unclear", check["note"] or "", rid)
-        else:
-            self._gate({**plan, "id": pid}, sid, "refused", error or "The LLM check gave no marks (no JSON line).", rid)
+        after_llm(self, {**plan, "id": pid}, sid, rid, check, receipt,
+                  "" if check else error or "The LLM check gave no marks (no JSON line).")
 
     def _gate(self, plan: dict, sid: str, kind: str, detail: str, rid: str = "") -> None:
         """C: a step waiting for its receipt that the pictures cannot settle asks the owner (stepgate.py)."""
         r = self.runs
         if results.read(r.store, plan["id"], sid, rid).get("state") != "checking":
             return
-        from .stepgate import ask
-        ask(r.store, plan, sid, kind, detail, getattr(r, "machine", ""), getattr(r, "push", None), rid)
-
-    def _settle(self, plan: dict, sid: str, receipt: dict | None, why: str, rid: str = "") -> None:
-        from .stepcheck import settle
-        r = self.runs
-        if settle(r.store, plan, sid, receipt, why, "llm", getattr(r, "push", None), rid):
-            chains = getattr(r, "chains", None)
-            if chains is not None:
-                try:
-                    chains.after({"planId": plan["id"]})
-                except Exception:  # the chain re-checks on the next run's end and at the bridge's start
-                    pass
+        from .proof import ask
+        ask(r.store, plan, sid, rid, getattr(r, "machine", ""), getattr(r, "push", None), detail, kind)

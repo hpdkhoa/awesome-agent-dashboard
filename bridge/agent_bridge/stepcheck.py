@@ -94,6 +94,10 @@ def owner_confirm(store, plan: dict, sid: str, note: str = "", push=None, rid: s
                          "session reported done (waiting for its receipt, or failed after a done report)")
     receipt = {"kind": "owner", "at": now_iso(), "note": redact(str(note or "").strip(), 2000),
                "commit": commit_of(cwd_for(store, plan, rid)) if plan.get("cwd") else ""}
+    from .proof import owner_lines
+    lines = owner_lines(store, pid, sid, rid)
+    if lines:
+        receipt["lines"] = lines
     ver = {"state": "done", "at": receipt["at"], "planVersion": int(plan.get("current", 0)),
            "by": "owner", "stepV": step_v(store, plan, sid), "reply": "- Receipt: the owner checked it" + (f": {receipt['note']}" if receipt["note"] else ""),
            "receipt": receipt}
@@ -214,7 +218,9 @@ class StepChecks:
             if plan and results.read(self.store, pid, sid, rid).get("state") == CHECKING:
                 # C: a check that cannot run asks the owner (stepgate.py) instead of failing the step
                 from .stepgate import ask as gate_ask
-                gate_ask(self.store, {**plan, "id": pid}, sid, "refused", f"Why: {why}", self.machine, self.push, rid)
+                from .proof import mine
+                gate_ask(self.store, {**plan, "id": pid}, sid, "refused", f"Why: {why}", self.machine, self.push, rid,
+                         mine(self.store, pid, sid, rid).get("lines") or [])
             self._after(pid)
             return f"{cid}: step check refused, {why}"
         self.store.update(f"commands/{cid}", {"status": "running", "startedAt": now_iso()})
@@ -225,6 +231,24 @@ class StepChecks:
         if wait:
             t.join()
         return f"{cid}: step check {pid} {sid} running"
+
+    def recover(self) -> list[str]:
+        """The bridge's start: a check its last end cut (the owner, 2026-12-01, 6: "a lost check is asked again")."""
+        log = []
+        for state in BUSY:
+            for rec in self.store.where("planChecks", "state", state):
+                pid, sid = rec.get("planId", ""), rec.get("stepId", "")
+                mine = [c for c in self.store.where("commands", "planId", pid)
+                        if c.get("action") == "step_check" and c.get("stepId") == sid]
+                plan = self.store.get(f"plans/{pid}") or {}
+                if any(c.get("status") in ("new", "running") for c in mine) or (plan.get("machine") or self.machine) != self.machine:
+                    continue
+                self.store.update(f"planChecks/{pid}_{sid}", {"state": "idle", "updatedAt": now_iso()})
+                rid = str((max(mine, key=lambda c: c.get("createdAt", ""), default={})).get("resultId") or "")
+                if plan and plan.get("status") != "closed" and results.read(self.store, pid, sid, rid).get("state") == CHECKING:
+                    if queue(self.store, {**plan, "id": pid}, sid, "done", self.machine, rid):
+                        log.append(f"{pid} {sid}: its check was lost, asked again")
+        return log
 
     def _run(self, c: dict, plan: dict, rec: dict) -> None:
         cid, pid, sid = c["id"], plan["id"], c["stepId"]
@@ -250,7 +274,9 @@ class StepChecks:
         if step.get("state") == CHECKING:  # F4: the done report waits for this run
             receipt = {"kind": "check", "commit": commit, "at": run["endedAt"], "exit": code, "seconds": secs,
                        "command": rec["command"], "output": run["tail"], "runId": cid} if ok else None
-            settle(self.store, plan, sid, receipt, self._why(run), "check", self.push, rid)
+            from .proof import after_command
+            if not (ok and after_command(self.store, plan, sid, rid, receipt, self.machine, self.push)):
+                settle(self.store, plan, sid, receipt, self._why(run), "check", self.push, rid)
         elif not ok and step.get("state") == "done":
             self._fail(plan, sid, rid, run)
         self._after(pid)

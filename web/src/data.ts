@@ -1,4 +1,5 @@
 import { needsNote, type OwnNeeds } from "./needs";
+import { proofNote, type CheckScore, type PlanProof, type ProofLine, type ProofState } from "./proof";
 import type { Phase } from "./phases";
 import { checkHash, itemHash, type HarnessItem, type HarnessTicks } from "./harness";
 import type { Base, Format, Kind } from "./planCheck";
@@ -150,7 +151,7 @@ export type Parts = {
   // not change the step then the version is kept"): the bridge counts the changes of the step's text; vSince is the plan
   // version where this text began. None on versions made before A: v1.
   // needs (2026-11-30): the step ids that must be done first, proposed by the session (needs.ts).
-  steps: { id: string; title: string; does: string; check: string; needs?: string[] | null; new?: boolean; v?: number; vSince?: number }[];
+  steps: { id: string; title: string; does: string; check: string; needs?: string[] | null; proof?: ProofLine[] | null; new?: boolean; v?: number; vSince?: number }[];
   cite?: string; // the owner's words the plan reads, in log order (2026-11-05); part 1 says what the plan is for
   board?: Board; // the plan's main look (bridge inbox.py clean_board; the owner's pick, 2026-11-16, "Product board, new fields")
 };
@@ -187,7 +188,7 @@ export type PlanStep = {
 export type Receipt = { kind: "check" | "pictures" | "owner"; commit: string; at: string; runId: string;
   exit?: number; seconds?: number; command?: string; output?: string;
   overall?: string; set?: string; pictures?: string[]; marks?: { path: string; verdict: string; why: string }[]; note?: string;
-  findings?: EvidenceFinding[] };
+  findings?: EvidenceFinding[]; lines?: ProofState[] };
 // The run report's fields (bridge inbox.py clean_result_report; the owner's pick, 2026-11-15: "A + exact report fields").
 export type StepReport = {
   built?: string[];
@@ -875,6 +876,27 @@ export function useStepEvidence(planId: string | undefined): StepEvidence[] {
   }, [planId, active]);
   return e;
 }
+// The proof lines of each step's last done report, and how often the owner overruled the LLM check (proof.ts).
+export function usePlanProofs(planId: string | undefined): PlanProof[] {
+  const [p, setP] = useState<PlanProof[]>([]);
+  const active = useActive();
+  useEffect(() => {
+    if (!planId || !active) return;
+    return onSnapshot(query(collection(db, "planProofs"), where("planId", "==", planId)), (s) =>
+      (setP(s.docs.map((d) => d.data() as PlanProof))));
+  }, [planId, active]);
+  return p;
+}
+export function useCheckScore(planId: string | undefined): CheckScore | null {
+  const [c, setC] = useState<CheckScore | null>(null);
+  const active = useActive();
+  useEffect(() => {
+    if (!planId || !active) return;
+    return onSnapshot(query(collection(db, "planScores"), where("planId", "==", planId)), (s) =>
+      (setC((s.docs[0]?.data() as CheckScore) ?? null)));
+  }, [planId, active]);
+  return c;
+}
 // Generate evidence ("pictures") and LLM check ("check"): a fresh one-off run on the plan's machine.
 export const askEvidence = async (plan: Plan, stepId: string, what: "pictures" | "check", w?: RunWith) => {
   const id = newId();
@@ -924,7 +946,7 @@ const sentence = (label: string, text?: string) => {
   return t ? ` ${label}: ${t}${/[.!?]$/.test(t) ? "" : "."}` : "";
 };
 export const stepText = (step: Parts["steps"][number], harness = "", needs: string[] | null = null) =>
-  `Work on step ${step.id}: ${step.title}.${sentence("The step", step.does)}${sentence("Its check", step.check)}${needsNote(needs)} Report it with step_update.${harness}`;
+  `Work on step ${step.id}: ${step.title}.${sentence("The step", step.does)}${sentence("Its check", step.check)}${proofNote(step)}${needsNote(needs)} Report it with step_update.${harness}`;
 export const runStep = (plan: Plan, step: Parts["steps"][number], harness = "", w?: RunWith, needs: string[] | null = null) => {
   const id = newId();
   const text = stepText(step, harness, needs);

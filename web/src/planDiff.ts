@@ -1,5 +1,6 @@
 // The six parts of a plan as lines, a line diff between two plan versions, and links from #n to the page that holds
 // log entry n (plan from a session, the owner's words 2026-11-03 in cc/dashboard/SESSION_PLAN.md).
+import { proofLabel } from "./proof";
 import { needsLabel } from "./needs";
 import type { Parts, Plan } from "./data";
 
@@ -26,7 +27,7 @@ export function partLines(parts: Parts, k: keyof Parts): string[] {
            ...parts.board.product.map((f) => `Feature: ${f.feature} (steps ${f.steps.join(", ") || "none"})`)]
         : [];
     case "steps":
-      return parts.steps.map((s) => `${s.id} ${s.new ? "[new] " : ""}${s.title}: ${s.does} · check: ${s.check}${s.needs ? ` · needs: ${needsLabel(s.needs)}` : ""}`);
+      return parts.steps.map((s) => `${s.id} ${s.new ? "[new] " : ""}${s.title}: ${s.does} · check: ${s.check}${s.proof?.length ? ` · proof: ${proofLabel(s.proof)}` : ""}${s.needs ? ` · needs: ${needsLabel(s.needs)}` : ""}`);
   }
 }
 

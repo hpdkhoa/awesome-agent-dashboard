@@ -20,6 +20,8 @@ export const COLLECTIONS: { name: string; label: string; order?: string; bridge?
   { name: "planHarness", label: "Harness ticks", show: ["planId"] },
   { name: "planPicks", label: "Per-step picks", show: ["planId"] },
   { name: "planRevises", label: "Plan revises", order: "at", show: ["planId", "after", "round", "change", "at"] },
+  { name: "planProofs", label: "Proof lines", order: "at", show: ["planId", "stepId", "tries", "at"] },
+  { name: "planScores", label: "LLM check score", show: ["planId", "answered", "overruled"] },
   { name: "boardSeen", label: "Board last look", show: ["planId", "at"] },
   { name: "planGenerated", label: "Generated files (approved)", show: ["planId"] },
   { name: "planVersions", label: "Plan versions", order: "createdAt", show: ["planId", "n", "note", "createdAt"] },

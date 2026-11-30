@@ -50,7 +50,9 @@ PLAN_PROMPT = (
     "5. leftover: each unfinished or open item.\n"
     "6. steps: the next work, each {{\"id\": \"s1\", \"title\", \"does\", \"check\"}}: what the step does and how it "
     "is checked, and optional \"needs\": the ids of the steps that must be done before it ([] when it can start any "
-    "time; left out, it waits for every step before it). A step for work the record does not hold gets \"new\": true.\n"
+    "time; left out, it waits for every step before it), and \"proof\": who proves each line of its check, in the check's own "
+    "words: [{{\"line\", \"by\": \"command\" (tests, counts, hashes, times; \"command\": one PowerShell command, exit 0 = "
+    "proven, when known), \"picture\" (what a picture shows) or \"owner\" (approval, taste, a real phone)}}]. A step for work the record does not hold gets \"new\": true.\n"
     "board: the plan's main look, {{\"what_for\": one line, what the plan is for, \"idea\": [a few short lines, how], "
     "\"product\": [{{\"feature\": a feature of the final product, a few words, \"steps\": [the step ids that build it]}}]}}: "
     "every feature the goal asks for, built or not.\n"
@@ -118,7 +120,8 @@ STEP_SCOPE = (
     "owner approved (listed in the message, if any). Anything outside step {step} or outside the plan (another step, a "
     "new file or change the step does not name, a fix you noticed) is never done in this run: ask the owner first with "
     "inbox_ask, then stop. Report the step with step_update; a done report attaches the pictures that show the "
-    "feature working (evidence=[paths])."
+    "feature working (evidence=[paths]). When the message asks for the step's proof lines, writing them (plan_version patch "
+    "steps.{step}.proof, the check's own words) is part of this run."
 )
 
 

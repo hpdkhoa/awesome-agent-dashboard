@@ -27,6 +27,7 @@ import uuid
 from .endguard import is_step_run
 from .inbox import now_iso
 from .needs import closure, direct, held_by, needs_of
+from .proof import fixing, needed
 
 GOING = ("new", "running", "waiting", "stopping")
 
@@ -69,7 +70,7 @@ def step_text(step: dict, harness: str = "", needs: list | None = None) -> str:
     by one"): the step's own text (does) and its check go in the message, so a fresh session has the step, not only its
     title; an empty one is left out."""
     return (f"Work on step {step['id']}: {step['title']}.{_sentence('The step', step.get('does'))}"
-            f"{_sentence('Its check', step.get('check'))}{needs_note(needs)} Report it with step_update.{harness}")
+            f"{_sentence('Its check', step.get('check'))}{needed(step)}{needs_note(needs)} Report it with step_update.{harness}")
 
 
 class Chains:
@@ -147,16 +148,22 @@ class Chains:
         # step i8: a done report asked for the step's check; wait for it (stepcheck.py calls back at its end)
         if status == "done" and (self.store.get(f"planChecks/{pid}_{step_id}") or {}).get("state") in ("queued", "running"):
             return "going", "", run_id
+        # the owner, 2026-12-01 ("implement all as suggested order", 6: "a step that is done frees its chain"): the step is
+        # done by another of its runs, or on the owner's word after this run failed
+        if (self.store.get(f"planSteps/{pid}_{step_id}") or {}).get("state") == "done":
+            return "ok", "", run_id
         from .results import read_run
         sv = read_run(self.store, pid, step_id, run_id)  # its own run's result, whichever result the step shows
         rep = sv.get("state")
-        by_check = ((sv.get("versions") or [{}])[-1] or {}).get("by") == "check"
+        by = ((sv.get("versions") or [{}])[-1] or {}).get("by")
         if status in ("failed", "stopped"):
             return "fail", f"step {step_id}: the run {status}" + (f": {c['error'][:120]}" if c.get("error") else ""), run_id
-        if status == "done" and rep == "checking":  # F4: the done report waits for its receipt (stepcheck/evidence call back)
+        if status == "done" and (rep == "checking" or rep in ("now", "next") and fixing(self.store, pid, step_id)):  # F4: the done report waits for its receipt (stepcheck/evidence call back)
             return "going", "", run_id
         if status == "done" and rep == "failed":
-            return "fail", f"step {step_id}: " + ("its check failed" if by_check else "the session reported it failed"), run_id
+            return "fail", f"step {step_id}: " + {
+                "check": "its check failed", "llm": "the LLM check failed it", "owner": "you marked it not done"}.get(
+                by, "the session reported it failed"), run_id
         if status == "done" and rep != "done":
             return "fail", f"step {step_id}: the run ended with no done report (state {rep or 'none'})", run_id
         return "ok", "", run_id
@@ -186,6 +193,10 @@ class Chains:
         v = self.store.get(f"planVersions/{pid}_v{plan.get('current', 0)}") or {}
         steps = (v.get("parts") or {}).get("steps") or []
         states = {st["id"]: (self.store.get(f"planSteps/{pid}_{st['id']}") or {}).get("state") for st in steps}
+        for s in states:  # taken up again by the run the check sent back: still waiting for its receipt
+            if states[s] in ("now", "next") and fixing(self.store, pid, s):
+                states[s] = "checking"
+        fails = {s: w for s, w in fails.items() if states.get(s) != "done"}  # done since: it holds nothing any more
         mine = [st for st in steps if only is None or st["id"] in only]
         left = [st for st in mine if states[st["id"]] not in ("done", "checking")]
         # the step's own row of Per-step picks (planPicks/<plan id>, the owner's pick 2026-11-16: "Bar + per-step picks

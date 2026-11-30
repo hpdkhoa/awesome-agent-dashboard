@@ -270,7 +270,9 @@ def test_step_text_carries_the_step_and_its_check():
     from agent_bridge.chain import step_text
     st = {"id": "s3", "title": "Add plan_get", "does": "Return the current version's parts\n and harness", "check": "pytest passes."}
     assert step_text(st, " H.") == ("Work on step s3: Add plan_get. The step: Return the current version's parts and harness."
-                                    " Its check: pytest passes. Report it with step_update. H.")
+                                    " Its check: pytest passes. This step has no proof lines: first split its check with plan_version patch steps.s3.proof"
+                                    " = [line, by (command, picture or owner), command] in the check's own words, then make that proof"
+                                    " while you work. Report it with step_update. H.")
     assert step_text({"id": "s1", "title": "x", "does": " ", "check": ""}) == "Work on step s1: x. Report it with step_update."
 
 
