@@ -74,7 +74,8 @@ def settle(store, plan: dict, sid: str, receipt: dict | None, why: str, by: str,
         ver["receipt"] = receipt
     results.save(store, pid, sid, rid, ver)
     if push is not None:
-        push.notify(f"Step {state}: {sid}", (f"receipt {receipt.get('kind')}" if receipt else why)[:160], f"/?plan={pid}", f"plan-{pid}-{sid}")
+        push.notify(f"Step {state}: {sid}", (f"receipt {receipt.get('kind')}" if receipt else why)[:160], f"/?plan={pid}", f"plan-{pid}-{sid}",
+                    f"receipt {receipt.get('kind')}" if receipt else why)
     return True
 
 
@@ -270,7 +271,7 @@ class StepChecks:
                                                  "planVersion": int(plan.get("current", 0)), "by": "check",
                                                  "stepV": step_v(self.store, plan, sid)})
         if self.push is not None:
-            self.push.notify(f"Check failed: step {sid}", f"{code}: {run['command']}"[:160], f"/?plan={pid}", f"plan-{pid}-{sid}")
+            self.push.notify(f"Check failed: step {sid}", f"{code}: {run['command']}"[:160], f"/?plan={pid}", f"plan-{pid}-{sid}", reply)
 
     def _after(self, pid: str) -> None:
         if self.chains is not None:

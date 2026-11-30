@@ -31,8 +31,12 @@ async function readRegistry(onError) {
   } catch (e) { onError(e.code || e.message); return null; }
 }
 // One box: its machines records now, then one open "changes" call that answers when something changed there.
+// The notification bubble (the owner, 2026-11-30: "Same as iOS"): the box keeps each push as a notices record (bridge
+// push.py); the newest 50 are read when the box answers first, and again only when the box says notices changed.
+const NOTICES = 50;
+let onNotices = null;
 async function follow(box, onMachines) {
-  let seq = -1;
+  let seq = -1, fresh = true;
   while (!boxStop && boxes.includes(box)) {
     try {
       if (seq < 0) seq = (await ask(box, { op: "seq" })).seq;
@@ -41,13 +45,21 @@ async function follow(box, onMachines) {
       boxRows.set(box.name, rows);
       window.FB.boxAsks += 1;
       onMachines([...boxRows.values()].flat());
-      seq = (await ask(box, { op: "changes", since: seq, wait: 25 })).seq;   // up to 25 s, or at once on a change
+      if (fresh && onNotices) {
+        const r = await ask(box, { op: "find", coll: "notices", order: "at", desc: true, limit: NOTICES });
+        if (boxStop || !boxes.includes(box)) return;
+        onNotices(box.name, r.docs.map((d) => ({ id: d.id, ...d.data, _box: box.name })));
+        window.FB.boxAsks += 1;
+      }
+      const c = await ask(box, { op: "changes", since: seq, wait: 25 });   // up to 25 s, or at once on a change
+      seq = c.seq;
+      fresh = !!c.reset || (c.changes || []).some((x) => x.coll === "notices");
     } catch (e) {
       // the box does not answer: named as offline at once, with none of its data
       if (boxStop || !boxes.includes(box)) return;
       boxRows.set(box.name, [{ id: box.name, name: box.name, off: true }]);
       onMachines([...boxRows.values()].flat());
-      seq = -1;
+      seq = -1; fresh = true;
       await new Promise((r) => setTimeout(r, 15000));
     }
   }
@@ -74,7 +86,8 @@ async function startBoxes(onMachines, onError) {
 function stopBoxes() { boxStop = true; boxes = []; boxRows = new Map(); }
 
 // cfg: {apiKey, authDomain, projectId, ownerEmail}; user: the Firebase user JSON from the key store
-async function start(cfg, user, onUser, onMachines, onError) {
+async function start(cfg, user, onUser, onMachines, onError, onNotice) {
+  onNotices = onNotice || null;
   if (user) sessionStorage.setItem(`firebase:authUser:${cfg.apiKey}:[DEFAULT]`, user);
   app = initializeApp({ apiKey: cfg.apiKey, authDomain: cfg.authDomain, projectId: cfg.projectId });
   auth = initializeAuth(app, { persistence: browserSessionPersistence });
@@ -236,6 +249,11 @@ async function needsWrite(name, id, fields) {
   window.FB.boxAsks += 1;
   return "box";
 }
+// one record of a box: the ask a notice names
+async function oneDoc(name, path) {
+  window.FB.boxAsks += 1;
+  return (await ask(theBox(name), { op: "get", path })).doc;
+}
 // a plan's title for the deck's line (one get per plan while the deck is open)
 async function planTitle(name, id) {
   window.FB.boxAsks += 1;
@@ -271,7 +289,7 @@ async function packs(name, body) {
   return JSON.parse(await invoke("box_packs", { url: box.url, token, body: JSON.stringify(body) }));
 }
 // reads/writes: Firestore bills one read per changed record delivered (at least one per answer); counted for the checks
-window.FB = { start, stop, sessions, send, packs, envKeys, envSet, runState, runText, replyText, needsOpen, needsClose, needsWrite, planTitle, picture, fileText, fileOpen, needAsks: 0, pics: 0, ratesOpen, ratesClose, saveFx, saveGold, signedIn: () => !!(auth && auth.currentUser), reads: 0, writes: 0,
+window.FB = { start, stop, sessions, send, packs, envKeys, envSet, runState, runText, replyText, needsOpen, needsClose, needsWrite, planTitle, oneDoc, picture, fileText, fileOpen, needAsks: 0, pics: 0, ratesOpen, ratesClose, saveFx, saveGold, signedIn: () => !!(auth && auth.currentUser), reads: 0, writes: 0,
   boxAsks: 0, boxes: () => boxes.map((b) => b.name) };
 // the text view (md.js): markdown, tables, safe HTML and drawings, the same rules as the page
 window.MD = mdHtml;

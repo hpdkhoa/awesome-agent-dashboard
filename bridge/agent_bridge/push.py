@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
+from datetime import datetime, timezone
 
 from .config import data_dir
 from .redact import redact
 
+FULL = 20000  # the characters of a notice kept for hayaku's bubble (the phone gets 300)
 KEY_USER = "vapid-private"
 GONE = (404, 410)  # the push service no longer knows this address
 
@@ -76,8 +79,21 @@ class Pusher:
     def __init__(self, store, subject: str, send=None):
         self.store, self.subject, self._send = store, subject, send
 
-    def notify(self, title: str, body: str, url: str = "/", tag: str = "") -> int:
-        """Returns how many devices took it. Never raises."""
+    def _keep(self, title: str, text: str, url: str, tag: str) -> None:
+        """hayaku's notification bubble (the owner, 2026-11-30: "I want hayaku can have the notification bubble like
+        when turn on notification on ios too"; picks "Same as iOS", "can read full text with scroll feature"): each
+        push is also one record notices/<id>, with or without a subscribed phone; hayaku reads it from this box."""
+        try:
+            nid = uuid.uuid4().hex[:20]
+            self.store.put_many({f"notices/{nid}": {
+                "id": nid, "title": redact(title, 300), "text": redact(text, FULL), "url": url, "tag": tag,
+                "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds")}})
+        except Exception:
+            pass
+
+    def notify(self, title: str, body: str, url: str = "/", tag: str = "", full: str = "") -> int:
+        """Returns how many devices took it. Never raises. full: the uncut text, when body is a cut of it."""
+        self._keep(title, full or body, url, tag)
         try:
             subs = self.store.where("pushSubs", "kind", "webpush")
         except Exception:

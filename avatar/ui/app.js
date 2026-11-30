@@ -106,13 +106,19 @@ function rects(state) {
   return r;
 }
 
-async function fit() {
+// one fit at a time: a notice can arrive while a layer opens, and each fit moves the window from where the last left it
+let fitLine = Promise.resolve();
+function fit() { return (fitLine = fitLine.then(fitNow, fitNow)); }
+async function fitNow() {
   const state = shown, rs = rects(state);
+  const nt = await noticeRect(state, rs);
+  if (nt) rs.push(nt);
   const minx = Math.min(...rs.map((r) => r[0])) - GLOW, miny = Math.min(...rs.map((r) => r[1])) - GLOW;
   const maxx = Math.max(...rs.map((r) => r[2])) + GLOW, maxy = Math.max(...rs.map((r) => r[3])) + GLOW;
   const cx = -minx, cy = -miny;  // the badge centre in the window
   const place = (el, x, y) => { el.style.left = `${x}px`; el.style.top = `${y}px`; };
   place($("badge"), cx - 38, cy - 38);
+  if (nt) place($("ntc"), cx + nt[0], cy + nt[1]);
   btns.forEach((el, i) => {
     const x = R * Math.cos(ANG[i] * Math.PI / 180), y = R * Math.sin(ANG[i] * Math.PI / 180);
     el.dataset.x = cx + x - 26; el.dataset.y = cy + y - 26;
@@ -252,12 +258,12 @@ async function startFirebase() {
     FB.start(cfg, user,
       (j) => { signed = !!j; if (j) { authError = ""; invoke("auth_set", { json: j }).catch(() => {}); } else { machines = null; show(); } },
       (ms) => { machines = ms; show(); },
-      (e) => { authError = String(e); show(); });
+      (e) => { authError = String(e); show(); }, noticeGot);
   } catch (e) { authError = String(e); }
 }
 T.event.listen("auth", () => location.reload());     // signed in on the browser page: start with the stored user
 T.event.listen("auth-error", (e) => { authError = String(e.payload); show(); });
-T.event.listen("signout", async () => { if (window.FB) await FB.stop(); signed = false; machines = null; show(); });
+T.event.listen("signout", async () => { if (window.FB) await FB.stop(); signed = false; machines = null; noticeClear(); show(); });
 T.event.listen("follow", (e) => { follow = String(e.payload); localStorage.setItem("follow", follow); show(); });
 startFirebase();
 
@@ -317,6 +323,7 @@ document.addEventListener("mousedown", (e) => {
   const rz = e.target.closest(".nctx, .ncards, .nfiles, .nthr");   // Q1 "(a) All": a box's drag edge resizes it, not the window
   if (rz) { const r = rz.getBoundingClientRect(); if (e.clientX > r.right - 18 && e.clientY > r.bottom - 18) return; }
   if (e.target.closest("select, textarea, option, input")) return;   // s1: the pickers and the message take the mouse, no drag (s10: the key field)
+  if (e.target === $("nttext") && e.offsetX >= e.target.clientWidth) return;   // the bubble's scroll bar
   press = { x: e.screenX, y: e.screenY, t: e.target };
 });
 document.addEventListener("mousemove", (e) => {
@@ -331,7 +338,8 @@ document.addEventListener("mousemove", (e) => {
 document.addEventListener("mouseup", (e) => {
   if (!press || e.button !== 0) return;
   const t = press.t; press = null;
-  if (t.closest("#badge")) go(layer === "closed" ? "menu" : "closed");
+  if (t.closest("#ntc")) noticeClick(t);
+  else if (t.closest("#badge")) go(layer === "closed" ? "menu" : "closed");
   else if (t.closest("#b1")) go(layer === "box" ? "menu" : "box");
   else if (t.closest("#rsync")) sync();
   else if (t.closest("#b2")) go(layer === "rates" ? "menu" : "rates");
@@ -1134,9 +1142,130 @@ function needAct(el) {
   }
 }
 $("nnote").addEventListener("input", (e) => { const { q } = nNow(); if (q) nSelOf(q).text = e.target.value; nSay = ""; nSayBad = false; setText($("nsay"), ""); });
+// The notification bubble (the owner, 2026-11-30: "I want hayaku can have the notification bubble like when turn on
+// notification on ios too"; picks: "A: iOS banner beside hayaku", "Same as iOS", "Stays for all" with "also need a next
+// and back to iterate through the list of noti and can read full text with scroll feature", "In hayaku when it can").
+// The records come from each box (fb/entry.js); what was there before hayaku first ran is taken as seen. The ids still
+// open and the ids seen are kept, so a restart shows the open ones again; the words are never stored here.
+const ntRead = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (_) { return d; } };
+let ntList = [], ntAt = 0, ntSide = "right", ntHover = false, ntDrawn = null;
+const ntFull = new Map();                          // notice id -> its full text, read when shown
+const ntSeen = ntRead("notice.seen", {});          // box -> the ids of its newest records
+const ntPend = new Set(ntRead("notice.open", [])); // open before a restart, their box not heard yet
+function noticeSave() {
+  localStorage.setItem("notice.seen", JSON.stringify(ntSeen));
+  localStorage.setItem("notice.open", JSON.stringify([...ntList.map((n) => n.id), ...ntPend]));
+}
+function noticeGot(box, docs) {
+  const first = !ntSeen[box], seen = new Set(ntSeen[box] || []), here = new Set(ntList.map((n) => n.id));
+  const add = docs.filter((n) => !here.has(n.id) && (ntPend.has(n.id) || (!first && !seen.has(n.id))));
+  ntSeen[box] = docs.map((n) => n.id);             // a record that left the newest 50 is never sent again
+  for (const n of add) ntPend.delete(n.id);
+  const cur = ntList[ntAt];
+  ntList = [...ntList, ...add].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  noticeSave();
+  if (!add.length) return;
+  // the newest shows first, as on iOS; the one being read (pointer on it, or scrolled) stays
+  ntAt = cur && (ntHover || $("nttext").scrollTop > 0) ? Math.max(0, ntList.findIndex((n) => n.id === cur.id)) : 0;
+  noticeShow();
+}
+function noticeClear() { ntList = []; ntAt = 0; ntFull.clear(); ntPend.clear(); noticeSave(); noticeShow(); }
+const noticeLink = (n) => { const m = /^\/\?(item|run|plan)=([A-Za-z0-9]{1,40})$/.exec(n.url || ""); return m ? { kind: m[1], id: m[2] } : null; };
+function noticeShow() {
+  const n = ntList[ntAt];
+  $("ntc").hidden = !n;
+  if (!n) { ntDrawn = null; ntHover = false; fit(); return; }
+  const text = ntFull.get(n.id) || n.text || "";
+  setText($("nttitle"), n.title || ""); setText($("ntwhen"), nAgo(n.at));
+  setText($("ntnum"), `${ntAt + 1} of ${ntList.length}`);
+  $("ntback").disabled = ntAt === 0; $("ntnext").disabled = ntAt >= ntList.length - 1;
+  if (ntDrawn !== n.id + text) {                   // the scroll stays when the same notice gets its full text
+    const at = ntDrawn && ntDrawn.startsWith(n.id) ? $("nttext").scrollTop : 0;
+    $("nttext").innerHTML = window.MD ? window.MD(text, () => null) : esc(text);
+    $("nttext").scrollTop = at;
+    ntDrawn = n.id + text;
+  }
+  fit();
+  if (!ntFull.has(n.id)) noticeRead(n);
+}
+// the full text: a push of an ask carries its first line only, a push of an ended run its reply's first line
+async function noticeRead(n) {
+  const l = noticeLink(n);
+  ntFull.set(n.id, n.text || "");
+  try {
+    let t = "";
+    if (l && l.kind === "item") t = ((await FB.oneDoc(n._box, `inbox/${l.id}`)) || {}).text;
+    else if (l && l.kind === "run" && /^(Run|Message) done/.test(n.title)) t = ((await FB.runText(n._box, l.id, false)) || {}).text;
+    if (t && t.length > (n.text || "").length && ntList.includes(n)) { ntFull.set(n.id, t); if (ntList[ntAt] === n) noticeShow(); }
+  } catch (_) {}   // the box does not answer: the notice's own text stays
+}
+function noticeDrop(n) {
+  const i = ntList.indexOf(n);
+  if (i < 0) return;
+  ntList.splice(i, 1); ntFull.delete(n.id);
+  if (ntAt > i || ntAt >= ntList.length) ntAt = Math.max(0, ntAt - 1);
+  noticeSave(); noticeShow();
+}
+async function noticeClick(t) {
+  const n = ntList[ntAt];
+  if (!n) return;
+  if (t.closest("#ntx")) return noticeDrop(n);
+  if (t.closest("#ntback")) { if (ntAt > 0) { ntAt -= 1; noticeShow(); } return; }
+  if (t.closest("#ntnext")) { if (ntAt < ntList.length - 1) { ntAt += 1; noticeShow(); } return; }
+  if (t.closest(".ntnav")) return;                 // beside an arrow
+  const l = noticeLink(n);
+  if (!l) return noticeDrop(n);
+  let opened = false;
+  if (l.kind === "item") {                         // still waiting: in the NEEDS YOU deck; else its page
+    const d = await FB.oneDoc(n._box, `inbox/${l.id}`).catch(() => null);
+    if (d && d.status === "open") {
+      nGo = l.id; opened = true;
+      if (layer === "need") { needGoto(); renderNeed(); } else await go("need");
+    }
+  }
+  if (!opened) await invoke({ item: "open_item", run: "open_run", plan: "open_plan" }[l.kind], { id: l.id }).catch(() => {});
+  noticeDrop(n);
+}
+$("ntc").addEventListener("mouseenter", () => { ntHover = true; });
+$("ntc").addEventListener("mouseleave", () => { ntHover = false; });
+setInterval(() => { const n = ntList[ntAt]; if (n) setText($("ntwhen"), nAgo(n.at)); }, 30000);
+// where the bubble sits, in CSS px around the badge: beside the ring while closed (the side with room on this screen),
+// over the open layer otherwise (under it when the screen ends there)
+async function noticeRect(state, rs) {
+  if ($("ntc").hidden) return null;
+  const k = (zoom || 1) * (window.devicePixelRatio || 1), w = 320, h = $("ntc").offsetHeight || 90;
+  let at = null, scr = null;
+  try {
+    const p = await win.outerPosition(), m = await T.window.currentMonitor();
+    if (m && badgePx) { at = [p.x + badgePx[0], p.y + badgePx[1]]; scr = [m.position.x, m.position.y, m.position.x + m.size.width, m.position.y + m.size.height]; }
+  } catch (_) {}
+  if (state === "closed") {
+    ntSide = at && at[0] + (52 + w) * k > scr[2] && at[0] - (52 + w) * k >= scr[0] ? "left" : "right";
+    const x = ntSide === "left" ? -52 - w : 52;
+    let y = -h / 2;
+    if (at) y = Math.max(Math.min(y, (scr[3] - at[1]) / k - h - 4), (scr[1] - at[1]) / k + 4);
+    y = Math.round(y);   // half pixels would let the ring creep
+    return [x, y, x + w, y + h];
+  }
+  const top = Math.min(...rs.map((r) => r[1])), bottom = Math.max(...rs.map((r) => r[3]));
+  const y = at && at[1] + (top - 10 - h) * k < scr[1] ? bottom + 10 : top - 10 - h;
+  return [-38, y, -38 + w, y + h];
+}
+// dragged: the bubble changes side when this one has no room any more
+let ntMove = 0;
+T.event.listen("tauri://move", () => {
+  if ($("ntc").hidden || shown !== "closed") return;
+  clearTimeout(ntMove);
+  ntMove = setTimeout(async () => { const was = ntSide; await fitLine; await noticeRect("closed", []); if (ntSide !== was && shown === "closed") fit(); }, 500);
+});
+let nGo = null;   // the ask a notice opened: the deck goes to it once
+function needGoto() {
+  const b = nGo && nAsks().find((x) => x.some((q) => q.id === nGo));
+  if (b) { nKey = nKeyOf(b); nQ[nKey] = b.findIndex((q) => q.id === nGo); nGo = null; }
+}
 function needOn() {
   nItems = null; nErr = ""; nHtml = nActHtml = nPgHtml = null; nCur = null;
-  if (window.FB && FB.signedIn()) FB.needsOpen((items) => { nItems = items; nErr = ""; renderNeed(); }, (e) => { nErr = String(e); if (!nItems) renderNeed(); });
+  if (window.FB && FB.signedIn()) FB.needsOpen((items) => { nItems = items; nErr = ""; needGoto(); renderNeed(); }, (e) => { nErr = String(e); if (!nItems) renderNeed(); });
   renderNeed();
 }
 function needOff() { if (window.FB) FB.needsClose(); nItems = null; nPicSrc.clear(); nPlans.clear(); nShowFull(null); }

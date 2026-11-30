@@ -351,6 +351,12 @@ fn open_item(id: String) -> Result<(), String> {
     open_site("item", &id)
 }
 
+// the notification bubble's plan notices: the plan's page (the page reads ?plan=<id>)
+#[tauri::command]
+fn open_plan(id: String) -> Result<(), String> {
+    open_site("plan", &id)
+}
+
 fn open_site(key: &str, id: &str) -> Result<(), String> {
     if id.is_empty() || id.len() > 40 || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err(format!("not a {key} id"));
@@ -467,7 +473,7 @@ fn main() {
         .manage(voice::Voice::default())   // s6: the voice toggle
         .manage(Load { sys: Mutex::new(sys), nvml: nvml_wrapper::Nvml::init().ok() })
         .manage(avatar::Pending(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![status, load, price, box_data, box_text, box_picture, box_file_text, box_open_file, open_web, open_run, open_item, hotkey::hotkey_get, hotkey::hotkey_set, voice::voice_start, voice::voice_stop, voice::voice_on, menu, avatar::avatars, avatar::drop_ask, box_packs, packs::pack_current, packs::pack_apply, auth::fb_config,
+        .invoke_handler(tauri::generate_handler![status, load, price, box_data, box_text, box_picture, box_file_text, box_open_file, open_web, open_run, open_item, open_plan, hotkey::hotkey_get, hotkey::hotkey_set, voice::voice_start, voice::voice_stop, voice::voice_on, menu, avatar::avatars, avatar::drop_ask, box_packs, packs::pack_current, packs::pack_apply, auth::fb_config,
             auth::auth_get, auth::auth_set, setup::setup_probe, setup::setup_repo, setup::setup_clone, setup::setup_env,
             setup::setup_command, setup::setup_run, setup::setup_login])
         .on_menu_event(|app, e| match e.id().as_ref() {

@@ -296,3 +296,21 @@ html,body{margin:0;background:transparent;overflow:hidden;font-family:Tahoma,Ver
 .svoice{font-size:11px;color:var(--orange);margin-top:4px;white-space:normal}
 .svoice[hidden]{display:none}
 .svoice.bad{color:var(--pink)}
+/* the notification bubble (the owner, 2026-11-30: "A: iOS banner beside hayaku"): iOS dark banner, full text scrolls */
+.ntc{position:absolute;width:320px;border-radius:18px;background:#2c2c2e;color:#fff;padding:10px 14px 8px;box-shadow:0 2px 8px #000a;
+ font:14px/1.35 -apple-system,"SF Pro Text",Tahoma,Verdana,sans-serif;cursor:pointer;animation:ntc-in .28s ease-out}
+.ntc[hidden]{display:none}
+@keyframes ntc-in{from{opacity:0;transform:scale(.85)}to{opacity:1;transform:none}}
+.nttop{display:flex;align-items:center;gap:8px}
+.ntico{flex:none;width:36px;height:36px;border-radius:9px;background:var(--orange);color:#000;font:bold 22px/34px Tahoma;text-align:center}
+.nttop b{flex:1;min-width:0;overflow-wrap:anywhere}
+.nttop span{color:#ebebf599;font-size:12px;white-space:nowrap;padding-top:1px}
+.ntc button{background:transparent;border:0;color:#ebebf599;font:16px Tahoma;line-height:1;padding:2px 6px;cursor:pointer;border-radius:8px}
+.ntc button:hover:not(:disabled){background:#48484a;color:#fff}
+.ntc button:disabled{color:#ebebf52e;cursor:default}
+.nttext{max-height:150px;overflow-y:auto;margin-top:4px;color:#ebebf5cc;font-size:13px;overflow-wrap:anywhere}
+.nttext::-webkit-scrollbar{width:8px}.nttext::-webkit-scrollbar-thumb{background:#636366;border-radius:4px}
+.nttext p,.nttext ul,.nttext ol{margin:2px 0}.nttext ul,.nttext ol{padding-left:18px}.nttext img{max-width:100%}
+.nttext pre{white-space:pre-wrap;margin:2px 0}.nttext table{border-collapse:collapse}.nttext td,.nttext th{border:1px solid #636366;padding:1px 5px}
+.ntnav{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:4px;font-size:12px;color:#ebebf599}
+.ntnav button{font-size:20px;padding:0 10px 3px}
