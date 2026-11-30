@@ -176,10 +176,12 @@ def save(store, plan_id: str, step_id: str, rid: str, version: dict, files=()) -
             ended = version["state"] in REPORTED
             # stopped, or at work again after it ended: not over any more; a receipt keeps the report's time
             end = doc.get("endedAt") if version["state"] in ENDED and doc.get("state") == "checking" else at if ended else None
-            return {**doc, "state": version["state"], "reply": version.get("reply", ""), "endedAt": end, "updatedAt": at,
+            return {**doc, "state": version["state"], "endedAt": end, "updatedAt": at,
                     "versions": [*(doc.get("versions") or []), {**version, "n": len(doc.get("versions") or []) + 1}],
                     "files": list(dict.fromkeys([*(doc.get("files") or []), *files])),
                     **({"report": version["report"]} if version.get("report") else {}),
+                    # the run's own words; a receipt, a stop or the owner's tick (by) is in versions only
+                    **({} if version.get("by") else {"reply": version.get("reply", "")}),
                     **({"minutes": _minutes(str(doc.get("startedAt") or ""), end or at)} if ended and not doc.get("spans") else {})}
 
         out = len(_change(store, f"{COLL}/{rid}", add)["versions"])

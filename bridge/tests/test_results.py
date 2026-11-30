@@ -53,7 +53,7 @@ def test_two_runs_of_one_step_keep_two_results_neither_overwrites_the_other():
     StepChecks(store, "PC", [("t", ROOT)], runner=fake(0)).start(checks(store), wait=True)
     store.update("commands/r1", {"status": "done"})
     first = copy.deepcopy(res(store, "r1"))
-    assert first["state"] == "done" and first["run"] == 1 and first["reply"] and first["report"]["tests"]
+    assert first["state"] == "done" and first["run"] == 1 and first["reply"] == "first way" and first["report"]["tests"]
     assert any(f.endswith("test_results.py") for f in first["files"]) and first["minutes"] is not None and first["endedAt"]
     a.plan_revise("p1", "S1", "stays")
     run(store, "r2", "sb")
