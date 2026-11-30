@@ -223,7 +223,8 @@ def test_a_plan_with_no_folders_runs_as_before(world):
     send(w, "r1", "DO WRITE x")
     c, = go(w, "r1")
     assert c["cwd"] == str(w.work) and "copyId" not in c and not w.base.exists() and (w.work / "same.txt").exists()
-    assert "--settings" not in json.loads((w.work / "args.json").read_text())
+    args = json.loads((w.work / "args.json").read_text())  # the headline reminder's settings only: no write block
+    assert list(json.loads(Path(args[args.index("--settings") + 1]).read_text())["hooks"]) == ["PostToolUse"]
     assert w.store.get("planResults/p1_S1_r1")["copy"] is None
 
 

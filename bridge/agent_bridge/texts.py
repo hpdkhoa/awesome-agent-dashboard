@@ -124,8 +124,9 @@ def replies_of(path: Path, item_id: str) -> list[str]:
 
 
 class Texts:
-    def __init__(self, logs: Path | None, out_dir: Path | None, local=None, store=None):
+    def __init__(self, logs: Path | None, out_dir: Path | None, local=None, store=None, pulses=None):
         self.logs, self.out_dir = logs, out_dir
+        self.pulses = pulses  # pulse.Pulses: the running runs' work hash
         self.local = local  # localsearch.LocalSearch (step i6), or None
         self.store = store  # the records' search and human copy (plan bf73af63 F1)
 
@@ -185,6 +186,10 @@ class Texts:
         if body.get("session"):
             turn = body.get("turn")
             return self.session(str(body["session"]), int(turn) if isinstance(turn, (int, float)) else None)
+        if body.get("pulse"):
+            if self.pulses is None:
+                raise ValueError("no pulse on this PC")
+            return self.pulses.answer()
         if body.get("live"):
             return self.live(str(body["live"]))
         if "search" in body or "digest" in body:  # step i6: local search and the daily digest (localsearch.py)

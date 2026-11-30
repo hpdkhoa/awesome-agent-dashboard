@@ -1050,22 +1050,18 @@ class Inbox:
         what you're doing now and next. Heavy work shows a percentage plus done/total units and an ETA"): the running
         dashboard run's headline, written by its session onto its run row. The percentage comes from done/total; the
         ETA is a clock time from the minutes the session gives."""
-        now = " ".join(str(now or "").split())[:200]
-        if not now:
-            raise ValueError("headline needs now: what you are doing now")
-        if (done is None) != (total is None):
-            raise ValueError("give done and total together, or neither")
-        if total is not None and (total <= 0 or done < 0 or done > total):
-            raise ValueError("done and total: 0 <= done <= total, total > 0")
+        from .pulse import KEEP_PRINTS, fingerprint, headline_of
+
+        h = headline_of({"now": now, "next": next_, "done": done, "total": total, "eta_minutes": eta_minutes},
+                        datetime.now(timezone.utc).timestamp())
         run = self.running_command()
         if not run:
             raise ValueError("No dashboard run is going in this session: the headline shows on a run row only.")
-        at = datetime.now(timezone.utc)
-        h = {"now": redact(now, 200), "next": redact(" ".join(str(next_ or "").split())[:200], 200), "at": now_iso()}
-        if total is not None:
-            h.update(done=int(done), total=int(total), pct=round(100 * done / total))
-        if eta_minutes is not None and eta_minutes >= 0:
-            h["eta"] = (at + timedelta(minutes=float(eta_minutes))).isoformat(timespec="seconds").replace("+00:00", "Z")
+        old = run.get("headline") or {}
+        mark = fingerprint(now, next_, done, total)
+        if mark in (old.get("prints") or []):
+            return {"run": run["id"], **old}  # the bridge took this call when it was sent (pulse.py): its time stays
+        h["prints"] = [*(old.get("prints") or []), mark][-KEEP_PRINTS:]
         self.store.update(f"commands/{run['id']}", {"headline": h})
         return {"run": run["id"], **h}
 
@@ -1897,7 +1893,7 @@ def server(slog=None):
             "plan_version(phase=..., order=the owner's words), a plain version. In explore, list the harness with plan_version(harness=[...]): the tools and "
             "context each step needs and each step's check; the owner approves every item on the page. While a "
             "dashboard run works, keep its headline current with headline (now, next; done/total and ETA for heavy "
-            "work): at the start and at least every 5 minutes."
+            "work): at the start and at least every 5 minutes, alone in its message and before a long command."
         ),
     )
 
@@ -2276,7 +2272,8 @@ def server(slog=None):
         """While a dashboard run works in this session: set its headline on the owner's Runs tab. Call it when the run
         starts and again at least every 5 minutes, and when the work moves on. now: what you are doing now; next: what
         comes next. Heavy work also gives done and total (units: files, tests, steps; the page shows done/total and %)
-        and eta_minutes (minutes left; the page shows the clock time). A headline older than 5 minutes shows as stale."""
+        and eta_minutes (minutes left; the page shows the clock time). Send it alone in its message, before a long
+        command: calls in one message run in order, so a headline sent after a command waits for it."""
         try:
             h = await asyncio.to_thread(inbox.headline, now, next, done, total, eta_minutes)
         except ValueError as e:

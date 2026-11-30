@@ -12,6 +12,7 @@ import { LiveText, PcText } from "./FileView";
 import { MoreMenu } from "./MoreMenu";
 import { Section } from "./Section";
 import { dt, tm, ago } from "./fmt";
+import { pulseSay, span, usePulse } from "./pulse";
 
 const LIVE = new Set(["new", "waiting", "running", "stopping"]);
 
@@ -650,27 +651,29 @@ function KbLine({ r }: { r: Run }) {
 
 // F2 session headline (plan bf73af63; the source rule, rules-review.md section 15: "Update the headline at least every 5
 // minutes: what you're doing now and next. Heavy work shows a percentage plus done/total units and an ETA"). The session
-// writes it with the inbox tool headline; older than 5 minutes on a running run it shows as stale.
-const STALE_MS = 5 * 60 * 1000;
+// writes it with the inbox tool headline. Under it, while the run goes, its work pulse (pulse.ts): the hash that moves with
+// the work, and the running command with its time (the owner, 2026-12-01: "I don't want the stale or idle").
 function Headline({ r }: { r: Run }) {
-  const [t, setT] = useState(Date.now());
-  useEffect(() => {
-    if (r.status !== "running") return;
-    const i = setInterval(() => setT(Date.now()), 15000);
-    return () => clearInterval(i);
-  }, [r.status]);
+  const on = r.status === "running" && r.action !== "search" && r.action !== "local";
+  const { got, now } = usePulse(r.id, on);
   const h = r.headline;
-  if (!h) return <span className="headline stale" data-headline="none">no headline yet</span>;
-  const age = t - Date.parse(h.at);
-  const stale = r.status === "running" && age > STALE_MS;
   const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const pc = got?.answer ? Date.parse(got.answer.now) + (now - got.at) : now; // the PC's clock: it stamped the headline
+  const p = on ? pulseSay(got, now) : null;
   return (
-    <span className={stale ? "headline stale" : "headline"} data-headline={stale ? "stale" : "fresh"}>
-      <b>Now</b> {h.now}{h.next && <> · <b>Next</b> {h.next}</>}
-      {h.total != null && <> · {h.done}/{h.total} ({h.pct}%)<progress max={h.total} value={h.done} /></>}
-      {h.eta && <> · ETA {clock(h.eta)}</>}
-      <span className="muted"> · {Math.max(0, Math.round(age / 60000))} min ago{stale ? " (stale: over 5 min)" : ""}</span>
-    </span>
+    <>
+      <span className="headline" data-headline={h ? "set" : "none"}>
+        {h ? (
+          <>
+            <b>Now</b> {h.now}{h.next && <> · <b>Next</b> {h.next}</>}
+            {h.total != null && <> · {h.done}/{h.total} ({h.pct}%)<progress max={h.total} value={h.done} /></>}
+            {h.eta && <> · ETA {clock(h.eta)}</>}
+            <span className="muted"> · said {on ? `${span((pc - Date.parse(h.at)) / 1000)} ago` : `at ${clock(h.at)}`}</span>
+          </>
+        ) : "no headline yet"}
+      </span>
+      {p && <span className={"headline pulse " + p.tone} data-pulse={p.tone}>{p.text}</span>}
+    </>
   );
 }
 

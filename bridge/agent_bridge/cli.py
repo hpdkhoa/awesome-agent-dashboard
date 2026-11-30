@@ -286,8 +286,13 @@ def main(argv: list[str] | None = None) -> None:
             files.add_root(copies_dir())  # the runs' folder copies: their reports' files open on the page
             if runs is not None:  # step i4: a folder added on the page is served at once
                 runs.on_roots.append(lambda roots: [files.add_root(r) for _, r in roots])
+            from .pulse import Pulses
+
+            pulses = Pulses(store, cfg.machine, data_dir() / "runs",
+                            mine=lambda c: c.get("machine") in {cfg.machine, *(runs.former if runs is not None else ())})
+            pulses.start()
             serve(files,
-                  list(cfg.site_origins), cfg.files_port, Texts(cfg.logs, data_dir() / "runs", local, store), health=health,
+                  list(cfg.site_origins), cfg.files_port, Texts(cfg.logs, data_dir() / "runs", local, store, pulses), health=health,
                   data=_data_api(store) if is_local(store) else None,
                   packs=_packs(store) if is_local(store) else None)
             store.put_many({"meta/files": {"url": cfg.files_url}})

@@ -60,6 +60,7 @@ import time
 from datetime import datetime, timedelta, timezone
 import signal
 import subprocess
+import sys
 import threading
 import uuid
 from pathlib import Path
@@ -79,7 +80,7 @@ from .evidence import Evidence
 from .glance import Glance
 from .boardformat import board_gaps, update_block
 from .planfrom import NO_EDITS, mark_quotes, note_command, plan_prompt, scoped, system_args
-from . import results
+from . import pulse, results
 from .copies import Copies
 from .puts import PutError, Puts
 from .endguard import is_step_run
@@ -1002,7 +1003,11 @@ class Runs:
         extra = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == "nt"
                  else {"start_new_session": True})
         try:
-            cmd = [*cmd, *self.copies.guard_args(cwd, str((self.store.get(f"commands/{cid}") or {}).get("copyId") or ""))]
+            row = self.store.get(f"commands/{cid}") or {}
+            args = self.copies.guard_args(cwd, str(row.get("copyId") or ""))
+            if row.get("action") in pulse.ACTIONS and cmd[0] == self.claude:
+                args = pulse.with_hook(args, self.out_dir, cid, sys.executable)  # the headline reminder (2026-12-01)
+            cmd = [*cmd, *args]
         except OSError as e:  # a copy with no write block starts no session
             self.store.update(f"commands/{cid}", {"status": "failed", "error": f"The run could not start: {e}"[:300], "finishedAt": now_iso()})
             raise SpawnFailed(f"{cid}: could not start: {e}") from e

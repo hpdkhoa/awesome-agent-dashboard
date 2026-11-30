@@ -287,7 +287,8 @@ span[data-state], b[data-state], p[data-state], .board-feat[data-state] .board-k
 /* F2 session headline on a run row */
 .run-head .headline { display: block; flex-basis: 100%; font-size: 0.8rem; font-weight: normal; margin-top: 0.15rem; white-space: normal; overflow-wrap: anywhere; }
 .run-head .headline progress { width: 4rem; height: 0.5rem; margin-left: 0.3rem; vertical-align: middle; }
-.run-head .headline.stale { color: var(--wait-fg); }
+.run-head .pulse.work { color: var(--live); }
+.run-head .pulse.you, .run-head .pulse.warn { color: var(--wait-fg); }
 .run-head .end-guard { display: block; flex-basis: 100%; font-size: 0.8rem; font-weight: bold; margin-top: 0.15rem; white-space: normal; overflow-wrap: anywhere; color: var(--wait-fg); }
 .sec-title:has(.headline) { white-space: normal; }
 
