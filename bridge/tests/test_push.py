@@ -35,6 +35,26 @@ def test_a_failing_push_never_raises():
     assert Pusher(FakeStore(), "mailto:x", send).notify("t", "b") == 0  # nobody subscribed
 
 
+def test_every_notice_is_kept_in_full_for_hayaku_with_or_without_a_phone():
+    store = FakeStore()
+    Pusher(store, "mailto:x", lambda s, d: 201).notify("Check failed: step s1", "cut", "/?plan=p1", "plan-p1-s1", "long " * 200)
+    (path, n), = [(k, v) for k, v in store.docs.items() if k.startswith("notices/")]
+    assert path == f"notices/{n['id']}" and n["title"] == "Check failed: step s1" and n["url"] == "/?plan=p1"
+    assert n["text"] == ("long " * 200).strip() and n["at"].endswith("+00:00")
+
+
+def test_a_notice_that_cannot_be_kept_never_stops_the_push():
+    class Broken(FakeStore):
+        def put_many(self, docs):
+            if any(k.startswith("notices/") for k in docs):
+                raise OSError("locked")
+            return super().put_many(docs)
+
+    store = Broken()
+    subscribed(store, "phone")
+    assert Pusher(store, "mailto:x", lambda s, d: 201).notify("t", "b") == 1
+
+
 def test_finished_runs_notify_with_their_first_line(tmp_path, monkeypatch):
     store, runs, work = setup(tmp_path, monkeypatch)
     got = []

@@ -11,7 +11,7 @@ class Push:
     def __init__(self):
         self.sent = []
 
-    def notify(self, title, body, url="/", tag=""):
+    def notify(self, title, body, url="/", tag="", full=""):
         self.sent.append((title, body))
         return 1
 
