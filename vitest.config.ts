@@ -1,4 +1,7 @@
 import { defineConfig } from "vitest/config";
+import { useTempDir } from "./scripts/temp-dir.mjs";
+
+useTempDir(); // TEMP_DIR (.env): the tests' temp files go there
 
 // Tests run in Node against the Firestore emulator (npm test starts it).
 export default defineConfig({
