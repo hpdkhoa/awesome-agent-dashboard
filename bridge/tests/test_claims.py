@@ -10,7 +10,12 @@ from test_runs import cmd, setup
 
 
 class Control(FakeStore):
-    """The control plane every box shares (Firestore), with its atomic create."""
+    """The control plane every box shares (Firestore), with its atomic create and counter."""
+
+    def bump(self, path, least=0):
+        n = max(int((self.docs.get(path) or {}).get("n") or 0), least) + 1
+        self.put_many({path: {"n": n}})
+        return n
 
     def create(self, path, fields):
         if path in self.docs:

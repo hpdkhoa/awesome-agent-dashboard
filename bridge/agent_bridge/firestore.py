@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import threading
+import time
 import urllib.parse
 
 from .auth import Session
@@ -79,7 +80,8 @@ def _collection(url: str, body) -> str:
         except (KeyError, IndexError, TypeError):
             return "query"
     if url.endswith(":commit"):
-        names = {w.get("update", {}).get("name", w.get("delete", "")).split("/documents/")[-1].split("/")[0]
+        names = {(w.get("update", {}).get("name") or w.get("transform", {}).get("document") or w.get("delete", ""))
+                 .split("/documents/")[-1].split("/")[0]
                  for w in (body or {}).get("writes") or []}
         return "+".join(sorted(n for n in names if n)) or "commit"
     return url.split("/documents/")[-1].split("?")[0].split("/")[0] or "doc"
@@ -196,6 +198,22 @@ class Firestore:
 
     def delete(self, path: str) -> None:
         self._call(f"{self.base}:commit", {"writes": [{"delete": f"{self.root}/{path}"}]})
+
+    def bump(self, path: str, least: int = 0) -> int:
+        """The next number of a counter document's n, never given twice, always over `least`: both writes are one atomic
+        commit, so two boxes asking at once get two numbers (claims.py)."""
+        name = f"{self.root}/{path}"
+        w = [{"transform": {"document": name, "fieldTransforms": [{"fieldPath": "n", t: {"integerValue": str(int(v))}}]}}
+             for t, v in (("maximum", least), ("increment", 1))]
+        for wait in (0.1, 0.3, 1, 0):  # asked by another box at the same moment: asked again
+            try:
+                got = self._call(f"{self.base}:commit", {"writes": w})
+                break
+            except SystemExit as e:
+                if not wait or not any(code in str(e) for code in ("(409)", "ABORTED")):
+                    raise
+                time.sleep(wait)
+        return int(got["writeResults"][-1]["transformResults"][0]["integerValue"])
 
     def create(self, path: str, fields: dict) -> bool:
         """Writes one document only when it does not exist yet, in one atomic commit (precondition exists=false): two

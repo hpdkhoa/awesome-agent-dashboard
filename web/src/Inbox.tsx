@@ -88,6 +88,7 @@ export function InboxList({ items, picked, onPick }: { items: InboxItem[]; picke
               )}</div>
             <div className="muted small">
               {KIND[i.kind]} · {i.workType} · {ago(i.editedAt ?? i.createdAt)} · {i.withdrawn ? "withdrawn by the session" : statusText(i)}
+              {i.stepId && i.run && <span className="tag" data-item-run={i.run}>{i.stepId} run {i.run}</span>}
               {(i.version ?? 1) > 1 && <span className="tag" data-edited>edited v{i.version}</span>}
             </div>
           </div>
@@ -519,6 +520,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
       {phone && questions}
       <p className="meta">
         {KIND[item.kind]} · {item.workType} · {item.machine} · {ago(item.createdAt)} · {item.withdrawn ? "withdrawn by the session" : statusText(item)}
+        {item.stepId && item.run && <span data-item-run={item.run}> · step {item.stepId} run {item.run}</span>}
         {(item.version ?? 1) > 1 && item.editedAt && <> · edited v{item.version} {ago(item.editedAt)}</>}
         <br />
         from session: {session?.title ?? item.sessionId}

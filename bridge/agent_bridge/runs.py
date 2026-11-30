@@ -978,7 +978,8 @@ class Runs:
         run never started. A spawn that still fails marks its row failed and raises SpawnFailed, which step() catches
         for that one command, so one bad run never stalls the watch loop (it retried every 6 s, every other run waited)."""
         try:  # plan 765e20f1 s1: a Run step message opens its run's own result
-            results.run_started(self.store, self.store.get(f"commands/{cid}") or {}, self.machine)
+            results.run_started(self.store, self.store.get(f"commands/{cid}") or {}, self.machine,
+                                self.claims.next_run if self.claims is not None else None)
         except (Exception, SystemExit) as e:  # a result that is not opened never stops a run; its first report opens it
             print(f"result not opened for run {cid}: {redact(str(e), 200)}", flush=True)
         env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}

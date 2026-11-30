@@ -28,6 +28,9 @@ box. A paused run (usage limit) keeps its claim: it goes on later.
 
 claims/<key> = boxClaims/<key> = {key, kind "step" | "folder", planId, stepId, folder, machine, sessionId, runId, by
 "run" | "session", at}.
+
+Beside the claims, runNumbers/<plan>~<step> = {n}: the newest run number of a step over every box (the owner,
+2026-11-30: "Share through claims."), so two boxes with their own databases never number two runs of a step the same.
 """
 from __future__ import annotations
 
@@ -129,6 +132,10 @@ class Claims:
                 self.release(c["key"])
                 out.append(c["key"])
         return out
+
+    def next_run(self, plan_id: str, step_id: str, least: int = 0) -> int:
+        """The next run number of a step, over every box (results.py); always over `least`, this database's newest."""
+        return self.fs.bump(f"runNumbers/{plan_id}~{step_id}", least)
 
     def mine(self) -> list[dict]:
         return self.local.where(LOCAL, "machine", self.machine)

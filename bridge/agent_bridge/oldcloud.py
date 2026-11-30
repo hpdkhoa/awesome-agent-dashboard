@@ -16,7 +16,7 @@ COLLECTIONS = ["avatarPacks", "boardSeen", "commands", "coordinator", "inbox", "
                "planChains", "planChecks", "planEvidence", "planGenerated", "planGlance", "planHarness", "planPicks",
                "planRevises", "planRounds", "planSteps", "planVersions", "plans", "pushSubs", "records", "sessions",
                "usage", "workTypes"]
-STAYS = {"moneyEntries", "fxRates", "goldPrices", "bridges", "claims"}
+STAYS = {"moneyEntries", "fxRates", "goldPrices", "bridges", "claims", "runNumbers"}
 KEEP_DOCS = {"meta/owner"}
 PAGE = 300
 

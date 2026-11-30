@@ -3,8 +3,10 @@ multiple result"; "Claim per run.").
 
 planResults/<plan>_<step>_<run>: {id, planId, stepId, run (its number on the step, from 1), runId, machine, sessionId,
 from (the results it started from), state, report, reply, startedAt, endedAt, minutes, files, versions}. Its id holds its
-run, so two runs of one step, on one box or on two, never write over each other. The number comes from one counter in
-the database (LocalStore.bump), so two boxes on one database never share it. Every write is made only when nobody wrote
+run, so two runs of one step, on one box or on two, never write over each other. The number comes from one
+counter beside the claims on Firestore (the owner, 2026-11-30: "Share through claims."; claims.py next_run), so two boxes
+never share it, also with their own databases; with no control plane it comes from the database's own counter
+(LocalStore.bump), never shared by the boxes on that database. Every write is made only when nobody wrote
 in between (LocalStore.swap).
 
 planSteps/<plan>_<step> is the state of the chosen result (resultId names it): its readers (chain, receipts, evidence,
@@ -44,7 +46,7 @@ def root_run(store, run_id: str) -> str:
 
 
 def of_step(store, plan_id: str, step_id: str) -> list[dict]:
-    """The step's results, by run number (by start time for equal numbers, from two databases)."""
+    """The step's results, by run number (by start time for equal numbers: two databases while the claims were off)."""
     rows = [r for r in store.where(COLL, "planId", plan_id) if r.get("stepId") == step_id]
     return sorted(rows, key=lambda r: (int(r.get("run") or 0), str(r.get("startedAt") or ""), r["id"]))
 
@@ -83,8 +85,14 @@ def started_from(store, plan_id: str, step_id: str) -> list[str]:
     return [r for r in (step_doc(store, plan_id, s).get("resultId") for s in before) if r]
 
 
-def _number(store, plan_id: str, step_id: str) -> int:
+def _number(store, plan_id: str, step_id: str, share=None) -> int:
+    """share: the claims' next_run (plan, step, least) -> n; None, or the control plane does not answer: the database's."""
     least = max([int(r.get("run") or 0) for r in of_step(store, plan_id, step_id)] or [0])
+    if share is not None:
+        try:
+            return share(plan_id, step_id, least)
+        except (Exception, SystemExit) as e:  # Firestore refused or is not reached: the run still gets its result
+            print(f"run number of {step_id} not shared: {str(e).splitlines()[0][:160] if str(e) else type(e).__name__}", flush=True)
     if hasattr(store, "bump"):
         try:
             return store.bump(f"run:{plan_id}:{step_id}", least)
@@ -93,14 +101,15 @@ def _number(store, plan_id: str, step_id: str) -> int:
     return least + 1
 
 
-def ensure(store, plan_id: str, step_id: str, run_id: str, machine: str = "", session_id: str = "", at: str = "") -> dict:
+def ensure(store, plan_id: str, step_id: str, run_id: str, machine: str = "", session_id: str = "", at: str = "",
+           share=None) -> dict:
     """The run's result, made when it is not there yet (state "": started, nothing reported)."""
     rid = result_id(plan_id, step_id, run_id)
     old = store.get(f"{COLL}/{rid}")
     if old:
         return old
     cmd = store.get(f"commands/{run_id}") or {}
-    r = {"id": rid, "planId": plan_id, "stepId": step_id, "run": _number(store, plan_id, step_id), "runId": run_id,
+    r = {"id": rid, "planId": plan_id, "stepId": step_id, "run": _number(store, plan_id, step_id, share), "runId": run_id,
          "machine": machine, "sessionId": session_id, "from": list(cmd.get("fromResults") or started_from(store, plan_id, step_id)),
          "state": "", "reply": "", "report": None, "startedAt": at or now_iso(), "endedAt": None, "minutes": None,
          "files": [], "versions": [], "updatedAt": now_iso()}
@@ -108,17 +117,24 @@ def ensure(store, plan_id: str, step_id: str, run_id: str, machine: str = "", se
     return _change(store, f"{COLL}/{rid}", lambda doc: None if doc else r) or store.get(f"{COLL}/{rid}") or r
 
 
-def for_report(store, plan_id: str, step_id: str, state: str, machine: str, session_id: str, command: dict | None) -> dict:
-    """The result a step report belongs to (the rule is in the module's text)."""
+def own_run(c: dict, plan_id: str, step_id: str) -> bool:
     from .endguard import is_step_run
 
+    return bool(c.get("id") and is_step_run(c) and c.get("planId") == plan_id and c.get("stepId") == step_id)
+
+
+def current(store, plan_id: str, step_id: str, session_id: str, command: dict | None) -> dict:
+    """The result this session works on (the rule is in the module's text), read only; {} when there is none."""
     c = command or {}
-    if c.get("id") and is_step_run(c) and c.get("planId") == plan_id and c.get("stepId") == step_id:
-        r = ensure(store, plan_id, step_id, root_run(store, c["id"]), machine, session_id, c.get("startedAt") or "")
-        if session_id and r.get("sessionId") != session_id:  # a fresh session with a handoff took the run
-            store.update(f"{COLL}/{r['id']}", {"sessionId": session_id})
-            r = {**r, "sessionId": session_id}
-        return r
+    if own_run(c, plan_id, step_id):
+        rid = result_id(plan_id, step_id, root_run(store, c["id"]))
+        return store.get(f"{COLL}/{rid}") or {"id": rid}
+    return _outside(store, plan_id, step_id, session_id, c) or store.get(
+        f"{COLL}/{step_doc(store, plan_id, step_id).get('resultId') or '-'}") or {}
+
+
+def _outside(store, plan_id: str, step_id: str, session_id: str, c: dict) -> dict | None:
+    """Outside a Run step message: the result the answered review names, else the session's newest of the step."""
     rows = of_step(store, plan_id, step_id)
     by_id = {r["id"]: r for r in rows}
     cur = None
@@ -126,10 +142,27 @@ def for_report(store, plan_id: str, step_id: str, state: str, machine: str, sess
         cur = cur or (by_id.get(str((store.get(f"inbox/{i}") or {}).get("resultId") or "")) if i else None)
     if cur is None and session_id and session_id != "unknown":
         cur = next((r for r in reversed(rows) if r.get("sessionId") == session_id), None)
+    return cur
+
+
+def for_report(store, plan_id: str, step_id: str, state: str, machine: str, session_id: str, command: dict | None,
+               share=None) -> dict:
+    """The result a step report belongs to (the rule is in the module's text)."""
+    c = command or {}
+    if own_run(c, plan_id, step_id):
+        r = ensure(store, plan_id, step_id, root_run(store, c["id"]), machine, session_id, c.get("startedAt") or "", share)
+        if session_id and r.get("sessionId") != session_id:  # a fresh session with a handoff took the run
+            store.update(f"{COLL}/{r['id']}", {"sessionId": session_id})
+            r = {**r, "sessionId": session_id}
+        return r
+    cur = _outside(store, plan_id, step_id, session_id, c)
+    rows = of_step(store, plan_id, step_id)
     if cur is None and state != "now":
-        cur = by_id.get(str(step_doc(store, plan_id, step_id).get("resultId") or ""))
+        shown = step_doc(store, plan_id, step_id).get("resultId")
+        cur = next((r for r in rows if r["id"] == shown), None)
     if cur is None or (state == "now" and cur.get("state") in ENDED):
-        return ensure(store, plan_id, step_id, c.get("id") or f"{session_id[:8] or 'session'}-{len(rows) + 1}", machine, session_id)
+        return ensure(store, plan_id, step_id, c.get("id") or f"{session_id[:8] or 'session'}-{len(rows) + 1}", machine, session_id,
+                      share=share)
     return cur
 
 
@@ -208,12 +241,12 @@ def add_files(store, rid: str, files) -> None:
         _change(store, f"{COLL}/{rid}", lambda r: {**r, "files": list(dict.fromkeys([*(r.get("files") or []), *files]))})
 
 
-def run_started(store, c: dict, machine: str) -> None:
+def run_started(store, c: dict, machine: str, share=None) -> None:
     """A Run step message starts: its result opens, so a run that never reports has one too."""
     from .endguard import is_step_run
 
     if is_step_run(c):
-        ensure(store, c["planId"], str(c["stepId"]), root_run(store, c["id"]), machine, c.get("sessionId") or "")
+        ensure(store, c["planId"], str(c["stepId"]), root_run(store, c["id"]), machine, c.get("sessionId") or "", share=share)
 
 
 def run_ended(store, c: dict) -> None:

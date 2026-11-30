@@ -896,6 +896,7 @@ class Inbox:
         # a push.Pusher: tells the owner's phone about each question, suggestion, result and plan version (the owner's
         # choice, 2026-11-01, "do #1 and #2"); approvals push from inbox_approve with the call in the body
         self.push = push
+        self.next_run = None  # the claims' next run number of a step (claims.py), set by the server
         self.last_result: dict | None = None  # the result the last step report went to (results.py)
         self.beats = 0  # the heartbeat is made once; after that it is only updated, so a deleted one stays deleted
         # the items an inbox_ask / inbox_wait of this session polls right now, written with each beat as waitingOn: the
@@ -1227,7 +1228,8 @@ class Inbox:
         from . import results
         from .filelinks import file_refs
         sv = int(steps[step_id].get("v") or 1)
-        mine = results.for_report(self.store, plan_id, step_id, state, self.machine, self.session_id, self.running_command())
+        mine = results.for_report(self.store, plan_id, step_id, state, self.machine, self.session_id, self.running_command(),
+                                  self.next_run)
         rid, cwd = mine["id"], plan.get("cwd", "") or self.cwd
         named = [os.path.normpath(f if os.path.isabs(f) else os.path.join(cwd, f))
                  for f in [*(evidence or []), *file_refs(reply + "\n" + report_text(rep))] if str(f).strip()]
@@ -1424,8 +1426,9 @@ class Inbox:
                report: bool = False, result_report: dict | None = None,
                written: list[dict] | None = None, new: bool = False) -> tuple[str, int]:
         """F12, one result per item, later ones edit it (plan bf73af63; the owner's picks 2026-11-19 "Start F12, build
-        now", "Same plan step"). The item is the plan step: a result on a step edits that step's newest result (any
-        session, so a handoff keeps one card); a result with no step edits edit_of when given, else the parent review of
+        now", "Same plan step"). The item is the run of a plan step (the owner, 2026-11-30, plan 765e20f1: "One card per
+        run."): a result on a step edits its own run's card (any session, so a handoff keeps one card; a run sent again
+        or continued is the same run), and the step's newest card when the step has no run's result; a result with no step edits edit_of when given, else the parent review of
         the answers this session works on, else it is a new card.
         The edit keeps the earlier title, text, files, status and answer as a version, opens the card again for review
         and pushes it as edited. plan_id / step_id default to the dashboard run's step. Returns (item id, version).
@@ -1458,7 +1461,12 @@ class Inbox:
             step_id = step_id or (str(c.get("stepId") or "") if c.get("planId") == plan_id else "")
         if step_id and not plan_id:
             raise ValueError("step needs its plan: this session has no dashboard run on a plan step; give plan_id.")
-        old = None
+        old, rid, run_no = None, "", 0
+        if plan_id and step_id and not edit_of and not new:
+            from . import results
+            mine = (self.store.get(f"{results.COLL}/{extra['resultId']}") if (extra or {}).get("resultId") else None) or \
+                results.current(self.store, plan_id, step_id, self.session_id, self.running_command())
+            rid, run_no = str(mine.get("id") or ""), int(mine.get("run") or 0)
         if edit_of:
             old = self.store.get(f"inbox/{edit_of}")
             if not old or old.get("kind") != "result":
@@ -1466,8 +1474,14 @@ class Inbox:
         elif plan_id and step_id and not new:
             same = [i for i in self.store.where("inbox", "planId", plan_id)
                     if i.get("kind") == "result" and i.get("stepId") == step_id]
+            if rid:
+                # outside a Run step, the card this session posted before its first report opened the result is the same work
+                early = [i for i in same if not i.get("resultId") and i.get("sessionId") == self.session_id
+                         and i.get("status") == "open" and not results.own_run(c, plan_id, step_id)]
+                same = [i for i in same if i.get("resultId") == rid] or early
             old = max(same, key=lambda i: i.get("editedAt") or i.get("createdAt", ""), default=None)
-        ex = {**(extra or {}), **({"planId": plan_id} if plan_id else {}), **({"stepId": step_id} if step_id else {})}
+        ex = {**(extra or {}), **({"planId": plan_id} if plan_id else {}), **({"stepId": step_id} if step_id else {}),
+              **({"resultId": rid} if rid else {}), **({"run": run_no} if run_no else {})}
         # per file lines on the result card (the owner, 2026-11-27: "at least show me a short summarize what is changed
         # in the files and what need to review so I can check via the file link"; pick "A: per file lines")
         ch = clean_changes(changes)
@@ -1486,11 +1500,9 @@ class Inbox:
                 except ValueError:
                     secs = None
             ex["report"] = {**rr, "runId": str(run.get("id") or ""), "startedAt": started, "seconds": secs, "at": at}
-        if plan_id and step_id and files:
+        if files and (rid or (old or {}).get("resultId")):
             from . import results
-            run = self.running_command() or {}
-            mine = results.result_id(plan_id, step_id, results.root_run(self.store, run["id"])) if run.get("stepId") == step_id else ex.get("resultId", "")
-            results.add_files(self.store, mine, [f for f in files if os.path.isfile(f)])
+            results.add_files(self.store, rid or old["resultId"], [f for f in files if os.path.isfile(f)])
         if not old:
             return self.post("result", title, text, files=files, extra=ex), 1
         if report and old.get("changes"):
@@ -2020,6 +2032,8 @@ def server(slog=None):
             claims_box.append(Claims(control, store, cfg.machine, former=load_names(data_dir())))
         return claims_box[0]
 
+    inbox.next_run = lambda plan_id, step_id, least: claims().next_run(plan_id, step_id, least)
+
     @mcp.tool()
     async def claim(step: str = "", folder: str = "", release: bool = False) -> str:
         """Claim your run of a step of your plan, or a folder, for this box before you work on it (F8, rules-review:
@@ -2402,8 +2416,8 @@ def server(slog=None):
         result with inbox_ask(review=<this result id>); a question is never repeated in the report. Every path in
         files needs its row (the owner, 2026-11-27: "show me a short summarize what is changed in the files and what
         need to review so I can check via the file link").
-        One result per item (F12): a result on a plan step (step, default: this dashboard run's step) edits that step's
-        result, which keeps the earlier text as a version and opens again for review. No step: edit_of=<result id>
+        One result per item (F12): a result on a plan step (step, default: this dashboard run's step) edits its own run's
+        card (one card per run of a step), which keeps the earlier text as a version and opens again for review. No step: edit_of=<result id>
         edits that result. Neither, after the owner answered a review: that review (its parent) is updated, never a
         second one; new=true only for separate work that needs its own card."""
         if not report:

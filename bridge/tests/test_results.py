@@ -123,8 +123,7 @@ def test_each_result_waiting_for_the_owner_has_its_own_gate_question():
     act(store, {**g1, "answer": {"choice": CHECKED, "text": ""}}, "PC")
     assert res(store, "r1")["state"] == "done" and res(store, "r2")["state"] == "checking"
     assert store.get("planSteps/p1_S1")["state"] == "checking"
-    card = next(i for i in store.where("inbox", "kind", "result"))
-    assert card["resultId"] == rid("r2")  # the step's card shows the newest report
+    card = next(i for i in store.where("inbox", "kind", "result") if i["resultId"] == rid("r2"))  # each run has its own card
     line, settled = cancel_step(store, card)
     assert settled and res(store, "r2")["state"] == "failed" and res(store, "r1")["state"] == "done"
     assert store.get("planSteps/p1_S1")["state"] == "failed" and open_gate(store, "p1", "S1") is None
@@ -394,3 +393,88 @@ def test_a_run_number_is_never_given_twice(tmp_path):
     assert sorted(got) == list(range(1, 81))
     with pytest.raises(ValueError):
         DataApi(host).answer({"op": "bump", "key": "other"})
+
+
+def cards(store):
+    return sorted((d for p, d in store.docs.items() if p.startswith("inbox/") and d.get("kind") == "result"),
+                  key=lambda d: int(d.get("run") or 0))
+
+
+def test_one_inbox_card_per_run_of_a_step():
+    store = FakeStore()
+    setup(store)
+    old, _ = box(store, "s0").result("old report", "made before results", plan_id="p1", step_id="S1")
+    run(store, "r1", "sa")
+    a = box(store, "sa")
+    a.step_update("p1", "S1", "failed", "first way")
+    run(store, "r2", "sb")
+    b = box(store, "sb")
+    b.step_update("p1", "S1", "failed", "second way")
+    one = copy.deepcopy(cards(store)[1])
+    assert [(c.get("run"), c.get("resultId")) for c in cards(store)] == [(None, None), (1, rid("r1")), (2, rid("r2"))]
+    assert store.get(f"inbox/{old}")["text"] == "made before results" and one["text"] == "first way"
+    # the run's own result edits its own card only; a handoff's new session in the same run keeps the card
+    store.update("commands/r2", {"sessionId": "sc"})
+    i, n = box(store, "sc").result("the work", "run 2 work", plan_id="p1", step_id="S1")
+    assert i == cards(store)[2]["id"] and n == 2 and cards(store)[1] == one and len(cards(store)) == 3
+    # run 1 sent again (its inbox server was lost) is still run 1
+    store.update("commands/r1", {"status": "failed"})
+    run(store, "r1b", "sa", continueOf="r1")
+    i, n = box(store, "sa").result("again", "run 1 again", plan_id="p1", step_id="S1")
+    assert i == one["id"] and n == 2 and len(cards(store)) == 3
+
+
+def test_an_answered_card_is_edited_by_the_run_of_its_answer():
+    store = FakeStore()
+    setup(store)
+    for cid, sid in (("r1", "sa"), ("r2", "sb")):
+        run(store, cid, sid)
+        box(store, sid).step_update("p1", "S1", "failed", cid)
+        store.update(f"commands/{cid}", {"status": "done"})
+    first = cards(store)[0]["id"]
+    store.put_many({"commands/ans": {"id": "ans", "action": "message", "machine": "PC", "sessionId": "sa", "planId": "p1",
+                                     "status": "running", "createdAt": NOW, "startedAt": NOW, "answerStep": "S1",
+                                     "inboxIds": [first], "parentIds": [first]}})
+    i, n = box(store, "sa").result("answered", "after your note", plan_id="p1", step_id="S1")
+    assert (i, n) == (first, 2) and len(cards(store)) == 2 and cards(store)[0]["run"] == 1
+
+
+def test_two_databases_never_give_the_same_run_number():
+    control, a, b = Control(), FakeStore(), FakeStore()
+    for k in range(3):
+        for store, m in ((a, "PC"), (b, "BOX-B")):
+            setup(store) if k == 0 else None
+            run(store, f"{m}{k}", m)
+            ib = box(store, m, m)
+            ib.next_run = Claims(control, store, m).next_run
+            ib.step_update("p1", "S1", "failed", m)
+            store.update(f"commands/{m}{k}", {"status": "done"})
+    nums = [d["run"] for s in (a, b) for p, d in s.docs.items() if p.startswith("planResults/")]
+    assert sorted(nums) == [1, 2, 3, 4, 5, 6] and control.get("runNumbers/p1~S1") == {"n": 6}
+
+
+def test_a_database_with_older_runs_is_counted_on_and_no_control_plane_stops_no_run():
+    control, store = Control(), FakeStore()
+    setup(store)
+    store.put_many({f"planResults/{rid('old')}": {"id": rid("old"), "planId": "p1", "stepId": "S1", "run": 7}})
+    results.run_started(store, {"id": "r1", "action": "message", "planId": "p1", "stepId": "S1"}, "PC",
+                        Claims(control, store, "PC").next_run)
+    assert res(store, "r1")["run"] == 8
+
+    def down(*a):
+        raise SystemExit("Firestore refused (503)")
+    results.run_started(store, {"id": "r2", "action": "message", "planId": "p1", "stepId": "S1"}, "PC", down)
+    assert res(store, "r2")["run"] == 9
+    results.run_started(store, {"id": "r3", "action": "message", "planId": "p1", "stepId": "S1"}, "PC",
+                        Claims(control, store, "PC").next_run)
+    assert res(store, "r3")["run"] == 10
+
+
+def test_the_bridge_numbers_a_run_through_its_claims(tmp_path, monkeypatch):
+    store, runs, work = runs_setup(tmp_path, monkeypatch)
+    control = Control()
+    control.put_many({"runNumbers/p1~F8": {"n": 4}})  # another box ran it 4 times
+    runs.claims = Claims(control, store, "PC")
+    run_cmd(store, "c1", action="message", sessionId="s", cwd=str(work), prompt="sleep", planId="p1", stepId="F8")
+    runs.step()
+    assert store.get("planResults/p1_F8_c1")["run"] == 5

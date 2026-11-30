@@ -219,7 +219,8 @@ the file viewer's address). Firestore holds no agent data and is no backup of it
 - Another machine's bridge: set `DB_HOST_URL` to the host bridge's `FILES_URL`; it then calls the host's data API.
 - A bridge is off: the page names it and shows none of its data, and tries it again by itself. Every bridge off: the page
   says so and shows no data.
-- Firestore keeps: money (entries, rates, gold), the bridge list, claims, and the sign-in check.
+- Firestore keeps: money (entries, rates, gold), the bridge list, claims with each step's newest run number, and the
+  sign-in check.
 - Agent data an older version left on Firestore: `python -m agent_bridge export-firestore` writes it to one file in the
   data folder's `exports` and compares the counts. It deletes nothing.
 
