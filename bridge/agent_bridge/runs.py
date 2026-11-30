@@ -703,7 +703,7 @@ class Runs:
                     else self._phase(c) if action == "phase"
                     else self._owner_receipt(c) if action == "owner_receipt"
                     else self._step_gate(c) if action == "step_gate"
-                    else self.chains.start(c) if action == "chain"
+                    else self.chains.start(c) if action in ("chain", "run_selected")
                     else self.checks.start(c) if action == "step_check"
                     else self.evidence.start(c) if action == "evidence"
                     else self.glance.start(c) if action == "glance"

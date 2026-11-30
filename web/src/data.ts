@@ -1,3 +1,4 @@
+import { needsNote, type OwnNeeds } from "./needs";
 import type { Phase } from "./phases";
 import { checkHash, itemHash, type HarnessItem, type HarnessTicks } from "./harness";
 import type { Base, Format, Kind } from "./planCheck";
@@ -148,7 +149,8 @@ export type Parts = {
   // new: work the record does not hold. v, vSince (A, the owner 2026-11-25: "each step has a version and when any work
   // not change the step then the version is kept"): the bridge counts the changes of the step's text; vSince is the plan
   // version where this text began. None on versions made before A: v1.
-  steps: { id: string; title: string; does: string; check: string; new?: boolean; v?: number; vSince?: number }[];
+  // needs (2026-11-30): the step ids that must be done first, proposed by the session (needs.ts).
+  steps: { id: string; title: string; does: string; check: string; needs?: string[] | null; new?: boolean; v?: number; vSince?: number }[];
   cite?: string; // the owner's words the plan reads, in log order (2026-11-05); part 1 says what the plan is for
   board?: Board; // the plan's main look (bridge inbox.py clean_board; the owner's pick, 2026-11-16, "Product board, new fields")
 };
@@ -674,7 +676,7 @@ export const tickHarness = (planId: string, h: HarnessItem, ok: boolean, v: numb
 // so it can't send a step's done report.
 // Async (the owner's picks, 2026-11-16: "Marked steps run together, max N", "Heavy tick: runs alone"): together lets the
 // step run beside other ticked steps, each in its own fresh session; heavy makes it run alone. maxTogether: N (default 2).
-export type StepPick = RunWith & { runner?: "claude"; together?: boolean; heavy?: boolean };
+export type StepPick = RunWith & { runner?: "claude"; together?: boolean; heavy?: boolean; needs?: OwnNeeds };
 // autoTick (C, the owner's pick 2026-11-25: "for c default is off"): the bridge ticks the check a session proposes.
 export type PlanPicks = { planId: string; steps: Record<string, StepPick>; maxTogether?: number; autoTick?: boolean };
 export const setAutoTick = (planId: string, on: boolean) =>
@@ -850,11 +852,11 @@ const sentence = (label: string, text?: string) => {
   const t = (text ?? "").split(/\s+/).filter(Boolean).join(" ");
   return t ? ` ${label}: ${t}${/[.!?]$/.test(t) ? "" : "."}` : "";
 };
-export const stepText = (step: Parts["steps"][number], harness = "") =>
-  `Work on step ${step.id}: ${step.title}.${sentence("The step", step.does)}${sentence("Its check", step.check)} Report it with step_update.${harness}`;
-export const runStep = (plan: Plan, step: Parts["steps"][number], harness = "", w?: RunWith) => {
+export const stepText = (step: Parts["steps"][number], harness = "", needs: string[] | null = null) =>
+  `Work on step ${step.id}: ${step.title}.${sentence("The step", step.does)}${sentence("Its check", step.check)}${needsNote(needs)} Report it with step_update.${harness}`;
+export const runStep = (plan: Plan, step: Parts["steps"][number], harness = "", w?: RunWith, needs: string[] | null = null) => {
   const id = newId();
-  const text = stepText(step, harness);
+  const text = stepText(step, harness, needs);
   return setDoc(doc(db, "commands", id), {
     id, action: "message", machine: plan.machine, sessionId: plan.sessionId, cwd: plan.cwd, prompt: text, ownerText: text,
     planId: plan.id, stepId: step.id, status: "new", createdAt: new Date().toISOString(), ...withRun(w),
@@ -865,7 +867,7 @@ export const runStep = (plan: Plan, step: Parts["steps"][number], harness = "", 
 // every single one"; picks "Chain, stop on fail", "Button only"): the bridge runs the steps not done, one after another
 // (bridge chain.py); it stops on a fail and pushes. Stop ends the chain after the run going now.
 export type PlanChain = { planId: string; state: "on" | "stopped" | "done"; stepId?: string | null; runId?: string | null;
-  running?: Record<string, string>; failing?: string | null;
+  running?: Record<string, string>; failing?: string | null; only?: string[] | null; held?: string[];
   left?: number; reason?: string | null; startedAt?: string; endedAt?: string | null };
 export function usePlanChain(planId: string | undefined): PlanChain | null {
   const [c, setC] = useState<PlanChain | null>(null);
@@ -882,6 +884,16 @@ export const runAllSteps = (plan: Plan, w?: RunWith) => {
   return setDoc(doc(db, "commands", id), {
     id, action: "chain", machine: plan.machine, planId: plan.id, prompt: "Run all steps",
     status: "new", createdAt: new Date().toISOString(), ...withRun(w),
+  });
+};
+// Run selected (the owner's pick, 2026-11-30, "Tick steps, Run selected"): each ticked step runs in its own fresh session
+// as soon as the steps it needs are done, up to max at once; no other step starts (chain.py, action run_selected: a bridge
+// without it refuses the command).
+export const runSelected = (plan: Plan, only: string[]) => {
+  const id = newId();
+  return setDoc(doc(db, "commands", id), {
+    id, action: "run_selected", machine: plan.machine, planId: plan.id, only, prompt: `Run selected: ${only.join(", ")}`,
+    status: "new", createdAt: new Date().toISOString(),
   });
 };
 export const stopChain = (planId: string) =>

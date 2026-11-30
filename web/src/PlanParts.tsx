@@ -20,6 +20,8 @@ import { phaseName, phaseOf, phaseStarts } from "./phases";
 import { HarnessSection } from "./HarnessView";
 import { GeneratedSection } from "./GeneratedView";
 import { buildNote } from "./harness";
+import { directNeeds, needsLabel, needsOf, selectedState, type OwnNeeds } from "./needs";
+import { runSelected } from "./data";
 import { RunList, RunWithPicker } from "./Runs";
 import type { RunWith } from "./data";
 import { FoldAll, Section } from "./Section";
@@ -728,7 +730,7 @@ type StepRow = Parts["steps"][number];
 const pickOf = (picks: PlanPicks | null, id: string, prefs: { model?: string; effort?: string } | null) => {
   const p = picks?.steps?.[id] ?? {};
   return { model: p.model || exactModel(prefs?.model), effort: p.effort || exactEffort(prefs?.effort), fresh: (p.fresh ?? "auto") as Fresh,
-    together: !!p.together, heavy: !!p.heavy };
+    together: !!p.together, heavy: !!p.heavy, needs: p.needs ?? null };
 };
 
 function StepBar({ plan, rows, steps, runs, harness, picks }: {
@@ -738,7 +740,8 @@ function StepBar({ plan, rows, steps, runs, harness, picks }: {
   const prefs = useRunPrefs();
   const [error, setError] = useState("");
   const [pick, setPick] = useState("");
-  if (phaseOf(plan) === "explore") return <p className="small muted">Run step and Run all are off in Explore: move the plan to Build first.</p>;
+  const [ticked, setTicked] = useState<string[]>([]);
+  if (phaseOf(plan) === "explore") return <p className="small muted">Run step, Run selected and Run all are off in Explore: move the plan to Build first.</p>;
   const done = (id: string) => steps.find((x) => x.stepId === id)?.state === "done";
   const first = rows.find((r) => !done(r.id))?.id ?? rows[0]?.id ?? "";
   const id = rows.some((r) => r.id === pick) ? pick : first;
@@ -750,20 +753,28 @@ function StepBar({ plan, rows, steps, runs, harness, picks }: {
   const fail = (e: { code?: string }) => setError(String(e?.code ?? e));
   const max = picks?.maxTogether ?? 2;
   const together = rows.filter((r) => picks?.steps?.[r.id]?.together).length;
+  // Run selected: a step done, or waiting for its receipt, is not ticked here (a rerun is Run step)
+  const state = (x: string) => steps.find((s) => s.stepId === x)?.state as string | undefined;
+  const free = rows.filter((r) => state(r.id) !== "done" && state(r.id) !== "checking");
+  const needs = needsOf(rows, picks?.steps);
+  const chosen = ticked.filter((x) => free.some((r) => r.id === x));
+  const sel = selectedState(rows, needs, chosen, state);
+  const canRun = chosen.filter((x) => sel[x].can);
   return (
+    <>
     <div className="run-all step-bar">
       <select value={id} onChange={(e) => setPick(e.target.value)} aria-label="step">
         {rows.map((r) => <option key={r.id} value={r.id}>{r.id} · {done(r.id) ? "done" : "not done"} · {r.title.slice(0, 40)}</option>)}
       </select>
       <button className="primary" disabled={!step || going}
-        onClick={() => step && w && runStep(plan, step, harness, w).catch(fail)}>{going ? `${id} running` : `Run step ${id}`}</button>
+        onClick={() => step && w && runStep(plan, step, harness, w, needs[step.id]).catch(fail)}>{going ? `${id} running` : `Run step ${id}`}</button>
       {on ? (
-        <button className="danger" onClick={() => stopChain(plan.id).catch(fail)}>Stop run all</button>
+        <button className="danger" onClick={() => stopChain(plan.id).catch(fail)}>{chain?.only ? "Stop run selected" : "Stop run all"}</button>
       ) : (
         <button disabled={!left} title={left ? "Each step runs with its own row in Per-step picks" : "Every step is done; rerun one by hand"}
           onClick={() => runAllSteps(plan).catch(fail)}>Run all steps ({left} not done)</button>
       )}
-      <label className="small" title="How many steps ticked Together may run at once (each in its own fresh session)">
+      <label className="small" title="How many steps may run at once, in Run selected and for steps ticked Together (each in its own fresh session)">
         max at once{" "}
         <select value={max} onChange={(e) => setMaxTogether(plan.id, Number(e.target.value)).catch(fail)} aria-label="max at once">
           {[1, 2, 3, 4].map((k) => <option key={k} value={k}>{k}</option>)}
@@ -776,11 +787,62 @@ function StepBar({ plan, rows, steps, runs, harness, picks }: {
       {w && <span className="small muted">{id}: Claude · {w.model} · {w.effort} · handoff {w.fresh}</span>}
       {chain && (
         <span className={"status " + (on ? "running" : chain.state === "done" ? "done" : "failed")}>
-          {on ? `${chain.failing ? "stopping after the runs going" : "running"} ${Object.keys(chain.running ?? {}).join(", ") || chain.stepId || "…"}${chain.left ? ` · ${chain.left} left` : ""}` : chain.state === "done" ? `all done · ${chain.reason ?? ""}` : `stopped · ${chain.reason ?? ""}`}
+          {on ? `${chain.failing ? `a step failed${chain.held?.length ? `, held: ${chain.held.join(", ")}` : ""}; running` : "running"} ${Object.keys(chain.running ?? {}).join(", ") || chain.stepId || "…"}${chain.left ? ` · ${chain.left} left` : ""}` : chain.state === "done" ? `all done · ${chain.reason ?? ""}` : `stopped · ${chain.reason ?? ""}`}
         </span>
       )}
       {error && <span className="bad small"> {error}</span>}
     </div>
+    <Section id="plan.steps.selected" title="Run selected" extra={`${chosen.length} of ${free.length} ticked`} open={false}>
+      {!free.length && <p className="small muted">Every step is done or waits for its receipt.</p>}
+      <ul className="sel-list">
+        {free.map((r) => {
+          const on = chosen.includes(r.id), s = sel[r.id];
+          const open = directNeeds(rows, needs, r.id).filter((x) => state(x) !== "done");
+          return (
+            <li key={r.id} data-sel={r.id}>
+              <label><input type="checkbox" checked={on} aria-label={`select ${r.id}`}
+                onChange={(e) => setTicked(e.target.checked ? [...chosen, r.id] : chosen.filter((x) => x !== r.id))} /> <b>{r.id}</b> {r.title}</label>{" "}
+              <span className={"small " + (on && !s.can ? "bad" : "muted")}>
+                needs {needsLabel(needs[r.id])}
+                {on ? (s.miss.length ? ` · cannot start: ${s.miss.join(", ")} not done` : s.wait.length ? ` · starts after ${s.wait.join(", ")}` : " · starts now")
+                  : open.length ? ` · not done: ${open.join(", ")}` : " · can start"}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="run-all">
+        <button className="primary" disabled={!chosen.length || canRun.length < chosen.length || chain?.state === "on"}
+          title="Each ticked step runs in its own fresh session, up to max at once; heavy steps run alone; no other step starts"
+          onClick={() => runSelected(plan, rows.map((r) => r.id).filter((x) => chosen.includes(x))).then(() => setTicked([])).catch(fail)}>Run selected ({chosen.length})</button>
+        {chosen.length > canRun.length && <span className="small bad">Untick the steps that cannot start, tick what they need, or change Needs in Per-step picks.</span>}
+      </div>
+    </Section>
+    </>
+  );
+}
+
+// One step's needs (the owner's pick, 2026-11-30, "A: Needs list per step": "the session proposes, you edit in Per-step
+// picks; not set = as today"): folded to its value; open, the three plain choices and a tick per other step.
+function NeedsCell({ id, rows, step, own, now, set }: {
+  id: string; rows: StepRow[]; step: StepRow; own: OwnNeeds; now: string[] | null; set: (n: OwnNeeds) => void;
+}) {
+  const kind = Array.isArray(own) ? (own.length ? "list" : "none") : own === "earlier" ? "earlier" : "session";
+  const names = `needs.${id}`;
+  const choice = (k: string, label: string, n: OwnNeeds) => (
+    <label key={k} className="small"><input type="radio" name={names} checked={kind === k} onChange={() => set(n)} /> {label}</label>
+  );
+  return (
+    <details className="needs-cell" data-needs={id}>
+      <summary className="small">{needsLabel(now)}{kind === "session" && Array.isArray(step.needs) ? " · session" : ""}</summary>
+      {choice("session", `session's: ${Array.isArray(step.needs) ? needsLabel(step.needs) : "not set"}`, null)}
+      {choice("earlier", "all earlier (as today)", "earlier")}
+      {choice("none", "none: any time", [])}
+      {rows.filter((r) => r.id !== id).map((r) => (
+        <label key={r.id} className="small" title={r.title}><input type="checkbox" aria-label={`${id} needs ${r.id}`} checked={!!now?.includes(r.id)}
+          onChange={(e) => set(e.target.checked ? [...(now ?? []), r.id] : (now ?? []).filter((x) => x !== r.id))} /> {r.id}</label>
+      ))}
+    </details>
   );
 }
 
@@ -791,12 +853,14 @@ function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks:
   const set = (id: string, change: Partial<StepPick>) =>
     setStepPick(plan.id, id, { ...pickOf(picks, id, prefs), ...change }).catch((e) => setError(String(e?.code ?? e)));
   const saved = rows.filter((r) => picks?.steps?.[r.id]).length;
+  const needs = needsOf(rows, picks?.steps);
   return (
-    <Section id="plan.steps.picks" title="Per-step picks" extra={`runner, model, effort, handoff, together, heavy · ${saved} of ${rows.length} set, the rest follow the Runs tab`} open={false}>
+    <Section id="plan.steps.picks" title="Per-step picks" extra={`runner, model, effort, handoff, together, heavy, needs · ${saved} of ${rows.length} set, the rest follow the Runs tab`} open={false}>
       <table className="picks">
         <thead><tr><th>Step</th><th>Runner</th><th>Model</th><th>Effort</th><th>Handoff</th>
           <th title="May run beside other ticked steps, each in its own fresh session">Together</th>
-          <th title="Blender, Unreal, GPU: runs alone, even when ticked Together">Heavy</th></tr></thead>
+          <th title="Blender, Unreal, GPU: runs alone, even when ticked Together">Heavy</th>
+          <th title="The steps that must be done first. None: it can start any time. Not set: every step before it">Needs</th></tr></thead>
         <tbody>
           {rows.map((r) => {
             const w = pickOf(picks, r.id, prefs);
@@ -829,6 +893,7 @@ function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks:
                 </td>
                 <td><input type="checkbox" checked={w.together} aria-label={`${r.id} together`} onChange={(e) => set(r.id, { together: e.target.checked })} /></td>
                 <td><input type="checkbox" checked={w.heavy} aria-label={`${r.id} heavy`} onChange={(e) => set(r.id, { heavy: e.target.checked })} /></td>
+                <td><NeedsCell id={r.id} rows={rows} step={r} own={w.needs} now={needs[r.id]} set={(n) => set(r.id, { needs: n })} /></td>
               </tr>
             );
           })}
@@ -885,8 +950,8 @@ function Part({ k, parts, before, plan }: { k: keyof Parts; parts: Parts; before
       // the raw step text, as the session reads it (the Steps section shows them with their states and runs)
       return (
         <table>
-          <thead><tr><th>Step</th><th>Does</th><th>Check</th></tr></thead>
-          <tbody>{parts.steps.map((s) => <tr key={s.id}><td>{s.id} · {s.title}</td><td>{md(s.does)}</td><td className="small">{md(s.check)}</td></tr>)}</tbody>
+          <thead><tr><th>Step</th><th>Does</th><th>Check</th><th>Needs</th></tr></thead>
+          <tbody>{parts.steps.map((s) => <tr key={s.id}><td>{s.id} · {s.title}</td><td>{md(s.does)}</td><td className="small">{md(s.check)}</td><td className="small">{needsLabel(s.needs)}</td></tr>)}</tbody>
         </table>
       );
   }

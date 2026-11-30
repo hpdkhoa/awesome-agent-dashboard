@@ -277,8 +277,11 @@ def clean_parts(parts: dict) -> dict:
                      "title": fit(str(st.get("title", "")), PART_LIMITS["title"], f"step {st.get('id') or i} title"),
                      "does": fit(str(st.get("does", "")), PART_LIMITS["does"], f"step {st.get('id') or i} does"),
                      "check": fit(str(st.get("check", "")), PART_LIMITS["check"], f"step {st.get('id') or i} check"),
+                     **({"needs": [str(x) for x in st["needs"]]} if isinstance(st.get("needs"), list) else {}),
                      **({"new": True} if st.get("new") else {})}
                     for i, st in enumerate(parts["steps"] or [], 1) if isinstance(st, dict)]
+    from .needs import clean_needs
+    clean_needs(out["steps"])
     if parts.get("board"):
         out["board"] = clean_board(parts["board"], [st["id"] for st in out["steps"]])
     return out
@@ -911,6 +914,18 @@ class Inbox:
         plans = [p for p in self.store.where("plans", "sessionId", self.session_id) if not p.get("upgradedTo")]
         return max(plans, key=lambda p: p.get("createdAt", ""), default=None)
 
+    def asking_on(self) -> tuple[dict | None, str]:
+        """(the plan, the step) a question of this session is about. A Run step asks on its own step: several steps run
+        at once (2026-11-30, Run selected) and the plan keeps only one activeStep, so it may name another run's step."""
+        from .endguard import is_step_run
+        c = self.running_command() or {}
+        if is_step_run(c):
+            plan = self.store.get(f"plans/{c['planId']}")
+            if plan:
+                return plan, str(c["stepId"])
+        plan = self.open_plan()
+        return plan, str((plan or {}).get("activeStep") or "")
+
     def plan_get(self, plan_id: str, part: str = "") -> dict:
         """G2 (the owner, 2026-11-18: "all 5 gap, fix one by one"): the plan as it is now, read from the store, so a fresh
         session (a handoff, a Together step) reads the parts instead of guessing them: the current version's six parts,
@@ -1195,7 +1210,10 @@ class Inbox:
         gate = state == "done" and not has_check and not pics
         # B: a step ends -> its revise is due; another step does not start until it is posted (plan_revise)
         due = dict(plan.get("reviseDue") or {})
-        late = [s for s in due if s != step_id]
+        # the owner's pick, 2026-11-30, "Block only what needs it": a step with a needs list waits only for the revise of
+        # a step it needs; a step with none set waits for all, as before
+        from .needs import held_by, needs_of
+        late = held_by(needs_of(list(steps.values()), self.store.get(f"planPicks/{plan_id}")), step_id, due)
         if state == "now" and late:
             raise ValueError(f"Post the revise for {', '.join(late)} first (the owner, 2026-11-25: \"any work will change "
                              "the plan and show it out, so the step in future will have the flexible the adjust due to "
@@ -1266,8 +1284,8 @@ class Inbox:
         if bad:
             raise ValueError(f"A revise changes only the steps after {step_id}; not: {', '.join(bad)}. Nothing was saved.")
         for k, f in steps.items():
-            if not isinstance(f, dict) or not f or set(f) - {"title", "does", "check", "new"}:
-                raise ValueError(f"steps.{k}: give the fields to change (title, does, check). Nothing was saved.")
+            if not isinstance(f, dict) or not f or set(f) - {"title", "does", "check", "needs", "new"}:
+                raise ValueError(f"steps.{k}: give the fields to change (title, does, check, needs). Nothing was saved.")
         rnd, sv = int(last.get("n") or len(rec.get("versions") or [])), int(last.get("stepV") or step_v(self.store, plan, step_id))
         info = {"after": step_id, "round": rnd, "stepV": sv, "why": redact(why, 600), "result": last.get("state")}
         n, changed = int(plan.get("current", 0)), []
@@ -1333,11 +1351,11 @@ class Inbox:
         item_id = uuid.uuid4().hex[:20]
         extra = dict(extra or {})
         if kind == "question" and "planId" not in extra:
-            plan = self.open_plan()
+            plan, step = self.asking_on()
             if plan:
                 extra.update(planId=plan["id"], round=int(plan.get("current", 0)))
-                if plan.get("activeStep"):
-                    extra["stepId"] = plan["activeStep"]
+                if step:
+                    extra["stepId"] = step
         if kind == "question" and extra.get("planId"):
             bad = [f'"{o.get("label", "")}": {why}' for o in options or [] if (why := check_example(o.get("example")))]
             if not options or bad:
@@ -2066,7 +2084,9 @@ def server():
 
         parts: the six parts of a plan from a session, in this order: {"goal": markdown (quote the owner), "summary":
         markdown (cite log entries as #n), "rules": [{"rule", "source"}], "lessons": [{"lesson", "taught_by",
-        "applied_in"}], "leftover": [text], "steps": [{"id", "title", "does", "check", "new": true for work the record does not hold}],
+        "applied_in"}], "leftover": [text], "steps": [{"id", "title", "does", "check", "needs": the step
+        ids that must be done first ([] when it can start any time; left out: every step before it), "new": true for
+        work the record does not hold}],
         "board": {"what_for": one line, what the plan is for, "idea": [short lines, how], "product": [{"feature": the
         final product's feature, short, "steps": [the step ids that build it]}], "materials": [{"name", "path": the
         full path (none for a material the owner gave as text), "kind": "story" (story text), "material" (the
@@ -2108,7 +2128,8 @@ def server():
         the dashboard out of date in any kind").
         patch (instead of parts): only what changes, put into the current version: a whole part ("goal": "..."),
         text added to goal, summary or cite ({"goal": {"append": "..."}}),
-        steps by id ({"steps": {"s3k": {"does": "..."}}}), rules, lessons or leftover by index ({"rules": {"27":
+        steps by id ({"steps": {"s3k": {"does": "..."}}}; needs: the step ids that must be done first, [] for any
+        time, null for every step before it), rules, lessons or leftover by index ({"rules": {"27":
         {"rule": "..."}}}; the next index adds one), board keys ({"board": {"glossary": [...]}}). A patch never removes
         an item. No text is cut on save: a text over its limit (rule 2,000, step does 3,000, goal 40,000) is refused."""
         plan_id = plan_id or ((await asyncio.to_thread(inbox.open_plan)) or {}).get("id", "")

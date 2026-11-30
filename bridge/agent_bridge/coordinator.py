@@ -87,7 +87,7 @@ def ask(inbox, question: str, title: str = "", options: list[dict] | None = None
 
 def post(inbox, title: str, text: str, options: list[dict] | None, recommended: int | None) -> str:
     """Keeps a coordinator question and asks the plan's machine for the coordinator run. Returns the question's id."""
-    plan = inbox.open_plan()
+    plan, step = inbox.asking_on()
     if not plan:
         raise ValueError("A coordinator question needs a plan: this session has none, so no plan session can answer it.")
     if not plan.get("sessionId"):
@@ -101,7 +101,7 @@ def post(inbox, title: str, text: str, options: list[dict] | None, recommended: 
     inbox.store.put_many({
         f"coordinator/{qid}": {
             "id": qid, "kind": "question", "route": COORDINATOR, "topic": COORDINATOR, "sessionId": inbox.session_id,
-            "machine": inbox.machine, "cwd": inbox.cwd, "planId": plan["id"], "stepId": plan.get("activeStep") or "",
+            "machine": inbox.machine, "cwd": inbox.cwd, "planId": plan["id"], "stepId": step,
             "title": redact(title, 200), "text": redact(text, 4000), "options": opts, "recommended": recommended,
             "status": "open", "createdAt": at, "commandId": cid, "answer": None, "error": None},
         f"commands/{cid}": {

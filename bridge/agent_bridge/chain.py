@@ -11,6 +11,12 @@ up to the plan's max, each in its own fresh session (_one). The next step starts
 the session reported the step done (step_update). A run that failed or was stopped, or a step reported failed or left
 without a done report, stops the chain and pushes the owner. A run lost to a bridge restart is not a fail: the chain
 goes on with the steps not done, that step first. A paused run (usage limit) waits for its continue and follows it.
+Needs (needs.py; the owner, 2026-11-30: "a way to specify the steps can run without prior need of previous steps done";
+picks "Tick steps, Run selected", "Stop only what needs it"): a fail holds only the steps that need the failed one; a
+step with no needs list is held by any fail, as before. Run selected (action run_selected, only: the ticked step ids)
+uses the same record: each ticked step runs in its own fresh session as soon as the steps it needs are done, up to the
+plan's max at once; a step waiting for its receipt holds no place; a heavy step runs alone; no other step starts.
+Run all keeps its order.
 A step counts as done when its last report is done, on any plan version: an outdated step is the owner's to rerun.
 """
 from __future__ import annotations
@@ -18,7 +24,9 @@ from __future__ import annotations
 import time
 import uuid
 
+from .endguard import is_step_run
 from .inbox import now_iso
+from .needs import closure, direct, held_by, needs_of
 
 GOING = ("new", "running", "waiting", "stopping")
 
@@ -51,12 +59,17 @@ def _sentence(label: str, text) -> str:
     return f" {label}: {t}{'' if t[-1:] in '.!?' else '.'}" if t else ""
 
 
-def step_text(step: dict, harness: str = "") -> str:
+def needs_note(needs: list | None) -> str:
+    """Said only when the step's list is set (the page's needsNote, web/src/needs.ts)."""
+    return "" if needs is None else f" It needs: {', '.join(needs)}." if needs else " It needs no earlier step done."
+
+
+def step_text(step: dict, harness: str = "", needs: list | None = None) -> str:
     """The same words as the page's Run step (web/src/data.ts stepText). G1 (the owner, 2026-11-18: "all 5 gap, fix one
     by one"): the step's own text (does) and its check go in the message, so a fresh session has the step, not only its
     title; an empty one is left out."""
     return (f"Work on step {step['id']}: {step['title']}.{_sentence('The step', step.get('does'))}"
-            f"{_sentence('Its check', step.get('check'))} Report it with step_update.{harness}")
+            f"{_sentence('Its check', step.get('check'))}{needs_note(needs)} Report it with step_update.{harness}")
 
 
 class Chains:
@@ -67,18 +80,38 @@ class Chains:
         self.store, self.machine, self.push = store, machine, push
 
     def start(self, c: dict) -> str:
-        """The page's Run all steps: {action: "chain", planId, model, effort, fresh}."""
+        """The page's Run all steps: {action: "chain", planId, model, effort, fresh}; its Run selected: {action:
+        "run_selected", planId, only: [step ids]}."""
         pid = str(c.get("planId") or "")
+        only = [str(x) for x in c.get("only") or []] if c.get("action") == "run_selected" else None
         old = self.store.get(f"planChains/{pid}") or {}
-        if old.get("state") == "on" and (self.store.get(f"commands/{old.get('runId')}") or {}).get("status") in GOING:
-            self.store.update(f"commands/{c['id']}", {"status": "failed", "endedAt": now_iso(), "error": "Run all steps is already going."})
-            return f"{c['id']}: refused, chain {pid} already going"
+        runs = [*(old.get("running") or {}).values(), old.get("runId")]
+        why = ""
+        if old.get("state") == "on" and any(self._status(r) in GOING for r in runs if r):
+            why = f"{self._name(old)} is already going."
+        elif only == []:
+            why = "Run selected: no step was ticked."
+        if why:
+            self.store.update(f"commands/{c['id']}", {"status": "failed", "endedAt": now_iso(), "error": why})
+            return f"{c['id']}: refused, chain {pid}: {why}"
         ch = {"planId": pid, "machine": self.machine, "state": "on", "startedAt": now_iso(), "updatedAt": now_iso(),
-              "runId": None, "stepId": None, "reason": None, "endedAt": None,
-              **{k: c.get(k) or None for k in ("model", "effort", "fresh")}}
+              "runId": None, "stepId": None, "reason": None, "endedAt": None, "running": {}, "failing": None,
+              "fails": {}, "held": [], "only": only, **{k: c.get(k) or None for k in ("model", "effort", "fresh")}}
         self.store.put_many({f"planChains/{pid}": ch})
         self.store.update(f"commands/{c['id']}", {"status": "done", "endedAt": now_iso()})
         return self._one(ch) or f"chain {pid}: started"
+
+    def _status(self, run_id: str) -> str:
+        return str((self.store.get(f"commands/{run_id}") or {}).get("status") or "")
+
+    def _going_run(self, pid: str, sid: str) -> str:
+        """The run already going on this step, if any."""
+        return next((str(c["id"]) for c in self.store.where("commands", "planId", pid)
+                     if c.get("stepId") == sid and is_step_run(c) and c.get("status") in (*GOING, "paused")), "")
+
+    @staticmethod
+    def _name(ch: dict) -> str:
+        return "Run selected" if ch.get("only") is not None else "Run all steps"
 
     def after(self, c: dict) -> str | None:
         """A run with the chain mark ended: go on if the chain still waits on it."""
@@ -96,7 +129,8 @@ class Chains:
         self.store.update(f"planChains/{pid}", {"state": state, "reason": why, "endedAt": now_iso(), "updatedAt": now_iso()})
         plan = self.store.get(f"plans/{pid}") or {}
         if self.push is not None:
-            title = "All steps done" if state == "done" else "Run all steps stopped"
+            title = (f"{self._name(ch)} stopped" if state != "done" else
+                     "All steps done" if ch.get("only") is None else "Selected steps done")
             self.push.notify(f"{title}: {plan.get('title', '')}", why, f"/?plan={pid}", f"chain-{pid}")
         return f"chain {pid}: {state}, {why}"
 
@@ -132,22 +166,17 @@ class Chains:
         A fail stops new starts; running ones finish."; and "Heavy tick: runs alone": "A heavy step never runs beside
         another step, even if it's ticked Together."). running: step id -> run id of every chain run going now."""
         pid = ch["planId"]
+        only = ch.get("only")
         running = dict(ch.get("running") or ({ch["stepId"]: ch["runId"]} if ch.get("runId") and ch.get("stepId") else {}))
-        failing, fail_step = ch.get("failing"), ch.get("stepId")
+        fails = dict(ch.get("fails") or {})
         for step_id, run_id in list(running.items()):
             state, why, run_id = self._ended(pid, step_id, run_id)
             if state == "going":
                 running[step_id] = run_id
                 continue
             del running[step_id]
-            if state == "fail" and not failing:
-                failing, fail_step = why, step_id
-        if failing:  # no new start; the runs going now finish, then the chain stops with the first fail
-            if running:
-                self.store.update(f"planChains/{pid}", {"running": running, "failing": failing, "stepId": fail_step, "updatedAt": now_iso()})
-                return None
-            self.store.update(f"planChains/{pid}", {"running": {}, "stepId": fail_step})
-            return self._stop(ch, failing)
+            if state == "fail":
+                fails.setdefault(step_id, why)
         plan = self.store.get(f"plans/{pid}") or {}
         if not plan:
             return self._stop(ch, "the plan is gone")
@@ -156,13 +185,8 @@ class Chains:
         v = self.store.get(f"planVersions/{pid}_v{plan.get('current', 0)}") or {}
         steps = (v.get("parts") or {}).get("steps") or []
         states = {st["id"]: (self.store.get(f"planSteps/{pid}_{st['id']}") or {}).get("state") for st in steps}
-        left = [st for st in steps if states[st["id"]] not in ("done", "checking")]
-        if not left and not running and "checking" in states.values():  # F4: wait for the last receipts
-            self.store.update(f"planChains/{pid}", {"running": {}, "left": 0, "updatedAt": now_iso()})
-            return None
-        if not left and not running:
-            self.store.update(f"planChains/{pid}", {"running": {}})
-            return self._stop(ch, f"{len(steps)} of {len(steps)} steps done", "done")
+        mine = [st for st in steps if only is None or st["id"] in only]
+        left = [st for st in mine if states[st["id"]] not in ("done", "checking")]
         # the step's own row of Per-step picks (planPicks/<plan id>, the owner's pick 2026-11-16: "Bar + per-step picks
         # table"), else the chain's pick, else the Runs tab setting (runs.py run_with)
         picks = self.store.get(f"planPicks/{pid}") or {}
@@ -171,37 +195,74 @@ class Chains:
             n = max(1, min(int(picks.get("maxTogether") or 2), 8))
         except (TypeError, ValueError):
             n = 2
-        together = lambda sid: bool((rows.get(sid) or {}).get("together")) and not (rows.get(sid) or {}).get("heavy") and n > 1
+        needs = needs_of(steps, picks)
+        heavy = lambda sid: bool((rows.get(sid) or {}).get("heavy"))
+        together = lambda sid: bool((rows.get(sid) or {}).get("together")) and not heavy(sid) and n > 1
         note = harness_note(v.get("harness"), self.store.get(f"planHarness/{pid}"))
+        # the runs that hold a place: in Run selected a step whose run ended and only waits for its receipt holds none
+        live = [s for s, r in running.items() if only is None or self._status(r) in (*GOING, "paused")]
         sent = []
         for st in left:
-            if st["id"] in running:
+            sid = st["id"]
+            if sid in running or sid in fails or held_by(needs, sid, fails):  # "Stop only what needs it" (2026-11-30)
                 continue
-            if running and not (together(st["id"]) and all(together(s) for s in running) and len(running) < n):
-                break  # in order: a step that may not run beside the ones going waits, and so do the steps after it
-            own = rows.get(st["id"]) or {}
+            unmet = [x for x in direct(needs, sid) if states.get(x) != "done"]
+            if only is None:
+                if live and not (together(sid) and all(together(s) for s in live) and len(live) < n):
+                    break  # in order: a step that may not run beside the ones going waits, and so do the steps after it
+                if needs[sid] is not None and unmet:  # its own list is waited for; not set goes in order, as before
+                    if live:
+                        break
+                    continue
+            else:
+                if unmet:
+                    continue
+                if len(live) >= n or (live and (heavy(sid) or any(heavy(s) for s in live))):
+                    break
+            own = rows.get(sid) or {}
             if own.get("runner") not in (None, "", "claude"):
-                why = f"step {st['id']}: runner {own['runner']} can't build a step yet (Claude only)"
-                if running:
-                    self.store.update(f"planChains/{pid}", {"running": running, "failing": why, "stepId": st["id"], "updatedAt": now_iso()})
-                    return f"chain {pid}: {why}; waits for the runs going now"
-                return self._stop({**ch, "stepId": st["id"]}, why)
-            side = together(st["id"])
+                fails[sid] = f"step {sid}: runner {own['runner']} can't build a step yet (Claude only)"
+                continue
+            by_hand = self._going_run(pid, sid) if only is not None else ""
+            if by_hand:  # its Run step, or a run an earlier Run selected left going: followed, never started twice
+                self.store.update(f"commands/{by_hand}", {"chain": True})
+                running[sid] = by_hand
+                live.append(sid)
+                continue
+            side = only is not None or together(sid)
             w = {k: own.get(k) or ch.get(k) for k in ("model", "effort", "fresh") if own.get(k) or ch.get(k)}
             if side:  # its own fresh session with a handoff; the plan keeps its session
                 w["fresh"] = "always"
             if w.get("fresh") == "auto":
                 w.pop("fresh")
             nid = uuid.uuid4().hex[:20]
-            text = step_text(st, note)
+            text = step_text(st, note, needs[sid])
             self.store.put_many({f"commands/{nid}": {
                 "id": nid, "action": "message", "machine": plan.get("machine") or self.machine, "sessionId": plan.get("sessionId", ""),
-                "cwd": plan.get("cwd", ""), "prompt": text, "ownerText": text, "planId": pid, "stepId": st["id"],
+                "cwd": plan.get("cwd", ""), "prompt": text, "ownerText": text, "planId": pid, "stepId": sid,
                 "chain": True, "status": "new", "createdAt": now_iso(), **w, **({"side": True} if side else {})}})
-            running[st["id"]] = nid
-            sent.append(f"{st['id']} as {nid}")
+            running[sid] = nid
+            live.append(sid)
+            sent.append(f"{sid} as {nid}")
             if not side:
                 break  # an unticked or heavy step runs alone
-        last = list(running.items())[-1] if running else (ch.get("stepId"), ch.get("runId"))
-        self.store.update(f"planChains/{pid}", {"running": running, "stepId": last[0], "runId": last[1], "left": len(left), "updatedAt": now_iso()})
-        return f"chain {pid}: step {', '.join(sent)} sent ({len(left)} left)" if sent else None
+        held = {st["id"]: held_by(needs, st["id"], fails) for st in left if st["id"] not in fails and st["id"] not in running}
+        first = next(iter(fails), None)
+        last = list(running.items())[-1] if running else (first or ch.get("stepId"), ch.get("runId"))
+        self.store.update(f"planChains/{pid}", {
+            "running": running, "fails": fails, "failing": fails.get(first), "held": [s for s, by in held.items() if by],
+            "stepId": last[0], "runId": last[1], "left": len(left), "updatedAt": now_iso()})
+        if running:
+            return f"chain {pid}: step {', '.join(sent)} sent ({len(left)} left)" if sent else None
+        # F4: the last receipts are waited for, and a receipt a waiting step needs (its settle calls back)
+        waits = ([st["id"] for st in mine if states[st["id"]] == "checking"] if not left else
+                 [x for s, by in held.items() if not by for x in closure(needs, s) if states.get(x) == "checking"])
+        if waits:
+            return None
+        if not left and not fails:
+            return self._stop(ch, f"{len(mine)} of {len(mine)} {'' if only is None else 'selected '}steps done", "done")
+        why = list(fails.values())
+        rest = [f"{s} (needs {', '.join(by or [x for x in direct(needs, s) if states.get(x) != 'done'])})" for s, by in held.items()]
+        if rest:
+            why.append("not started: " + ", ".join(rest))
+        return self._stop({**ch, "stepId": first}, "; ".join(why))
