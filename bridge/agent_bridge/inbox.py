@@ -939,7 +939,8 @@ class Inbox:
             raise ValueError(f"no plan {plan_id}")
         n = plan.get("current", 0)
         v = self.store.get(f"planVersions/{plan_id}_v{n}") or {}
-        parts = v.get("parts") or {}
+        from . import branches
+        parts = branches.view(v.get("parts"), branches.of(self.store, plan_id, self.running_command())[1]) or {}
         ticks = (self.store.get(f"planHarness/{plan_id}") or {}).get("items") or {}
         harness = [{**h, "approved": bool((ticks.get(h["id"]) or {}).get("ok")) and ticks[h["id"]].get("hash") == item_hash(h)}
                    for h in v.get("harness") or []]
@@ -1108,17 +1109,19 @@ class Inbox:
         parent = current if parent is None else parent
         if not 0 <= parent <= current:
             raise ValueError(f"plan {plan_id} has no version {parent}")
+        from . import branches  # s4 (plan 765e20f1): a session reads and sends its own branch's materials
+        mine, here = branches.of(self.store, plan_id, run)
         if patch:  # only the changed parts, put into the version it grows from (#169)
             if parts is not None or text.strip():
                 raise ValueError("Send parts or patch, not both. Nothing was saved.")
             base = (self.store.get(f"planVersions/{plan_id}_v{parent}") or {}).get("parts")
             if not base:
                 raise ValueError(f"plan {plan_id} v{parent} has no parts to patch; send the six parts. Nothing was saved.")
-            parts = apply_patch(base, patch)
+            parts = apply_patch(branches.view(base, here), patch)
         given = parts is not None or bool(text.strip())  # the session's own data: its file links are checked
         if parts is None and not text.strip() and phase != was:  # a plain version: the parent's data, a new phase
             base = self.store.get(f"planVersions/{plan_id}_v{parent}") or {}
-            parts, text = base.get("parts"), base.get("text", "")
+            parts, text = branches.view(base.get("parts"), here), base.get("text", "")
         if harness is None:  # kept from the version it grows from, so a plain or a data version keeps the list
             harness = (self.store.get(f"planVersions/{plan_id}_v{parent}") or {}).get("harness") if current else None
         harness = clean_harness(harness)
@@ -1169,6 +1172,9 @@ class Inbox:
             bc = check_board(parts.get("board"))
             if bc:
                 version["boardCheck"] = bc
+            if parts.get("board"):
+                mats = branches.own((had or {}).get("materials"), parts["board"].get("materials"), mine, here)
+                parts["board"] = {**{k: x for k, x in parts["board"].items() if k != "materials"}, **({"materials": mats} if mats else {})}
         if harness:
             version["harness"] = harness
         if change in KINDS or change == "board":

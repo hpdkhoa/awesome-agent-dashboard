@@ -156,7 +156,8 @@ export type Parts = {
 };
 // materials (the owner's words, 2026-11-17: "Add material section in report board, in this section only keep the latest
 // version of each file/material and stories"; pick: the session writes the list; the bridge keeps the newest vN).
-export type Material = { name: string; kind: "story" | "material" | "file"; path?: string; note?: string };
+// from, out: the run that listed it and the runs that left it out (bridge branches.py; plan 765e20f1 s4).
+export type Material = { name: string; kind: "story" | "material" | "file"; path?: string; note?: string; from?: string; out?: string[] };
 // src (plan 44fc4979 s3, the owner's pick "Source field per line"): the source ids of What for and of each Idea line
 export type Board = { whatFor: string; idea: string[]; product: { feature: string; steps: string[] }[]; materials?: Material[];
   src?: { whatFor?: string[]; idea?: string[][] };
@@ -179,7 +180,7 @@ export type PlanStep = {
   resultId?: string | null; // the run's result the step shows (planResults, bridge results.py)
   chosenBy?: "owner" | null; // the owner chose that result (moves.py)
   versions: { n: number; state: string; reply: string; at: string; planVersion: number; report?: StepReport;
-    by?: string; receiptBy?: "check" | "pictures" | "owner"; receipt?: Receipt; stepV?: number }[]; // stepV: the step's v this round ran on
+    by?: string; receiptBy?: "check" | "pictures" | "owner"; receipt?: Receipt; stepV?: number; resultId?: string }[]; // stepV: the step's v this round ran on
 };
 // F4, done needs a receipt (bridge stepcheck.py settle; the owner's picks 2026-11-13 "Check or checked pictures",
 // 2026-11-19 "Done waits for its receipt"): what made a step done.
@@ -756,7 +757,7 @@ export type PlanCopy = { id: string; planId: string; stepId: string; run: number
   checks?: { commandId: string; endedAt: string; files?: number; changed?: string[]; put?: string[]; others?: string[]; error?: string }[] };
 // One result per run of a step (bridge results.py), the owner's moves (moves.py) and puts in the real folder (puts.py).
 export type PlanResult = { id: string; planId: string; stepId: string; run: number; runId: string; machine: string; sessionId: string; from?: string[];
-  state: string; reply: string; report?: StepReport | null; startedAt: string; endedAt?: string | null; minutes?: number | null; versions?: { state: string }[] };
+  state: string; reply: string; report?: StepReport | null; startedAt: string; endedAt?: string | null; minutes?: number | null; versions?: { state: string; reply?: string; report?: StepReport }[] };
 export type PlanMove = { id: string; planId: string; kind: "continue" | "again" | "back"; resultId: string; stepId: string; run: number; next?: string | null;
   shown: Record<string, string | null>; cleared: string[]; backward?: boolean; runId?: string | null; at: string };
 export type PlanPut = { id: string; planId: string; resultId: string; kind: "put" | "undo"; of?: string | null; state: "look" | "writing" | "done" | "failed";
@@ -833,7 +834,7 @@ export const runCheck = async (plan: Plan, c: StepCheck) => {
 // 8. Evidence (the owner's words, 2026-11-12: "an evidence section after result section, which capture the evidence of
 // done for each step"; "I want to have the image evidences, not text"; picks "Attach, else picture run", "Fresh one-off
 // run", "Mark only"): one record per step (bridge evidence.py). sets: picture sets, newest first; check: the last LLM marks.
-export type EvidenceSet = { at: string; by: "report" | "run"; trigger: "done" | "button"; runId?: string; stepVersion?: number; pictures: string[] };
+export type EvidenceSet = { at: string; by: "report" | "run"; trigger: "done" | "button"; runId?: string; stepVersion?: number; pictures: string[]; resultId?: string };
 export type EvidenceMark = { path: string; verdict: "pass" | "fail" | "unclear"; why: string };
 // F5 (plan bf73af63, "extend the evidence LLM check: findings list, each confirmed / rejected / fixed with a reason"):
 // each finding the LLM check lists, validated first (confirmed real / rejected not real); a later check marks it fixed.

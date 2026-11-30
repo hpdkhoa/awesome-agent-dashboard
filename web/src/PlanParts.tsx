@@ -20,7 +20,7 @@ import { diffLines, linkEntries, PART_NAMES, partLines } from "./planDiff";
 import { phaseName, phaseOf, phaseStarts } from "./phases";
 import { PlanFoldersSection } from "./PlanFolders";
 import { StepResults } from "./StepResults";
-import { usePlanCopies, usePlanMoves, usePlanResults } from "./data";
+import { usePlanCopies, usePlanMoves, usePlanResults, type PlanCopy, type PlanResult } from "./data";
 import { HarnessSection } from "./HarnessView";
 import { GeneratedSection } from "./GeneratedView";
 import { buildNote } from "./harness";
@@ -37,7 +37,7 @@ import { StepEvidenceCard } from "./EvidenceView";
 import { keyNumber, openItems, sortCheck, sortReply, type Item, type Sorted } from "./reportSort";
 import { useStepEvidence, type Material, type StepEvidence, type StepReport } from "./data";
 import { dt, tm } from "./fmt";
-import { boardMaterials, gathered } from "./materials";
+import { branchMaterials, type BoardMaterial } from "./materials";
 import { gloss, SrcLine, type SrcCtx } from "./SourceChip";
 import { CoverageBar } from "./Coverage";
 import { Chunks, GlanceTest, RulesBox } from "./BoardRules";
@@ -249,8 +249,8 @@ function UpdateBoardBar({ plan, gaps }: { plan: Plan; gaps: string[] }) {
   );
 }
 
-export function ReportBoard({ plan, v, steps, evidence, asked, onOpenItem, stale }: {
-  plan: Plan; v: PlanVersion; steps: PlanStep[]; evidence: StepEvidence[]; asked: InboxItem[]; onOpenItem: (id: string) => void; stale?: string;
+export function ReportBoard({ plan, v, steps, evidence, asked, results, copies, onOpenItem, stale }: {
+  plan: Plan; v: PlanVersion; steps: PlanStep[]; evidence: StepEvidence[]; asked: InboxItem[]; results: PlanResult[]; copies: PlanCopy[]; onOpenItem: (id: string) => void; stale?: string;
 }) {
   const b = v.parts?.board;
   const rows = v.parts?.steps ?? [];
@@ -266,7 +266,22 @@ export function ReportBoard({ plan, v, steps, evidence, asked, onOpenItem, stale
   const latestPic = latest && evidence.find((e) => e.stepId === latest.sv.stepId)?.sets?.[0]?.pictures[0];
   const title = (id: string) => rows.find((st) => st.id === id)?.title ?? id;
   // the session's list plus the files the reports point to (the owner's pick "Cả hai", 2026-11-17), newest of each
-  const mats = b ? boardMaterials(b.materials ?? [], gathered(plan.cwd, steps, evidence, asked)) : [];
+  // each branch its own list (plan 765e20f1 s4; the owner, 2026-11-30: "Latest per branch."), the chosen one first
+  const lists = b ? branchMaterials(plan, b.materials ?? [], steps, evidence, asked, results, copies) : [];
+  const mats = lists[0]?.mats ?? [];
+  const perKind = (l: BoardMaterial[]) => MATERIAL_GROUPS.map(([kind, label]) => [label, l.filter((m) => m.kind === kind).length] as const).filter(([, n]) => n).map(([x, n]) => `${x} ${n}`).join(" · ");
+  const matGroups = (l: BoardMaterial[]) => MATERIAL_GROUPS.map(([kind, label]) => {
+    const list = l.filter((m) => m.kind === kind);
+    return list.length > 0 && (
+      <div key={kind} className="board-mats">
+        <Chunks head={label} items={list.map((m, i) => (
+          <SrcLine key={i} ids={m.path ? [m.path] : null} ctx={ctx} className="src-bullet">
+            {md(`${m.path ? `[${m.name}](<${m.path}>)` : m.name}${m.note ? ` · ${m.note}` : ""}${m.auto ? " · *tự gom*" : ""}`, plan)}
+          </SrcLine>
+        ))} />
+      </div>
+    );
+  });
   // source chips (plan 44fc4979 s3): What for and Idea name their sources; the other lines take theirs from the data
   const ctx: SrcCtx = { parts: v.parts, steps, cwd: plan.cwd };
   const ideaSrc = b?.src?.idea ?? [];
@@ -439,23 +454,17 @@ export function ReportBoard({ plan, v, steps, evidence, asked, onOpenItem, stale
               ))} />
             ))}
           </div>
-          {mats.length > 0 && (
+          {lists.some((l) => l.mats.length > 0) && (
             <div className="board-box">
               {/* folds like Coverage (the owner, 2026-11-20: "material section got the same problem") */}
-              <Section id="plan.board.materials" title={`Materials · latest version of each (${mats.length})`}
-                extra={MATERIAL_GROUPS.map(([kind, label]) => [label, mats.filter((m) => m.kind === kind).length] as const).filter(([, n]) => n).map(([l, n]) => `${l} ${n}`).join(" · ")}>
-              {MATERIAL_GROUPS.map(([kind, label]) => {
-                const list = mats.filter((m) => m.kind === kind);
-                return list.length > 0 && (
-                  <div key={kind} className="board-mats">
-                    <Chunks head={label} items={list.map((m, i) => (
-                      <SrcLine key={i} ids={m.path ? [m.path] : null} ctx={ctx} className="src-bullet">
-                        {md(`${m.path ? `[${m.name}](<${m.path}>)` : m.name}${m.note ? ` · ${m.note}` : ""}${m.auto ? " · *tự gom*" : ""}`, plan)}
-                      </SrcLine>
-                    ))} />
-                  </div>
-                );
-              })}
+              <Section id="plan.board.materials" title={`Materials · latest version of each${lists.length > 1 ? " on the chosen branch" : ""} (${mats.length})`}
+                extra={perKind(mats)}>
+              <div data-branch="chosen">{matGroups(mats)}</div>
+              {lists.slice(1).map((l) => (
+                <Section key={l.id} id={`plan.board.materials.${l.id}`} title={`Branch ${l.name} (${l.mats.length})`} extra={perKind(l.mats)} open={false}>
+                  <div data-branch={l.id}>{l.mats.length ? matGroups(l.mats) : <p className="small muted">No files on this branch.</p>}</div>
+                </Section>
+              ))}
               </Section>
             </div>
           )}
@@ -1061,7 +1070,7 @@ export function PartsView({ plan, versions, items, runs, onOpenItem }: {
         {v.change ? `: ${v.change.message}` : v.note} <MoreMenu path={`planVersions/${plan.id}_v${v.n}`} />
       </p>
 
-      <ReportBoard plan={plan} v={v} steps={steps} evidence={evidence} asked={asked} onOpenItem={onOpenItem} stale={v.n === plan.current ? staleMark(stale, "board") : undefined} />
+      <ReportBoard plan={plan} v={v} steps={steps} evidence={evidence} asked={asked} results={runResults} copies={copies} onOpenItem={onOpenItem} stale={v.n === plan.current ? staleMark(stale, "board") : undefined} />
 
       <RoundBudget plan={plan} />
 
