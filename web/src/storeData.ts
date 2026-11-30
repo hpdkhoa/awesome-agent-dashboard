@@ -13,6 +13,8 @@ export const COLLECTIONS: { name: string; label: string; order?: string; bridge?
   { name: "plans", label: "Plans", order: "updatedAt", show: ["title", "status", "current", "updatedAt"] },
   { name: "planSteps", label: "Plan steps", order: "updatedAt", show: ["planId", "stepId", "state", "updatedAt"] },
   { name: "planResults", label: "Run results", order: "updatedAt", show: ["planId", "stepId", "run", "state", "updatedAt"] },
+  { name: "planMoves", label: "Moves on results", order: "at", show: ["planId", "kind", "stepId", "run", "at"] },
+  { name: "planPuts", label: "Puts in real folders", order: "at", show: ["planId", "kind", "state", "resultId", "at"] },
   { name: "planFolders", label: "Plan folders", show: ["planId", "folders", "updatedAt"] },
   { name: "planCopies", label: "Runs' folder copies", order: "createdAt", show: ["planId", "stepId", "run", "state", "path"] },
   { name: "planHarness", label: "Harness ticks", show: ["planId"] },

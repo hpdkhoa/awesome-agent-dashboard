@@ -18,6 +18,12 @@ export function needsOf(steps: Step[], rows?: Record<string, { needs?: OwnNeeds 
 export const directNeeds = (steps: Step[], needs: Record<string, string[] | null>, id: string): string[] =>
   needs[id] ?? steps.map((s) => s.id).slice(0, steps.findIndex((s) => s.id === id));
 
+// The steps whose results a run of a step starts from (bridge moves.py starts_from): its list, else the step before it.
+export const startsFrom = (steps: Step[], needs: Record<string, string[] | null>, id: string): string[] => {
+  const ids = steps.map((s) => s.id), i = ids.indexOf(id);
+  return i < 0 ? [] : needs[id] ?? ids.slice(Math.max(0, i - 1), i);
+};
+
 // The words the Run step message carries, the same as chain.py needs_note.
 export const needsNote = (n: string[] | null | undefined) => (!n ? "" : n.length ? ` It needs: ${n.join(", ")}.` : " It needs no earlier step done.");
 

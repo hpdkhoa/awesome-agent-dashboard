@@ -157,6 +157,14 @@ textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset:
 .plan-folders { display: flex; flex-direction: column; gap: 0.5rem; }
 .plan-folders label { display: flex; flex-direction: column; gap: 0.25rem; }
 .plan-folders textarea { width: 100%; box-sizing: border-box; padding: 0.375rem 0.5rem; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: inherit; resize: vertical; }
+.run-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 0.5rem; align-items: start; }
+.run-card { border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem; min-width: 0; overflow-wrap: anywhere; }
+.run-card.on { border-color: var(--accent, #2fbf9b); border-width: 2px; }
+.run-card .actions { flex-wrap: wrap; }
+.run-card .actions button { white-space: nowrap; flex: 0 1 auto; max-width: 100%; }
+.run-card p { margin: 0.125rem 0; }
+.run-report { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0.375rem 0; padding: 0.25rem 0; }
+.put-box { border-top: 1px solid var(--line); margin-top: 0.375rem; padding-top: 0.375rem; }
 .copy-row { padding: 0.375rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .copy-row:first-child { border-top: 0; }
 .check-chip { display: inline-block; padding: 0 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }

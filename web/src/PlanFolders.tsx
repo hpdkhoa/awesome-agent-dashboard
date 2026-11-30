@@ -95,6 +95,7 @@ function CopyRow({ c }: { c: PlanCopy }) {
           <li key={f.real}>{f.real} → {f.copy}{f.branch ? ` · branch ${f.branch}` : " · no git"}{f.links?.length ? ` · ${f.links.length} links left out` : ""}</li>
         ))}
         {c.error && <li className="bad">{c.error}</li>}
+        {(c.checks ?? []).some((k) => k.put?.length) && <li data-real-put>put there by your button while a run went: {(c.checks ?? []).flatMap((k) => k.put ?? []).length} files</li>}
         {hit.length > 0 ? (
           <li className="bad" data-real-changed={hit.length}>real folder changed while a run went
             <ul>{hit.map((x) => <li key={x}>{x}</li>)}</ul>

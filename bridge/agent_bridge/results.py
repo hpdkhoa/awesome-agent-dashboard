@@ -10,7 +10,7 @@ never share it, also with their own databases; with no control plane it comes fr
 in between (LocalStore.swap).
 
 planSteps/<plan>_<step> is the state of the chosen result (resultId names it): its readers (chain, receipts, evidence,
-revise, the page) read it as before. Until the owner chooses (s3 writes chosenBy "owner"), the chosen result is the
+revise, the page) read it as before. Until the owner chooses (moves.py writes chosenBy "owner"), the chosen result is the
 newest run that reported, so a plan with one run per step is as it was. A report of a run that is not the chosen one
 goes to its own result only.
 
@@ -85,6 +85,33 @@ def started_from(store, plan_id: str, step_id: str) -> list[str]:
     return [r for r in (step_doc(store, plan_id, s).get("resultId") for s in before) if r]
 
 
+def ancestors(store, rid: str) -> list[dict]:
+    """Every result it grew from, the nearest first (from, and their from)."""
+    out: list[dict] = []
+    seen, todo = {rid}, list((store.get(f"{COLL}/{rid}") or {}).get("from") or []) if rid else []
+    while todo:
+        x = todo.pop(0)
+        if x in seen:
+            continue
+        seen.add(x)
+        r = store.get(f"{COLL}/{x}")
+        if r:
+            out.append(r)
+            todo += list(r.get("from") or [])
+    return out
+
+
+def off_path(store, r: dict) -> bool:
+    """The result grew from one that the owner's moves left: its report stays on its own result, the step shows the chosen
+    branch (moves.py)."""
+    for x in r.get("from") or []:
+        f = store.get(f"{COLL}/{x}") or {}
+        step = step_doc(store, r["planId"], f.get("stepId") or "")
+        if step.get("move") and step.get("resultId") != x:
+            return True
+    return False
+
+
 def _number(store, plan_id: str, step_id: str, share=None) -> int:
     """share: the claims' next_run (plan, step, least) -> n; None, or the control plane does not answer: the database's."""
     least = max([int(r.get("run") or 0) for r in of_step(store, plan_id, step_id)] or [0])
@@ -110,7 +137,7 @@ def ensure(store, plan_id: str, step_id: str, run_id: str, machine: str = "", se
         return old
     cmd = store.get(f"commands/{run_id}") or {}
     r = {"id": rid, "planId": plan_id, "stepId": step_id, "run": _number(store, plan_id, step_id, share), "runId": run_id,
-         "machine": machine, "sessionId": session_id, "from": list(cmd.get("fromResults") or started_from(store, plan_id, step_id)),
+         "machine": machine, "sessionId": session_id, "from": list(cmd["fromResults"] if cmd.get("fromResults") is not None else started_from(store, plan_id, step_id)),
          "state": "", "reply": "", "report": None, "copy": None, "startedAt": at or now_iso(), "endedAt": None, "minutes": None,
          "files": [], "versions": [], "updatedAt": now_iso()}
     # the bridge (at the run's start) and the session (at its first report) may both open it: the first one stays
@@ -228,6 +255,8 @@ def save(store, plan_id: str, step_id: str, rid: str, version: dict, files=()) -
             newer = step.get("chosenBy") != "owner" and int(r.get("run") or 0) > int((cur or {}).get("run") or 0)
             if cur and cur["id"] != rid and not newer:
                 return None  # the step shows another run's result
+            if (not cur or cur["id"] != rid) and off_path(store, r):
+                return None  # it belongs to a branch the owner left
         vs = list(step.get("versions") or [])
         return {**step, "id": f"{plan_id}_{step_id}", "planId": plan_id, "stepId": step_id, "state": version["state"],
                 "versions": [*vs, {**version, "n": len(vs) + 1}], "updatedAt": at, **({"resultId": rid} if r else {})}
@@ -274,14 +303,28 @@ def run_ended(store, c: dict) -> None:
     _change(store, f"{COLL}/{rid}", add)
 
 
-def show(store, plan_id: str, step_id: str, rid: str, why: str, by: str) -> None:
-    """The step shows another of its results (the one it showed was stopped and this one is still going)."""
+def clear(store, plan_id: str, step_id: str, why: str, move: str) -> None:
+    """The step shows no result and waits for a run (the owner went back, moves.py); its results stay as they are."""
+    def change(step):
+        vs = list((step or {}).get("versions") or [])
+        return {**(step or {}), "state": "next", "resultId": None, "chosenBy": None, "move": move, "updatedAt": now_iso(),
+                "versions": [*vs, {"n": len(vs) + 1, "at": now_iso(), "by": "owner", "state": "next", "reply": why,
+                                   "planVersion": (vs[-1] if vs else {}).get("planVersion", 0), "move": move}]}
+
+    _change(store, f"planSteps/{plan_id}_{step_id}", change)
+
+
+def show(store, plan_id: str, step_id: str, rid: str, why: str, by: str, chosen: str = "") -> None:
+    """The step shows another of its results: the one it showed was stopped and this one is still going, or the owner chose
+    this one (chosen: the move's id; the result's own words stay, moves.py)."""
     r = store.get(f"{COLL}/{rid}") or {}
     last = (r.get("versions") or [{}])[-1]
 
     def change(step):
         vs = list((step or {}).get("versions") or [])
         return {**(step or {}), "state": r.get("state"), "resultId": rid, "updatedAt": now_iso(), "versions": [*vs, {
-            **last, "n": len(vs) + 1, "at": now_iso(), "by": by, "reply": why, "run": r.get("run"), "resultId": rid}]}
+            **last, "n": len(vs) + 1, "at": now_iso(), "by": by, "reply": last.get("reply", "") if chosen else why,
+            **({"why": why, "move": chosen} if chosen else {}), "run": r.get("run"), "resultId": rid}],
+            **({"chosenBy": "owner", "move": chosen} if chosen else {})}
 
     _change(store, f"planSteps/{plan_id}_{step_id}", change)

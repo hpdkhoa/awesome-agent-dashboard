@@ -19,6 +19,8 @@ import { MoreMenu } from "./MoreMenu";
 import { diffLines, linkEntries, PART_NAMES, partLines } from "./planDiff";
 import { phaseName, phaseOf, phaseStarts } from "./phases";
 import { PlanFoldersSection } from "./PlanFolders";
+import { StepResults } from "./StepResults";
+import { usePlanCopies, usePlanMoves, usePlanResults } from "./data";
 import { HarnessSection } from "./HarnessView";
 import { GeneratedSection } from "./GeneratedView";
 import { buildNote } from "./harness";
@@ -516,7 +518,7 @@ const SORTED_NAMES: [keyof Sorted, string][] = [
   ["pictures", "Pictures named in the reply"], ["notes", "Notes"],
 ];
 
-function ExactFields({ r, plan }: { r: StepReport; plan: Plan }) {
+export function ExactFields({ r, plan }: { r: StepReport; plan: Plan }) {
   return (
     <>
       {r.built?.length ? <Section id="step.report.built" title="Built" extra={r.built.length}>{md(r.built.map((b) => `- ${b}`).join("\n"), plan)}</Section> : null}
@@ -1004,6 +1006,9 @@ export function PartsView({ plan, versions, items, runs, onOpenItem }: {
   const [checked, setChecked] = useState<string | null>(null); // when Check plan was pressed
   const picks = usePlanPicks(plan.id);
   const revises = usePlanRevises(plan.id);
+  const runResults = usePlanResults(plan.id);
+  const copies = usePlanCopies(plan.id);
+  const moves = usePlanMoves(plan.id);
   const harnessNote = buildNote(versions.find((x) => x.n === plan.current)?.harness, ticks);
   const withParts = versions.filter((v) => v.parts).sort((a, b) => a.n - b.n);
   const [picked, setPicked] = useState<number | null>(null);
@@ -1091,6 +1096,8 @@ export function PartsView({ plan, versions, items, runs, onOpenItem }: {
               {claims.filter((x) => x.kind === "step" && x.stepId === st.id).map((x) => <ClaimLine key={x.key} c={x} />)}
               <Md text={linkEntries(`${st.does}\n\n**Check:** ${st.check}`, plan)} cwd={plan.cwd} />
               <StepRevises id={st.id} revises={revises} />
+              <StepResults plan={plan} stepId={st.id} steps={v.parts!.steps} needs={needsOf(v.parts!.steps, picks?.steps)} sv={sv}
+                results={runResults} copies={copies} moves={moves} />
               <ReceiptBox sv={sv} c={checks.find((x) => x.stepId === st.id)} />
               <OwnerReceipt plan={plan} sv={sv} />
               <StepCheckBox plan={plan} stepId={st.id} c={checks.find((x) => x.stepId === st.id)} done={sv?.state === "done" || sv?.state === "failed" || sv?.state === "checking"} />

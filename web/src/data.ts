@@ -176,7 +176,8 @@ export const PLAN_KINDS: [PlanKind, string][] = [
 // A step version: each report on a step, its state and the session's reply (no plan version).
 export type PlanStep = {
   id: string; planId: string; stepId: string; state: "next" | "now" | "checking" | "done" | "failed"; updatedAt: string;
-  resultId?: string; // the run's result the step shows (planResults, bridge results.py)
+  resultId?: string | null; // the run's result the step shows (planResults, bridge results.py)
+  chosenBy?: "owner" | null; // the owner chose that result (moves.py)
   versions: { n: number; state: string; reply: string; at: string; planVersion: number; report?: StepReport;
     by?: string; receiptBy?: "check" | "pictures" | "owner"; receipt?: Receipt; stepV?: number }[]; // stepV: the step's v this round ran on
 };
@@ -749,9 +750,49 @@ export type PlanFolders = { planId: string; folders: string[]; skip: string; liv
 export const LIVE_DEFAULT = ["OWNER_FEEDBACK.md"]; // "Always the real log."
 export type PlanCopy = { id: string; planId: string; stepId: string; run: number; machine: string; path: string; cwd?: string;
   state: "making" | "ready" | "failed" | "removed"; createdAt: string; removedAt?: string; files?: number; bytes?: number; total?: number;
-  seconds?: number; error?: string | null; keptFiles?: number;
+  seconds?: number; error?: string | null; keptFiles?: number; start?: string[];
+  merge?: { with: string; taken: string[]; removed: string[]; merged: string[]; clashes: { file: string; clashes: number }[]; beside: { file: string; other: string; why: string }[] }[];
   folders?: { real: string; copy: string; git: boolean; branch: string; files: number; bytes: number; links?: string[] }[];
-  checks?: { commandId: string; endedAt: string; files?: number; changed?: string[]; others?: string[]; error?: string }[] };
+  checks?: { commandId: string; endedAt: string; files?: number; changed?: string[]; put?: string[]; others?: string[]; error?: string }[] };
+// One result per run of a step (bridge results.py), the owner's moves (moves.py) and puts in the real folder (puts.py).
+export type PlanResult = { id: string; planId: string; stepId: string; run: number; runId: string; machine: string; sessionId: string; from?: string[];
+  state: string; reply: string; report?: StepReport | null; startedAt: string; endedAt?: string | null; minutes?: number | null; versions?: { state: string }[] };
+export type PlanMove = { id: string; planId: string; kind: "continue" | "again" | "back"; resultId: string; stepId: string; run: number; next?: string | null;
+  shown: Record<string, string | null>; cleared: string[]; backward?: boolean; runId?: string | null; at: string };
+export type PlanPut = { id: string; planId: string; resultId: string; kind: "put" | "undo"; of?: string | null; state: "look" | "writing" | "done" | "failed";
+  files: { real: string; rel: string; do: "write" | "remove"; clash: boolean; before: string | null; after: string | null; wrote?: boolean; pick?: string | null }[];
+  clashes: number; digest: string; at: string; writtenAt?: string; undoneBy?: string; error?: string | null };
+function usePlanRows<T>(name: string, planId: string | undefined, sort: (a: T, b: T) => number): T[] {
+  const [c, setC] = useState<T[]>([]);
+  const active = useActive();
+  useEffect(() => {
+    if (!planId || !active) return;
+    return onSnapshot(query(collection(db, name), where("planId", "==", planId)), (s) => (setC(s.docs.map((d) => d.data() as T).sort(sort))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name, planId, active]);
+  return c;
+}
+export const usePlanResults = (planId?: string) => usePlanRows<PlanResult>("planResults", planId, (a, b) => a.run - b.run || a.startedAt.localeCompare(b.startedAt));
+export const usePlanMoves = (planId?: string) => usePlanRows<PlanMove>("planMoves", planId, (a, b) => b.at.localeCompare(a.at));
+export const usePlanPuts = (planId?: string) => usePlanRows<PlanPut>("planPuts", planId, (a, b) => b.at.localeCompare(a.at));
+export type ActCommand = { status: string; error?: string; said?: string; stage?: string };
+export function useCommand(id: string): ActCommand | null {
+  const [c, setC] = useState<{ id: string; c: ActCommand | null }>({ id: "", c: null });
+  useEffect(() => {
+    if (!id) return;
+    return onSnapshot(doc(db, "commands", id), (s) => setC({ id, c: (s.data() as ActCommand) ?? null }));
+  }, [id]);
+  return c.id === id ? c.c : null;
+}
+const sendAct = async (plan: Plan, machine: string, f: Record<string, unknown>) => {
+  const id = newId();
+  await setDoc(doc(db, "commands", id), { id, machine, planId: plan.id, status: "new", createdAt: new Date().toISOString(), ...f });
+  return id;
+};
+export const sendMove = (plan: Plan, r: PlanResult, move: "continue" | "again" | "back", next: string) =>
+  sendAct(plan, plan.machine, { action: "move", move, resultId: r.id, next, prompt: `${move === "back" ? "Go back to" : move === "again" ? "Run again, as" : "Continue from"} ${r.stepId} run ${r.run}` });
+export const sendPut = (plan: Plan, resultId: string, f: { stage: "look" | "write"; undo?: string; digest?: string; picks?: Record<string, "run" | "real"> }) =>
+  sendAct(plan, plan.machine, { action: "put", resultId, ...f, prompt: `${f.undo ? "Undo a put" : "Put in real folder"}: ${f.stage === "look" ? "list the files" : "write"}` });
 export function usePlanFolders(planId: string | undefined): PlanFolders | null {
   const [f, setF] = useState<PlanFolders | null>(null);
   const active = useActive();

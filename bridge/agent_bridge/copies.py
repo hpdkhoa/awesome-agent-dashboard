@@ -8,8 +8,12 @@ written on the plan's page. No folders: the plan's runs work as before, in the p
 
 planCopies/<result id>: {id, planId, stepId, run, runId, machine, path (the run's own copy folder), cwd (where its session
 starts), folders: [{real, copy, git, branch, files, bytes, links}], live, files, bytes, seconds, state making | ready | failed |
-removed, error, checks: [{commandId, startedAt, endedAt, changed: the real files that changed, others: runs going meanwhile}]}.
+removed, error, start (the results its files come from), merge (a join of two), checks: [{commandId, startedAt, endedAt, changed: the real files that changed, others: runs going meanwhile}]}.
 The run's result (planResults) keeps copy {machine, path, cwd}.
+
+A run starts from the chosen result's copy (results.started_from; plan 765e20f1 s3), from the real folders when there is
+none. Two results that did not grow from each other are joined as git merges (joins.py; the owner: "do like git merge and
+do test after merged, the merge should do by context read or need to tell me before any action").
 
 What a copy holds:
   - a folder in git: what git lists (tracked, and untracked but not ignored), as it is on disk now;
@@ -285,6 +289,8 @@ def give_git(top: str, dest: str, branch: str, only: list[str]) -> None:
     if real and os.path.isdir(real):
         for e in os.scandir(real):
             if e.is_file() and not e.name.endswith(".sample"):
+                if e.name == "pre-push" and "one branch per run" in Path(e.path).read_text(encoding="utf-8", errors="replace"):
+                    continue  # the block of the copy it starts from: this copy gets its own
                 name = "pre-push.own" if e.name == "pre-push" else e.name
                 shutil.copy2(e.path, os.path.join(hooks, name))
     Path(hooks, "pre-push").write_text(PRE_PUSH.replace("@BRANCH@", branch), encoding="utf-8", newline="\n")
@@ -410,6 +416,8 @@ class Copies:
             return "ready", self.standing(str(rec.get("cwd") or ""))
         if kind == "have" and job is not None:
             return "ready", self._sub(rec, c)
+        if kind == "new" and any(self.busy(x) for x in self._starts(c, quiet=True)):
+            return "wait", "" if c.get("waitReason") == "copy" else f"{cid}: waits for the run that works in the copy it starts from"
         job = {"error": "", "rid": rec["id"] if rec else results.result_id(c["planId"], str(c["stepId"]), results.root_run(self.store, cid))}
 
         def go():
@@ -428,6 +436,28 @@ class Copies:
         return cwd if cwd and os.path.isdir(cwd) and under(cwd, rec["path"]) else rec["cwd"]
 
     # --- making a copy
+    def _starts(self, c: dict, quiet: bool = False) -> list[dict]:
+        """The copies the run's files come from: those of the results it starts from, without one another already holds."""
+        rid = results.result_id(c["planId"], str(c["stepId"]), results.root_run(self.store, c["id"]))
+        res = self.store.get(f"{results.COLL}/{rid}")
+        frm = list((res.get("from") or []) if res else c["fromResults"] if c.get("fromResults") is not None
+                   else results.started_from(self.store, c["planId"], str(c["stepId"])))
+        held = {a["id"] for x in frm for a in results.ancestors(self.store, x)}
+        out = []
+        for x in frm:
+            rec = self.store.get(f"{COLL}/{x}")
+            r = self.store.get(f"{results.COLL}/{x}") or {}
+            if x in held or not (rec or r.get("copy")):
+                continue  # in another one's copy, or a result made with no folders named: the real folders
+            box = (rec or r["copy"]).get("machine")
+            why = (f"is on box {box}; sending a copy to another box is step s9" if box != self.machine
+                   else "was removed" if not rec or rec.get("state") != "ready" or not os.path.isdir(rec.get("path") or "") else "")
+            if why and not quiet:
+                raise CopyError(f"the copy of {r.get('stepId')} run {r.get('run')} {why}; choose another result")
+            if not why:
+                out.append(rec)
+        return out
+
     def make(self, c: dict) -> dict:
         from .aggregate import work_type_of
 
@@ -437,6 +467,7 @@ class Copies:
         pid, sid = c["planId"], str(c["stepId"])
         plan, pf = {**(self.store.get(f"plans/{pid}") or {}), "id": pid}, self.store.get(f"{FOLDERS}/{pid}") or {}
         folders, skip, live = named(pf), str(pf.get("skip") or ""), text_lines(pf.get("live"))
+        starts = self._starts(c)
         bad = [w for f in folders if (w := refused_folder(f, self.roots, base))]
         if bad:
             raise CopyError("; ".join(bad))
@@ -456,11 +487,15 @@ class Copies:
             path, n = os.path.join(base, wt, pid[:8], f"{safe}-run{run}-{n}"), n + 1
         branch = f"plan-{pid[:8]}-{safe}-run-{run}"
         rec = {"id": rid, "planId": pid, "stepId": sid, "run": run, "runId": root, "machine": self.machine, "path": path,
-               "state": "making", "createdAt": now_iso(), "folders": [], "live": live, "checks": []}
+               "state": "making", "createdAt": now_iso(), "folders": [], "live": live, "checks": [], "start": [x["id"] for x in starts]}
         self.store.put_many({f"{COLL}/{rid}": rec})
         t0 = time.time()
         try:
-            rec = self._fill(rec, plan, folders, skip, live, branch)
+            rec = self._fill(rec, plan, folders, skip, live, branch, starts[0] if starts else None)
+            if len(starts) > 1:
+                from . import joins
+                rec["merge"] = [joins.join(self, rec, x, skip) for x in starts[1:]]
+            self._manifest(rec, skip)
             rec = {**rec, "state": "ready", "seconds": round(time.time() - t0, 2), "error": None}
         except Exception as e:
             self.store.update(f"{COLL}/{rid}", {"state": "failed", "error": redact(str(e), 600)})
@@ -470,12 +505,14 @@ class Copies:
         results.set_copy(self.store, rid, {"machine": self.machine, "path": path, "cwd": rec["cwd"]})
         return rec
 
-    def _fill(self, rec: dict, plan: dict, folders: list[str], skip: str, live: list[str], branch: str) -> dict:
+    def _fill(self, rec: dict, plan: dict, folders: list[str], skip: str, live: list[str], branch: str, start: dict | None = None) -> dict:
         todo, need = [], 0
+        at = {norm(x["real"]): x["copy"] for x in (start or {}).get("folders") or []}
         for f in folders:
-            files, links = taken(f, skip, live)
-            need += sum(os.path.getsize(lp(os.path.join(f, x))) for x in files)
-            todo.append((f, top_of(f), files, links))
+            src = at.get(norm(f), f)  # the chosen result's copy of it; a folder named since: the real one
+            files, links = taken(src, skip, live)
+            need += sum(os.path.getsize(lp(os.path.join(src, x))) for x in files)
+            todo.append((f, src, top_of(src), files, links))
         os.makedirs(rec["path"], exist_ok=True)
         free = shutil.disk_usage(rec["path"]).free
         if free - need < FREE_LEFT:
@@ -483,8 +520,8 @@ class Copies:
                             f"{size(FREE_LEFT)} must stay free (a skip file leaves files out)")
         tops: dict[str, str] = {}
         rows = []
-        for f, top, files, links in todo:
-            unit = top or f
+        for f, src, top, files, links in todo:
+            unit = top or src
             if norm(unit) not in tops:
                 name = os.path.basename(unit.rstrip("\\/")) or "folder"
                 dest, n = os.path.join(rec["path"], name), 2
@@ -493,13 +530,13 @@ class Copies:
                 os.makedirs(dest)
                 tops[norm(unit)] = dest
             dest = tops[norm(unit)]
-            rel = os.path.relpath(os.path.realpath(f), os.path.realpath(unit)) if top else "."
+            rel = os.path.relpath(os.path.realpath(src), os.path.realpath(unit)) if top else "."
             to = dest if rel == "." else os.path.join(dest, rel)
-            n = copy_files(f, to, files)
+            n = copy_files(src, to, files)
             rows.append({"real": f, "copy": to, "git": bool(top), "branch": branch if top else "", "files": len(files),
                          "bytes": n, "links": links[:50]})
-        for top in dict.fromkeys(t for _, t, _, _ in todo if t):
-            only = [os.path.relpath(os.path.realpath(f), os.path.realpath(top)).replace(os.sep, "/") for f, t, _, _ in todo if t == top]
+        for top in dict.fromkeys(t for _, _, t, _, _ in todo if t):
+            only = [os.path.relpath(os.path.realpath(f), os.path.realpath(top)).replace(os.sep, "/") for _, f, t, _, _ in todo if t == top]
             give_git(top, tops[norm(top)], branch, ["" if o == "." else o for o in only])
         cwd = plan.get("cwd") or ""
         home = next((r for r in rows if cwd and under(cwd, r["real"])), None)
@@ -521,6 +558,28 @@ class Copies:
                 except OSError:
                     pass
         return n
+
+    def _manifest(self, rec: dict, skip: str) -> None:
+        """Each file's hash as the run found it, by real folder: what the run changed is told from it (puts.py, joins.py)."""
+        self.data.mkdir(parents=True, exist_ok=True)
+        m = {f["real"]: hashes(f["copy"], skip, rec["live"]) for f in rec["folders"]}
+        self._file(rec["id"], "start").write_text(json.dumps(m), encoding="utf-8")
+
+    def manifest(self, rid: str) -> dict[str, dict[str, str]] | None:
+        f = self._file(rid, "start")
+        return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+
+    def line(self, rec: dict) -> list[dict]:
+        """The copy and those it grew from, nearest first (a join has several)."""
+        out, todo, seen = [], [rec], set()
+        while todo:
+            x = todo.pop(0)
+            if x["id"] in seen:
+                continue
+            seen.add(x["id"])
+            out.append(x)
+            todo += [y for s in x.get("start") or [] if (y := self.store.get(f"{COLL}/{s}"))]
+        return out
 
     def _file(self, rid: str, kind: str) -> Path:
         return self.data / f"{re.sub(r'[^A-Za-z0-9_-]', '-', rid)}.{kind}.json"
@@ -572,14 +631,25 @@ class Copies:
                 "folder only by the owner's button. Files git or the skip file ignores (node_modules, .env, builds) are not in "
                 "the copy. Name files by their full path in the copy.\nReal -> copy:\n" + "\n".join(lines)
                 + ("\nCommit in the copy and push only its branch; main is never pushed from here." if any(f["git"] for f in rec["folders"]) else "")
+                + self._start_note(rec)
                 + ("\nLive files, written at their real path:\n" + "\n".join(live) if live else "") + "\n</run-copy>\n\n")
+
+    def _start_note(self, rec: dict) -> str:
+        src = [self.store.get(f"{results.COLL}/{x}") or {} for x in rec.get("start") or []]
+        if not src:
+            return "\nIts files are the real folder's."
+        out = "\nIts files are those of " + ", ".join(f"{x.get('stepId')} run {x.get('run')}" for x in src) + "."
+        if not rec.get("merge"):
+            return out
+        from .joins import note
+        return out + note(rec, src)
 
     # --- the real folders, before and after
     def _baseline(self, rec: dict, cid: str) -> None:
         pf = self.store.get(f"{FOLDERS}/{rec['planId']}") or {}
         skip = str(pf.get("skip") or "")
         self.data.mkdir(parents=True, exist_ok=True)
-        base = {"skip": skip, "live": rec["live"], "real": {f["real"]: hashes(f["real"], skip, rec["live"]) for f in rec["folders"]
+        base = {"at": now_iso(), "skip": skip, "live": rec["live"], "real": {f["real"]: hashes(f["real"], skip, rec["live"]) for f in rec["folders"]
                                                             if os.path.isdir(f["real"])}}
         self._file(f"{rec['id']}-{cid}", "real").write_text(json.dumps(base), encoding="utf-8")
 
@@ -595,15 +665,19 @@ class Copies:
         t.start()
 
     def _after(self, rid: str, c: dict, f: Path, others: list[str]) -> None:
+        rec_plan = str((self.store.get(f"{COLL}/{rid}") or {}).get("planId") or "")
         try:
             base = json.loads(f.read_text(encoding="utf-8"))
-            out, n = [], 0
+            out, put, n = [], [], 0
             for real, before in base["real"].items():
                 now = hashes(real, base["skip"], base["live"]) if os.path.isdir(real) else {}
                 n += len(before)
-                out += [f"{real}{os.sep}{x}" for x in changed(before, now)]
+                mine = {x for x in {*before, *now} if before.get(x) != now.get(x)
+                        and self.runs.puts.by_button(rec_plan, real, x, now.get(x), str(base.get("at") or ""))}
+                put += [f"{real}{os.sep}{x}" for x in sorted(mine)]
+                out += [f"{real}{os.sep}{x}" for x in changed(before, now) if x.rsplit(" ", 1)[0] not in mine]
             row = {"commandId": c["id"], "startedAt": c.get("startedAt"), "endedAt": now_iso(), "files": n,
-                   "changed": out[:200], "changedCount": len(out), "others": others}
+                   "changed": out[:200], "changedCount": len(out), "others": others, "put": put[:200]}
         except Exception as e:  # noqa: BLE001: shown on the copy, never lost
             row = {"commandId": c["id"], "endedAt": now_iso(), "error": redact(str(e), 300), "changed": [], "others": others}
         rec = self.store.get(f"{COLL}/{rid}")
@@ -661,6 +735,10 @@ class Copies:
             out.append(f"{ahead} commits not pushed, {dirty} files not committed")
         return "; ".join(out) or "no git"
 
+    def _undos(self, rec: dict) -> str:
+        n = sum(1 for p in self.store.where("planPuts", "resultId", rec["id"]) if p.get("state") == "done" and not p.get("undoneBy"))
+        return f"; Undo of {n} puts goes with it" if n else ""
+
     def ask(self, plan: dict, pid: str, rows: list[dict]) -> str:
         rows = sorted(rows, key=lambda r: (r["stepId"], int(r.get("run") or 0)))
         ids = []
@@ -668,7 +746,7 @@ class Copies:
             part = rows[k:k + PER_QUESTION]
             sizes = {r["id"]: self._size(r["path"]) for r in part}
             lines = [f"- {r['stepId']} run {r.get('run')} on {self.machine}: {size(sizes[r['id']])}, {r.get('files') or 0} files copied; "
-                     f"{self.unsaved(r)}\n  - {r['path']}" for r in part]
+                     f"{self.unsaved(r)}{self._undos(r)}\n  - {r['path']}" for r in part]
             total = size(sum(sizes.values()))
             text = (f"- Plan {pid[:8]} \"{plan.get('title', '')[:120]}\" is closed; its runs' copies are still on {self.machine}\n"
                     f"- {len(part)} copies, {total}; results, reports and the files attached to them stay\n"

@@ -81,6 +81,7 @@ from .boardformat import board_gaps, update_block
 from .planfrom import NO_EDITS, mark_quotes, note_command, plan_prompt, scoped, system_args
 from . import results
 from .copies import Copies
+from .puts import PutError, Puts
 from .endguard import is_step_run
 from .redact import redact
 from .results import root_run
@@ -546,6 +547,7 @@ class Runs:
         # read); on_roots tells the others that keep their own copy (the file viewer); env_path is where WORK_ROOTS lives
         self.on_roots: list = []
         self.copies = Copies(self)  # a folder copy per run (copies.py, plan 765e20f1 s2)
+        self.puts = Puts(self.copies)  # Put in real folder, only by the owner's button (puts.py, s3)
         self.budget = None  # budget.Budget (step i5): set by cli.py; None = no guard (tests, dry runs)
         self.env_path: Path | None = None
         # s3 (plan 1c08f4c2): this machine's Ollama models, published on machines/<machine> (status.own_state)
@@ -580,6 +582,7 @@ class Runs:
             self.store.update(f"commands/{c['id']}", {"status": "lost", "endedAt": now_iso(), "error": error})
             self._answer_back(c, {"status": "answered", "error": error})
             log.append(f"{c['id']}: lost to a bridge restart")
+        log += self.puts.recover()  # a put in a real folder the last end cut half way
         return log + self._settle_stopping() + self.chains.resume()  # chain.py: a chain left on goes on with the steps not done
 
     def _settle_stopping(self) -> list[str]:
@@ -738,6 +741,8 @@ class Runs:
                     else self.rounds.command(c) if action == "round"
                     else self.coordinator.start(c) if action == "coordinator"
                     else self._copies_answer(c) if action == "copies_answer"
+                    else self._move(c) if action == "move"
+                    else self._put(c) if action == "put"
                     else self._add_root(c) if action == "add_root"
                     else self._search(c) if action == "search"
                     else self._local(c) if action == "local"
@@ -1511,6 +1516,35 @@ class Runs:
             except Exception:  # the chain re-checks on the next run's end and at the bridge's start
                 pass
         return line
+
+    def _move(self, c: dict) -> str:
+        """The owner's Continue, Run again or Go back on a result (moves.py): bridge work; a run it starts is a new command."""
+        from .moves import act
+        try:
+            line = act(self.store, c, self.machine)
+        except ValueError as e:
+            self.store.update(f"commands/{c['id']}", {"status": "failed", "endedAt": now_iso(), "error": str(e)})
+            return f"{c['id']}: refused, {e}"
+        self.store.update(f"commands/{c['id']}", {"status": "done", "endedAt": now_iso(), "said": line})
+        return f"{c['id']}: {line}"
+
+    def _put(self, c: dict) -> str:
+        """The owner's Put in real folder or Undo on a result (puts.py): the list, or the write of that list. Off the loop:
+        hashing a big folder takes a while."""
+        self.store.update(f"commands/{c['id']}", {"status": "running", "startedAt": now_iso()})
+
+        def go():
+            try:
+                fields = {"status": "done", "said": self.puts.act(c)}
+            except PutError as e:
+                fields = {"status": "failed", "error": str(e)}
+            except Exception as e:  # noqa: BLE001: shown on the page's button
+                fields = {"status": "failed", "error": redact(f"{type(e).__name__}: {e}", 400)}
+            self.store.update(f"commands/{c['id']}", {**fields, "endedAt": now_iso()})
+        t = threading.Thread(target=go, daemon=True)
+        self.copies.ends.append(t)
+        t.start()
+        return f"{c['id']}: put, {c.get('stage') or 'look'}"
 
     def _copies_answer(self, c: dict) -> str:
         """The owner's answer on a closed plan's copies (copies.py): bridge work only, no Claude run."""
