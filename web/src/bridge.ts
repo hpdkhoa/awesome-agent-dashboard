@@ -86,7 +86,7 @@ export async function postTo<T>(url: string, path: string, body: unknown, signal
   return j as T;
 }
 
-// The first box: the daily digest, the records' human copy, hayaku's packs and this tab's read count.
+// The first box: only this tab's read count goes there (pageReads.ts), so it is counted once.
 export async function bridgePost<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const url = await filesUrl();
   if (!url) throw new BridgeDown("The file viewer is off: set FILES_URL on the bridge.");

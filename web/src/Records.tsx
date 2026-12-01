@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { boxes } from "./bridge";
-import { byId as once, fuse, silent } from "./eachBox";
-import { bridgePost, bridgePostEach } from "./FileView";
+import { byId as once, fuse, silent, type FromBox } from "./eachBox";
+import { bridgePostEach } from "./FileView";
 import { ownerOf } from "./fs";
 import { collection, getDocs, limit, onSnapshot, orderBy, query, isGone, startAfter, useUpKey, where, type QueryDocumentSnapshot } from "./fs";
 import { db } from "./firebase";
@@ -255,16 +255,22 @@ function RecordGraph({ r, rows, onPick }: { r: Rec; rows: Rec[]; onPick: (id: st
 function HumanCopy({ rows }: { rows: Rec[] }) {
   const areas = [...new Set(rows.map((r) => r.area ?? "general"))].sort();
   const [area, setArea] = useState("");
-  const [got, setGot] = useState<string | null>(null);
-  const make = () => bridgePost<{ text: string }>("/text", { recordsCopy: area }).then((x) => setGot(x.text), (e) => setGot(`**Failed:** ${(e as Error).message ?? e}`));
+  // one copy per box that keeps its own records (the owner, 2026-12-02: "Build all three")
+  const [all, setAll] = useState<FromBox<{ text: string }>[] | string | null>(null);
+  const make = () => boxes().then((list) => bridgePostEach<{ text: string }>("/text", { recordsCopy: area }, list)).then(setAll, (e) => setAll(String((e as Error).message ?? e)));
   return (
-    <Section id="records.copy" title="Human copy" extra="one page per area, made from the records, like rules-review.md" open={false}>
+    <Section id="records.copy" title="Human copy" extra="one page per area and box, made from the records, like rules-review.md" open={false}>
       <select value={area} onChange={(e) => setArea(e.target.value)}>
         <option value="">all areas</option>
         {areas.map((a) => <option key={a} value={a}>{a}</option>)}
       </select>{" "}
       <button onClick={make}>Make the copy</button>
-      {got && <div data-human-copy><Md text={got} cwd="" /></div>}
+      {typeof all === "string" && <p className="bad small">{all}</p>}
+      {Array.isArray(all) && all.map(({ box, got, error }) => (
+        <Section key={box} id={`records.copy.${box}`} title={box} extra={got ? area || "all areas" : "no answer"}>
+          {got ? <div data-human-copy={box}><Md text={got.text} cwd="" /></div> : <p className="bad small" data-human-copy={box}>{error}</p>}
+        </Section>
+      ))}
     </Section>
   );
 }
