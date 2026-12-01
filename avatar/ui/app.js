@@ -1181,6 +1181,7 @@ function noticeShow() {
   setText($("nttitle"), n.title || ""); setText($("ntwhen"), nAgo(n.at));
   setText($("ntnum"), `${ntAt + 1} of ${ntList.length}`);
   $("ntback").disabled = ntAt === 0; $("ntnext").disabled = ntAt >= ntList.length - 1;
+  $("ntall").hidden = ntList.length < 2;           // one notice: its x closes it
   if (ntDrawn !== n.id + text) {                   // the scroll stays when the same notice gets its full text
     const at = ntDrawn && ntDrawn.startsWith(n.id) ? $("nttext").scrollTop : 0;
     $("nttext").innerHTML = window.MD ? window.MD(text, () => null) : esc(text);
@@ -1208,10 +1209,14 @@ function noticeDrop(n) {
   if (ntAt > i || ntAt >= ntList.length) ntAt = Math.max(0, ntAt - 1);
   noticeSave(); noticeShow();
 }
+// the owner, 2026-12-01: "hayaku noti bubble need a close all button": every notice in the list goes; one of a box not
+// heard yet was never counted, so it still shows when its box answers
+function noticeCloseAll() { ntList = []; ntAt = 0; ntFull.clear(); noticeSave(); noticeShow(); }
 async function noticeClick(t) {
   const n = ntList[ntAt];
   if (!n) return;
   if (t.closest("#ntx")) return noticeDrop(n);
+  if (t.closest("#ntall")) return noticeCloseAll();
   if (t.closest("#ntback")) { if (ntAt > 0) { ntAt -= 1; noticeShow(); } return; }
   if (t.closest("#ntnext")) { if (ntAt < ntList.length - 1) { ntAt += 1; noticeShow(); } return; }
   if (t.closest(".ntnav")) return;                 // beside an arrow
