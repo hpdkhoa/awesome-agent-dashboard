@@ -504,7 +504,9 @@ def test_a_message_over_the_size_goes_to_a_fresh_session_with_a_handoff(tmp_path
     assert store.get("plans/pl")["sessionId"] == c["sessionId"] and store.get("plans/pl")["previousSessionId"] == "old-session"
     c = wait_done(runs, "m1", store)
     assert c["status"] == "done" and "first reply" in Texts(None, tmp_path / "out").run("m1")["text"]  # the handoff reached claude
-    # under the size, or "never": resume as before
+    # under the size, or "never": resume as before (the session is not idle here: o8 has its own test)
+    from datetime import datetime, timezone
+    log.write_text(log.read_text(encoding="utf-8").replace("2026-11-10T01:00:0", datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:0")), encoding="utf-8")
     store.put_many({"meta/runs": {"freshOver": 1000000}})
     cmd(store, "m2", action="message", sessionId="old-session", cwd=str(work), prompt="again")
     assert "sent to session old-session" in runs.step()[0]
@@ -518,6 +520,40 @@ def test_a_message_over_the_size_goes_to_a_fresh_session_with_a_handoff(tmp_path
     runs.step()
     assert store.get("commands/m4")["sessionId"] == "old-session" and "freshFrom" not in store.get("commands/m4")  # "never" resumes
     wait_done(runs, "m4", store)
+
+
+def test_a_message_to_an_idle_big_session_goes_to_a_fresh_session(tmp_path, monkeypatch):
+    # plan 5932c351 o8 (the owner, 2026-11-22): "Add step: handoff on idle", "but I want the session > 200k token will be cut"
+    from datetime import datetime, timedelta, timezone
+
+    store, runs, work = setup(tmp_path, monkeypatch)
+    log = tmp_path / "logs" / "proj" / "old-session.jsonl"
+    store.put_many({"meta/runs": {"freshOver": 500000}})
+
+    def case(cid, minutes, context, **f):
+        at = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        log.write_text("\n".join(json.dumps(x) for x in [
+            {"type": "user", "timestamp": at, "origin": {"kind": "human"}, "message": {"content": "first ask"}},
+            {"type": "assistant", "timestamp": at, "message": {"id": "a1", "model": "m", "content": [{"type": "text", "text": "first reply"}],
+                                                                "usage": {"cache_read_input_tokens": context}}},
+            {"type": "assistant", "timestamp": at, "message": {"stop_reason": "end_turn", "model": "m", "content": []}},
+        ]) + "\n", encoding="utf-8")
+        cmd(store, cid, action="message", sessionId="old-session", cwd=str(work), prompt="carry on", **f)
+        runs.step()
+        return store.get(f"commands/{cid}")
+
+    c = case("i1", 61, 200001)
+    assert c["freshFrom"] == "old-session" and c["freshWhy"] == "idle" and c["contextTokens"] == 200001
+    wait_done(runs, "i1", store)
+    for cid, minutes, context, f in (("i2", 59, 400000, {}), ("i3", 61, 200000, {}), ("i4", 61, 400000, {"fresh": "never"})):
+        c = case(cid, minutes, context, **f)
+        assert c["sessionId"] == "old-session" and "freshFrom" not in c, cid
+        wait_done(runs, cid, store)
+    # a session in a turn or open in the app still waits: no fresh session is started for it
+    for cid, why in (("i5", "turn"), ("i6", "app")):
+        monkeypatch.setattr(runs, "wait_reason", lambda sid, force=False, w=why: w)
+        c = case(cid, 61, 400000)
+        assert c["status"] == "waiting" and c["waitReason"] == why and "freshFrom" not in c, cid
 
 
 def test_every_run_carries_the_owners_reply_style_once():

@@ -66,7 +66,7 @@ from pathlib import Path
 
 from .aggregate import work_type_of
 from .archiver import Archiver
-from .handoff import CHOICES, DEFAULT_FRESH_OVER, handoff_prompt, last_context, should_fresh
+from .handoff import CHOICES, DEFAULT_FRESH_OVER, handoff_prompt, last_call, last_context, should_fresh, should_fresh_idle
 from .digest import find_log, write_pages
 from .logs import window_cost
 from .inbox import KINDS, PLAN_FORMAT, Inbox, format_of, now_iso
@@ -1226,6 +1226,15 @@ class Runs:
             if why == "app" and self._push_close(c, sid):
                 return f"{c['id']}: waited 3 minutes for session {sid}, the owner is pushed to close it in the app"
             return None
+        # o8: only where the session would be resumed now, so a session in a turn or open in the app still waits
+        idle, context = self._idle_choice(c, sid)
+        if idle:
+            line = self._fresh_message(c, sid, cwd, text, wt, context)
+            self.store.update(path, {"freshWhy": "idle"})
+            if self.archiver.of(c["id"]) == "archived":
+                self.archiver.ask_unarchive(c["id"])
+                self.store.update(path, {"archive": "unarchiving"})
+            return line
         mode, kind = self.mode(c), c.get("kind") if c.get("kind") in KINDS else ""
         if c.get("generate"):
             try:
@@ -1306,6 +1315,13 @@ class Runs:
         if choice == "auto" and path is None:
             return False, 0  # nothing to measure: resume as before
         return should_fresh(choice, context, over), context
+
+    def _idle_choice(self, c: dict, sid: str) -> tuple[bool, int]:
+        """(hand off because the session is idle over 1 hour with over 200k tokens?, its context): should_fresh_idle."""
+        choice = c.get("fresh") if c.get("fresh") in CHOICES else "auto"
+        path = self._log_of(sid)
+        context, at = last_call(path) if path else (0, 0.0)
+        return should_fresh_idle(choice, context, at, time.time()), context
 
     def _fresh_message(self, c: dict, sid: str, cwd: str, text: str, wt: str, context: int) -> str:
         """The message goes to a new session with a handoff built from the old session's log on this PC. A plan the
