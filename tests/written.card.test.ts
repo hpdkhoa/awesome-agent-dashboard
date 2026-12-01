@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { HeldNote, InboxList, InboxView, WrittenWork, heldFor, statusText } from "../web/src/Inbox";
-import { leftLive, type InboxItem } from "../web/src/data";
+import { PAGE, inboxShown, leftLive, missingParents, type InboxItem } from "../web/src/data";
 
 // the owner, 2026-11-29: pick "A: mục Written", note "default is closed"; "Vẫn giữ, hiện rõ là đang giữ"
 const item = {
@@ -58,5 +58,31 @@ describe("held review note", () => {
   });
   it("re-reads a Show more copy only when its row left the live list", () => {
     expect(leftLive(["a", "b", "c"], [{ id: "b" }], [{ id: "a" }, { id: "b" }])).toEqual(["a"]);
+  });
+});
+
+// the owner, 2026-12-01: "question để trong review cha đi chứ tại sao lại hide luôn cả review chưa done vậy?"
+describe("a review not done is never cut off the inbox", () => {
+  const at = (n: number) => `2026-11-30T10:${String(n).padStart(2, "0")}:00+00:00`;
+  const newer = Array.from({ length: 13 }, (_, n) => ({ ...q, id: `n${n}`, reviewId: undefined, title: `New ${n}`,
+    status: "delivering", createdAt: at(20 + n) }) as unknown as InboxItem);
+  const review = { ...item, title: "Old review", status: "open", answer: null, createdAt: at(1) } as unknown as InboxItem;
+  const ask = { ...q, title: "Its question", createdAt: at(10) } as InboxItem;
+  it("shows the old review with its question inside, not as its own message", () => {
+    const shown = inboxShown([...newer, ask, review]);
+    expect(shown).toHaveLength(PAGE + 2); // the newest 10, the open question, the review
+    const list = renderToStaticMarkup(createElement(InboxList, { items: shown, onPick: () => undefined }));
+    expect(list).toContain("Old review");
+    expect(list).toContain("1 of 1 questions waiting");
+    expect(list).not.toContain("Its question");
+  });
+  it("keeps a review answered but not done, and cuts an answered question past the newest 10", () => {
+    const ids = inboxShown([...newer, { ...review, status: "answered" } as InboxItem]).map((i) => i.id);
+    expect(ids).toContain("r1");
+    expect(ids).not.toContain("n0");
+  });
+  it("asks for a question's review when it has left the live list", () => {
+    expect(missingParents([ask, { ...ask, id: "q2" } as InboxItem])).toEqual(["r1"]);
+    expect(missingParents([ask, review])).toEqual([]);
   });
 });

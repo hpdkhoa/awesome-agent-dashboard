@@ -2,7 +2,7 @@ import { needsNote, type OwnNeeds } from "./needs";
 import type { Phase } from "./phases";
 import { checkHash, itemHash, type HarnessItem, type HarnessTicks } from "./harness";
 import type { Base, Format, Kind } from "./planCheck";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { StepCommand } from "./runTree";
 import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, setDoc, startAfter, updateDoc, where, type QueryConstraint, type QueryDocumentSnapshot, isGone, useUpKey } from "./fs";
 import { db } from "./firebase";
@@ -465,7 +465,23 @@ export function usePlanVersions(planId: string | undefined): PlanVersion[] | nul
 }
 // only the items still open, answered or being delivered; the rest behind Show more (usePager)
 export const INBOX_LIVE = ["open", "answered", "delivering"];
-export const useInbox = () => useCollection<InboxItem>("inbox", where("status", "in", INBOX_LIVE), orderBy("createdAt", "desc"), limit(PAGE));
+// The owner, 2026-12-01: "question để trong review cha đi chứ tại sao lại hide luôn cả review chưa done vậy?": the
+// newest PAGE, plus every open item, every review not done and the review of every question shown, however old. A
+// question whose review is not loaded would be listed as its own message (Inbox.tsx inReview).
+export function inboxShown(live: InboxItem[]): InboxItem[] {
+  const top = new Set(newestFirst(live, "createdAt").slice(0, PAGE).map((i) => i.id));
+  return live.filter((i) => top.has(i.id) || i.status === "open" || i.kind === "result");
+}
+// the reviews of the questions shown that are not in rows (already delivered or closed): read by id
+export const missingParents = (rows: InboxItem[]): string[] =>
+  [...new Set(rows.map((i) => i.reviewId ?? "").filter((id) => id && !rows.some((r) => r.id === id)))].sort();
+export function useInbox(): InboxItem[] | null {
+  const live = useCollection<InboxItem>("inbox", where("status", "in", INBOX_LIVE), orderBy("createdAt", "desc"));
+  const rows = useMemo(() => live && inboxShown(live), [live]);
+  const need = missingParents(rows ?? []);
+  const parents = useCollection<InboxItem>(`inbox@${need.join(",")}`, where("id", "in", need));
+  return useMemo(() => rows && [...rows, ...(parents ?? []).filter((p) => !rows.some((r) => r.id === p.id))], [rows, parents]);
+}
 
 // The owner's answer. The session picks it up live, or the bridge resumes the session if it has closed.
 export const answerItem = (id: string, choice: string, text: string) =>
