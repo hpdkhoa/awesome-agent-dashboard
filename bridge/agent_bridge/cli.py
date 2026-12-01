@@ -289,7 +289,7 @@ def main(argv: list[str] | None = None) -> None:
             serve(files,
                   list(cfg.site_origins), cfg.files_port, Texts(cfg.logs, data_dir() / "runs", local, store), health=health,
                   data=_data_api(store) if is_local(store) else None,
-                  packs=_packs(store) if is_local(store) else None)
+                  packs=_packs(store) if is_local(store) else None, sends=runs.sends if runs is not None else None)
             store.put_many({"meta/files": {"url": cfg.files_url}})
             print(f"file viewer on 127.0.0.1:{cfg.files_port} for {cfg.files_url}", flush=True)
         from .status import Publisher, Status, serve as serve_status
@@ -307,14 +307,16 @@ def main(argv: list[str] | None = None) -> None:
         status.feeds = LocalAccountFeeds(store)
         if runs is not None:
             runs.prefs_feed = doc_feed(store, "meta/runs")
-        if is_local(store):
+        if runs is not None:  # s9: this box's address, and the database it works on
+            runs.sends.url, runs.sends.db = cfg.files_url, cfg.db_host_url or cfg.files_url
+        if is_local(store) or cfg.db_host_url:
             from .registry import Registry
 
             control = Firestore(Session(cfg))
             if runs is not None:  # F8: claims on the control plane every box shares
                 from .claims import Claims
                 runs.claims = Claims(control, store, cfg.machine, former=runs.former)
-            registry = Registry(control, cfg.machine, cfg.files_url, "local")
+            registry = Registry(control, cfg.machine, cfg.files_url, "local" if is_local(store) else "host", host=cfg.db_host_url)
     stamp = lambda: time.strftime("%Y-%m-%d %H:%M:%S")
     next_sync = 0.0
     next_minute = 0.0
@@ -353,7 +355,8 @@ def main(argv: list[str] | None = None) -> None:
                         print(f"{stamp()} {line}", flush=True)
                 except (Exception, SystemExit) as e:
                     print(f"{stamp()} registry waits: {str(e).splitlines()[0][:120]}", flush=True)
-                store.trim_changes(store.seq() - KEEP_CHANGES)  # the page's live updates never look further back
+                if is_local(store):
+                    store.trim_changes(store.seq() - KEEP_CHANGES)  # the page's live updates never look further back
             if publisher is not None:
                 # p11: every 5 s turn; writes only when a value changed (an avatar sees it within ~5 s), else nothing
                 publisher.publish(status.publish_state())

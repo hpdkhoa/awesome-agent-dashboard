@@ -784,8 +784,10 @@ export function useClaims(planId: string | undefined): Claim[] {
 // The plan's folders and its runs' copies (plan 765e20f1 s2, bridge copies.py).
 export type PlanFolders = { planId: string; folders: string[]; skip: string; live: string[]; updatedAt: string };
 export const LIVE_DEFAULT = ["OWNER_FEEDBACK.md"]; // "Always the real log."
+// sentOf, from, got: sent here from another box (bridge sends.py); home: a run's copy on another box than the plan's folders
 export type PlanCopy = { id: string; planId: string; stepId: string; run: number; machine: string; path: string; cwd?: string;
-  state: "making" | "ready" | "failed" | "removed"; createdAt: string; removedAt?: string; files?: number; bytes?: number; total?: number;
+  state: "making" | "sending" | "ready" | "failed" | "removed"; createdAt: string; removedAt?: string;
+  sentOf?: string; from?: string; got?: number; home?: string; files?: number; bytes?: number; total?: number;
   seconds?: number; error?: string | null; keptFiles?: number; start?: string[];
   fork?: boolean; reported?: { from: string; copy: string; bytes: number }[]; left?: string[]; // a fork's starting files (forks.py)
   merge?: { with: string; taken: string[]; removed: string[]; merged: string[]; clashes: { file: string; clashes: number }[]; beside: { file: string; other: string; why: string }[] }[];
@@ -838,6 +840,9 @@ const sendAct = async (plan: Plan, machine: string, f: Record<string, unknown>) 
 };
 export const sendMove = (plan: Plan, r: PlanResult, move: "continue" | "again" | "back", next: string) =>
   sendAct(plan, plan.machine, { action: "move", move, resultId: r.id, next, prompt: `${move === "back" ? "Go back to" : move === "again" ? "Run again, as" : "Continue from"} ${r.stepId} run ${r.run}` });
+// Continue on the box you picked: that box's bridge makes the move once every copy sent to it is there (sends.ts)
+export const sendMoveOn = (plan: Plan, r: PlanResult, next: string, box: string, sends: Record<string, string>) =>
+  sendAct(plan, box, { action: "move", move: "continue", box, sends, resultId: r.id, next, prompt: `Continue from ${r.stepId} run ${r.run} on ${box}` });
 export const sendPut = (plan: Plan, resultId: string, f: { stage: "look" | "write"; undo?: string; digest?: string; picks?: Record<string, "run" | "real"> }) =>
   sendAct(plan, plan.machine, { action: "put", resultId, ...f, prompt: `${f.undo ? "Undo a put" : "Put in real folder"}: ${f.stage === "look" ? "list the files" : "write"}` });
 // the command names the old plan as forkFrom, never planId: the old plan's records stay as they are

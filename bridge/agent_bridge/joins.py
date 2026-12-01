@@ -42,7 +42,7 @@ def _base(copies, a: dict, b: dict, both: list[str], real: str, rel: str, want: 
     """A file holding the base's bytes, found by its hash: in a copy both grew from, the real folder, or git's history."""
     if not want:
         return None
-    rows = [copies.store.get(f"planCopies/{x}") or {} for x in both]
+    rows = [copies.here(x) or {} for x in both]
     folders = [(f["copy"]) for r in [*rows, a, b] for f in r.get("folders") or [] if f["real"] == real]
     for d in [*folders, real]:
         p = os.path.join(d, rel)
@@ -76,7 +76,7 @@ def merge_lines(ours: str, theirs: str, base: str | None, names: tuple[str, str]
 
 def join(copies, rec: dict, other: dict, skip: str) -> dict:
     """Joins another result's copy into rec's folders, already filled from its first result. Returns what was done."""
-    first = copies.store.get(f"planCopies/{rec['start'][0]}") or {}
+    first = copies.here(rec["start"][0]) or {}
     names = tuple(f"{x['stepId']} run {x['run']}" for x in (first, other))
     sa, sb, both = _sides(copies, first, other)
     out = {"with": other["id"], "taken": [], "removed": [], "merged": [], "clashes": [], "beside": []}

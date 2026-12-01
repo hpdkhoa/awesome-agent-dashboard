@@ -33,7 +33,7 @@ export function Boxes() {
       )}
       {list?.map((b) => {
         const up = live.find((x) => x.url === b.url)?.up;
-        const state = b.plugged === false ? "unplugged" : b.db !== "local" ? "old bridge, update it" : up === false ? "off" : "on";
+        const state = b.plugged === false ? "unplugged" : b.db === "host" ? "on another box's database" : b.db !== "local" ? "old bridge, update it" : up === false ? "off" : "on";
         return (
           <div key={b.name} className="ucheck">
             <div className="ucheck-head">
@@ -47,7 +47,7 @@ export function Boxes() {
                 <button disabled={busy === b.name} onClick={() => act(b.name, setPlugged(b.name, false))}>Unplug</button>
               )}
             </div>
-            <p className="small muted">{b.url.replace(/^https?:\/\//, "")} · {ago(b.seenAt)}</p>
+            <p className="small muted">{b.url.replace(/^https?:\/\//, "")} · {ago(b.seenAt)}{b.db === "host" ? ` · its data: ${list.find((x) => x.url === b.dbHost)?.name ?? b.dbHost}` : ""}</p>
           </div>
         );
       })}

@@ -8,7 +8,7 @@
 import { collection, doc, getDocs, setDoc } from "firebase/firestore";
 import { auth, db } from "./firebase";
 
-export type Box = { name: string; url: string; plugged: boolean; db?: string; seenAt?: string };
+export type Box = { name: string; url: string; plugged: boolean; db?: string; dbHost?: string; seenAt?: string }; // db "host": it works on the database of the box at dbHost
 
 const KEY = "aad.boxes";
 const FRESH_MS = 10 * 60 * 1000;

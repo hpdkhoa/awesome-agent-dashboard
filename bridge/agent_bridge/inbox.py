@@ -2084,6 +2084,23 @@ def server(slog=None):
                 else f"Refused: {holder_text(held)}. Do not work on it.")
 
     @mcp.tool()
+    async def live_file(file: str, add: str = "") -> str:
+        """Only for a run on another box than the one that has the plan's real folders: adds lines to the end of a live
+        file there (the feedback log), or, with add empty, reads it. file: its name or its full path on that box. That
+        box's bridge writes it; a run on that box itself uses the file at its real path."""
+        from . import livefiles
+
+        try:
+            i = await asyncio.to_thread(livefiles.ask, inbox.store, inbox.machine, inbox.cwd, file, add)
+        except ValueError as e:
+            return str(e)
+        for _ in range(45):
+            await asyncio.sleep(2)
+            if (said := await asyncio.to_thread(livefiles.take, inbox.store, i)) is not None:
+                return said
+        return await asyncio.to_thread(livefiles.drop, inbox.store, i)
+
+    @mcp.tool()
     async def inbox_reply(item_id: str, text: str) -> str:
         """Reply to the owner's question back on an inbox question: a few words (an svg drawing in the text is fine
         when it explains better). It never answers the question for the owner. Then call inbox_wait."""

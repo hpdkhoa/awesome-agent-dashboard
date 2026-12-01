@@ -80,9 +80,11 @@ from .glance import Glance
 from .boardformat import board_gaps, update_block
 from .planfrom import NO_EDITS, mark_quotes, note_command, plan_prompt, scoped, system_args
 from . import results
-from .copies import Copies
+from .copies import Copies, CopyError
 from .puts import PutError, Puts
 from .forks import ForkError, Forks
+from .livefiles import LiveFiles
+from .sends import Sends
 from .endguard import is_step_run
 from .redact import redact
 from .results import root_run
@@ -550,6 +552,8 @@ class Runs:
         self.copies = Copies(self)  # a folder copy per run (copies.py, plan 765e20f1 s2)
         self.puts = Puts(self.copies)  # Put in real folder, only by the owner's button (puts.py, s3)
         self.forks = Forks(self.copies)  # Fork to a new goal, only by the owner's button (forks.py, s5)
+        self.sends = Sends(self)  # a copy sent to another box (sends.py, s9); cli.py gives it this box's address
+        self.live_files = LiveFiles(self.copies)  # the real log for runs on other boxes (livefiles.py, s9)
         self.budget = None  # budget.Budget (step i5): set by cli.py; None = no guard (tests, dry runs)
         self.env_path: Path | None = None
         # s3 (plan 1c08f4c2): this machine's Ollama models, published on machines/<machine> (status.own_state)
@@ -586,6 +590,7 @@ class Runs:
             log.append(f"{c['id']}: lost to a bridge restart")
         log += self.puts.recover()  # a put in a real folder the last end cut half way
         log += self.forks.recover()  # a fork the last end cut half way
+        log += self.sends.recover()  # a copy that was being sent here
         return log + self._settle_stopping() + self.chains.resume()  # chain.py: a chain left on goes on with the steps not done
 
     def _settle_stopping(self) -> list[str]:
@@ -764,6 +769,10 @@ class Runs:
                 log.append(self._finish(cid, p))
         log += self._archiver_freed()
         log += self._continue_due()
+        try:
+            log += self.live_files.scan()
+        except Exception as e:  # noqa: BLE001: a live file never stops the runs
+            log.append(f"live files failed: {type(e).__name__}: {str(e)[:200]}")
         try:
             log += self.copies.scan()
         except Exception as e:  # noqa: BLE001: the question about a closed plan's copies never stops the runs
@@ -1545,6 +1554,8 @@ class Runs:
     def _move(self, c: dict) -> str:
         """The owner's Continue, Run again or Go back on a result (moves.py): bridge work; a run it starts is a new command."""
         from .moves import act
+        if c.get("box"):
+            return self._move_here(c)
         try:
             line = act(self.store, c, self.machine)
         except ValueError as e:
@@ -1552,6 +1563,34 @@ class Runs:
             return f"{c['id']}: refused, {e}"
         self.store.update(f"commands/{c['id']}", {"status": "done", "endedAt": now_iso(), "said": line})
         return f"{c['id']}: {line}"
+
+    def _move_here(self, c: dict) -> str:
+        """Continue on the box the owner picked, this one (sends.py): off the loop, since it waits for the copies sent
+        here; the move is made after the last of them, or not at all."""
+        self.store.update(f"commands/{c['id']}", {"status": "running", "startedAt": now_iso()})
+
+        def go():
+            from .moves import act, would_start
+            pid, rid, nxt = str(c.get("planId") or ""), str(c.get("resultId") or ""), str(c.get("next") or "")
+            try:
+                if c.get("box") != self.machine or c.get("move") != "continue":
+                    raise ValueError("a box is picked for Continue, on that box")
+                self.sends.wait(pid, rid, nxt, c.get("sends") or {})
+                plan = self.store.get(f"plans/{pid}") or {}
+                starts = self.copies.start_recs(pid, would_start(self.store, pid, rid, nxt), quiet=True)
+                away = self.copies.home(plan, self.store.get(f"planFolders/{pid}") or {})
+                if away and not starts:
+                    raise ValueError(f"that run has no copy to start from on box {self.machine}; its real folders are on box {away}")
+                fields = {"status": "done", "said": act(self.store, c, self.machine, starts[0]["cwd"] if away else "")}
+            except (ValueError, CopyError) as e:
+                fields = {"status": "failed", "error": redact(str(e), 600)}
+            except Exception as e:  # noqa: BLE001: shown on the page's button
+                fields = {"status": "failed", "error": redact(f"{type(e).__name__}: {e}", 400)}
+            self.store.update(f"commands/{c['id']}", {**fields, "endedAt": now_iso()})
+        t = threading.Thread(target=go, daemon=True)
+        self.copies.ends.append(t)
+        t.start()
+        return f"{c['id']}: continue on {c.get('box')}"
 
     def _put(self, c: dict) -> str:
         """The owner's Put in real folder or Undo on a result (puts.py): the list, or the write of that list. Off the loop:

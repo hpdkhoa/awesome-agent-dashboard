@@ -220,7 +220,7 @@ class Files:
         return full if inside(full, root) and os.path.isfile(full) and not secret(full) else None
 
 
-def handler(files: Files, origins: list[str], texts=None, usage=None, health=None, data=None, packs=None):
+def handler(files: Files, origins: list[str], texts=None, usage=None, health=None, data=None, packs=None, sends=None):
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -290,7 +290,7 @@ def handler(files: Files, origins: list[str], texts=None, usage=None, health=Non
                     return self._json(400, {"error": str(e)})
                 except Exception as e:
                     return self._json(500, {"error": f"the pack store refused: {type(e).__name__}"})
-            if self.path not in ("/ticket", "/list", "/text", "/usage", "/health", "/restart") or (self.path == "/text" and texts is None) or (self.path == "/usage" and usage is None) or (self.path in ("/health", "/restart") and health is None):
+            if self.path not in ("/ticket", "/list", *(("/send",) if sends is not None else ()), "/text", "/usage", "/health", "/restart") or (self.path == "/text" and texts is None) or (self.path == "/usage" and usage is None) or (self.path in ("/health", "/restart") and health is None):
                 size = int(self.headers.get("Content-Length") or 0)
                 self.rfile.read(min(size, 4 * 1024 * 1024))  # an unread body is taken as the next request on this connection
                 self.close_connection = self.close_connection or size > 4 * 1024 * 1024
@@ -311,6 +311,9 @@ def handler(files: Files, origins: list[str], texts=None, usage=None, health=Non
                     if self.path == "/health":
                         return self._json(200, health.answer(body))
                     return self._json(200, health.restart(body, "the owner"))
+                if self.path == "/send":  # a run's copy to another box (sends.py, plan 765e20f1 s9)
+                    files.verify(auth[7:])
+                    return self._json(200, sends.answer(body))
                 if self.path == "/list":  # s5: the local run's file picker
                     return self._json(200, files.listing(auth[7:], str(body.get("folder", ""))))
                 self._json(200, files.ticket(auth[7:], str(body.get("path", "")), str(body.get("cwd", ""))))
@@ -319,9 +322,40 @@ def handler(files: Files, origins: list[str], texts=None, usage=None, health=Non
             except Exception:  # a bad, old or foreign token
                 self._json(401, {"error": "sign in again"})
 
+        def _copy(self, ticket: str, what: str) -> None:
+            """A run's copy for the box its ticket is for (sends.py): its list, then every file in one stream."""
+            box = self.headers.get("X-Box", "")
+            if what == "list":
+                got = sends.listed(ticket, box)
+                return self._json(200, got) if got is not None else self._json(404, {"error": "not found or expired"})
+            if what == "end" and sends.end(ticket, box):
+                return self._json(200, {"ok": True})
+            got = sends.data(ticket, box) if what == "data" else None
+            if got is None:
+                return self._json(404, {"error": "not found or expired"})
+            from .copies import lp
+            root, rows, total = got
+            try:
+                self.close_connection = True
+                self._head(200, "application/octet-stream", total)
+                for row in rows:
+                    left = row["size"]
+                    with open(lp(os.path.join(root, row["rel"])), "rb") as f:
+                        while left and (chunk := f.read(min(CHUNK, left))):
+                            self.wfile.write(chunk)
+                            left -= len(chunk)
+                    if left:
+                        return  # the file got shorter: the stream ends early and the send fails
+            except OSError:
+                return  # the other box went away, or a file did
+            finally:
+                sends.drop(ticket)
+
         def do_GET(self):
             path, _, query = self.path.partition("?")
             parts = path.split("/", 3)  # "", "t", ticket, rel
+            if sends is not None and len(parts) == 4 and parts[1] == "copy":
+                return self._copy(parts[2], parts[3])
             full = files.open(parts[2], parts[3]) if len(parts) == 4 and parts[1] == "t" else None
             if full is None:
                 return self._json(404, {"error": "not found or expired"})
@@ -348,7 +382,8 @@ class Server(ThreadingHTTPServer):
     request_queue_size = 128  # the page asks for every list at once when a bridge comes back; 5 (the default) refused some
 
 
-def serve(files: Files, origins: list[str], port: int, texts=None, usage=None, health=None, data=None, packs=None) -> ThreadingHTTPServer:
+def serve(files: Files, origins: list[str], port: int, texts=None, usage=None, health=None, data=None, packs=None,
+          sends=None) -> ThreadingHTTPServer:
     """Starts the server on 127.0.0.1:port in a daemon thread. texts: a texts.Texts, for POST /text. usage: a
     usage.UsageCheck for POST /usage; the bridge's default one when texts is given and usage is not."""
     if usage is None and texts is not None:
@@ -359,7 +394,7 @@ def serve(files: Files, origins: list[str], port: int, texts=None, usage=None, h
         if fs.counter is None:
             fs.set_counter(Counter(data_dir() / "firestore-usage.json"))
         usage = UsageCheck(fs.counter, default_creds_path())
-    srv = Server(("127.0.0.1", port), handler(files, origins, texts, usage, health, data, packs))
+    srv = Server(("127.0.0.1", port), handler(files, origins, texts, usage, health, data, packs, sends))
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
