@@ -770,7 +770,7 @@ class Runs:
         log += self._archiver_freed()
         log += self._continue_due()
         try:
-            log += self.live_files.step()
+            log += self.live_files.scan()
         except Exception as e:  # noqa: BLE001: a live file never stops the runs
             log.append(f"live files failed: {type(e).__name__}: {str(e)[:200]}")
         try:

@@ -114,11 +114,11 @@ def would_start(store, pid: str, rid: str, nxt: str) -> list[str]:
     if nxt not in needs or r["stepId"] not in starts_from(needs, nxt):
         raise ValueError(f"{nxt or 'no step'} does not start from {r['stepId']}")
     line = {x["stepId"]: x for x in [*results.ancestors(store, rid), r] if x["stepId"] in needs}
-    redo, out = {nxt, *after(needs, nxt)}, []
+    out = []
     for s in starts_from(needs, nxt):
         shown = line[s]["id"] if s in line else results.step_doc(store, pid, s).get("resultId")
         other = s not in line and shown and any(a["stepId"] in line and line[a["stepId"]]["id"] != a["id"] for a in results.ancestors(store, shown))
-        if shown and not other and not (s in redo and s not in line):
+        if shown and not other:
             out.append(shown)
     return out
 

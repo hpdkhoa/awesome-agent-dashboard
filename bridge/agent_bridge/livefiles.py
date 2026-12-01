@@ -8,6 +8,7 @@ writing | done | failed | gone, error, path, text (the file after, when it was a
 from __future__ import annotations
 
 import os
+import time
 import uuid
 
 from . import copies as cp
@@ -16,12 +17,20 @@ from .inbox import now_iso
 from .redact import redact
 
 COLL = "liveWrites"
+LOOK_EVERY = 3.0  # seconds between two looks for requests
 READ_MAX = 400_000  # bytes of a file given to read: its end
 
 
 class LiveFiles:
     def __init__(self, copies):
         self.copies, self.store, self.machine = copies, copies.store, copies.machine
+        self.next_look = time.time() + LOOK_EVERY
+
+    def scan(self) -> list[str]:
+        if time.time() < self.next_look:
+            return []
+        self.next_look = time.time() + LOOK_EVERY
+        return self.step()
 
     def paths(self, pid: str) -> list[str]:
         """The plan's live files on this box, full paths."""

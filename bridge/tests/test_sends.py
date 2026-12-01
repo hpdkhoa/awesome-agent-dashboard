@@ -390,7 +390,9 @@ def test_a_move_without_its_send_or_on_the_wrong_box_is_refused(two):
     assert m["status"] == "failed" and not w.local.find("planMoves")
     w.local.put_many({"commands/mx": {"id": "mx", "action": "move", "move": "continue", "machine": "B", "box": "A", "planId": "p1", "resultId": a["id"], "next": "S2", "status": "new", "createdAt": "z"},
                       "commands/my": {"id": "my", "action": "move", "move": "back", "machine": "B", "box": "B", "planId": "p1", "resultId": a["id"], "next": "", "status": "new", "createdAt": "z"}})
-    assert all(c["status"] == "failed" for c in settle(w, "mx", "my")) and not w.local.find("planMoves")
+    # on the box that has the copy, but the owner picked the other one
+    w.local.put_many({"commands/mz": {"id": "mz", "action": "move", "move": "continue", "machine": "A", "box": "B", "planId": "p1", "resultId": a["id"], "next": "S2", "status": "new", "createdAt": "z"}})
+    assert all(c["status"] == "failed" for c in settle(w, "mx", "my", "mz")) and not w.local.find("planMoves")
 
 
 def test_on_the_box_that_has_it_nothing_is_sent_and_the_run_is_as_before(two):
@@ -430,13 +432,17 @@ def test_back_to_the_first_box_and_put_there(two):
     assert not [f for f in look["files"] if f["clash"]], look["files"]
 
 
-def test_a_run_of_two_results_gets_both_copies(two):
-    w = two
+def test_a_run_of_two_results_gets_both_copies(two, monkeypatch):
+    from agent_bridge import joins
+    w, seen, base = two, [], joins._base
+    monkeypatch.setattr(joins, "_base", lambda copies, x, y, *r: (seen.append((copies.machine, x["path"], y["path"])), base(copies, x, y, *r))[1])
     w.local.put_many({"planPicks/p1": {"planId": "p1", "steps": {"S2": {"needs": []}, "S3": {"needs": ["S1", "S2"]}}}})
     a = run(w, "c1", "S1", "DO WRITE one")
     b = run(w, "c2", "S2", "DO WRITE two")
     Path(w.local.get(f"planCopies/{a['id']}")["cwd"], "a.py").write_text("print('a')\n")
     Path(w.local.get(f"planCopies/{b['id']}")["cwd"], "sub", "b.py").write_text("b\n")
+    for x, t in ((a, "from a\n"), (b, "from b\n")):
+        Path(w.local.get(f"planCopies/{x['id']}")["cwd"], "new.py").write_text(t)  # both changed it
     got = w.b.post({"op": "need", "planId": "p1", "resultId": b["id"], "next": "S3"})[1]["copies"]
     assert sorted(x["id"] for x in got) == sorted([a["id"], b["id"]])
     m = press(w, b["id"], "S3")
@@ -445,6 +451,11 @@ def test_a_run_of_two_results_gets_both_copies(two):
     rec = w.local.get(f"planCopies/p1_S3_{c['id']}")
     assert c["status"] == "done" and sorted(rec["start"]) == sorted([a["id"], b["id"]]) and len(rec["merge"]) == 1, c
     assert Path(rec["cwd"], "a.py").read_text() == "print('a')\n" and Path(rec["cwd"], "sub", "b.py").read_text() == "b\n"
+    sent = [w.local.get(f"planCopies/{x['id']}@B")["path"] for x in (a, b)]
+    assert seen and all(m == "B" and sorted(p) == sorted(sent) for m, *p in seen), seen  # joined from what is on B
+    for x in (a, b):  # what each started from came with it
+        assert w.b.runs.copies.manifest(x["id"]) == w.a.runs.copies.manifest(x["id"]) is not None
+    assert any(x["file"].endswith("new.py") for x in rec["merge"][0]["clashes"]) and "from a" in Path(rec["cwd"], "new.py").read_text() and "from b" in Path(rec["cwd"], "new.py").read_text()
     assert rec["merge"][0]["taken"]
 
 
@@ -463,6 +474,14 @@ def test_would_start_is_what_the_run_then_starts_from(two):
         want = moves.would_start(w.local, "p1", rid, "S3")
         moves.choose(w.local, "p1", rid, "continue", "S3")
         assert sorted(results.started_from(w.local, "p1", "S3")) == sorted(want), rid
+    # the other step's run grew from another run of S1: it is not a start any more
+    w.local.put_many({"planPicks/p1": {"planId": "p1", "steps": {"S2": {"needs": ["S1"]}, "S3": {"needs": ["S1", "S2"]}}}})
+    moves.choose(w.local, "p1", a1["id"], "continue", "S2")
+    b3 = run(w, "c5", "S2", "DO WRITE five")
+    assert b3["from"] == [a1["id"]] and results.started_from(w.local, "p1", "S3") == [a1["id"], b3["id"]]
+    assert moves.would_start(w.local, "p1", a2["id"], "S3") == [a2["id"]]
+    moves.choose(w.local, "p1", a2["id"], "continue", "S3")
+    assert results.started_from(w.local, "p1", "S3") == [a2["id"]]
     for bad in (("none", "S2"), (a1["id"], "S9"), (a1["id"], "S1")):
         with pytest.raises(ValueError):
             moves.would_start(w.local, "p1", *bad)
