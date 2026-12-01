@@ -6,7 +6,7 @@ import { SettingsSide, SettingsView } from "./Settings";
 import { useSettings, type TabId } from "./prefs";
 import { signOut } from "firebase/auth";
 import { auth } from "./firebase";
-import { RECENT_DAYS, newestFirst, useInbox, useJobs, useLeft, useMachines, usePager, usePlanInbox, usePlan, usePlanRuns, usePlans, planToShow, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
+import { RECENT_DAYS, isRead, newestFirst, useInbox, useJobs, useLeft, useMachines, usePager, usePlanInbox, usePlan, usePlanRuns, usePlans, planToShow, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
 import { JobList, MessageBox, ModeSwitch, PlanFromSession, RunList, SearchBox, StartForm } from "./Runs";
 import { PlanBoard, PlanList, PlanView } from "./Plans";
 import { usePush, type PushState } from "./notify";
@@ -209,6 +209,11 @@ export function Dashboard() {
             off: {source.boxes.filter((b) => !b.up).map((b) => b.name || "the bridge").join(", ")}
           </span>
         )}
+        {source.source === "on" && source.stuck.length > 0 && (
+          <span className="stat wait-fg" data-boxes="stuck" title="This box is on but has not answered a read: it is asked again every 5 s; the last data read from it stays.">
+            not answering a read: {source.stuck.join(", ")}
+          </span>
+        )}
         <button className={waiting ? "pill wait" : "pill"} onClick={() => setTab("inbox")}>
           {waiting} waiting for you
         </button>
@@ -365,7 +370,7 @@ export function Dashboard() {
             <>
               <PlanBoard plans={shownPlans} items={inbox} picked={plan.id} onPick={setPickedPlan} />
               <PlanView key={plan.id} plan={plan} items={newestFirst(dedupe([...(inbox ?? []), ...planInbox]), "createdAt")} session={sessions.find((s) => s.id === plan.sessionId)}
-                runs={newestFirst(dedupe([...(runs ?? []), ...planRuns]), "createdAt")} onOpenItem={openItem} />
+                runs={newestFirst(dedupe([...(runs ?? []), ...planRuns]), "createdAt")} runsRead={isRead(planRuns)} itemsRead={isRead(planInbox)} onOpenItem={openItem} />
             </>
           ) : (
             <>

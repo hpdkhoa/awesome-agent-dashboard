@@ -9,7 +9,7 @@ import { needsOf } from "./needs";
 import { Box, Drawing, fileMark, Legend, Picked, PlanGraph, runName, SAID, Stats } from "./PlanGraph";
 import { above as upOf, family, goalLines, radial, type RadialNode } from "./radial";
 import { GOAL, runTree, type Tree } from "./runTree";
-import { usePlan, usePlanCommands, usePlanCopies, usePlanForks, usePlanMoves, usePlanPicks, usePlanResults, usePlanSteps, usePlanVersions, type InboxItem, type Plan, type PlanCopy, type PlanResult, type PlanStep, type PlanVersion } from "./data";
+import { notRead, usePlan, usePlanCommands, usePlanCopies, usePlanForks, usePlanMoves, usePlanPicks, usePlanResults, usePlanSteps, usePlanVersions, type InboxItem, type Plan, type PlanCopy, type PlanResult, type PlanStep, type PlanVersion } from "./data";
 
 type Read = { plan: Plan; forks: string[] | null; v?: PlanVersion; rows: { id: string }[]; needs: Record<string, string[] | null>; steps: PlanStep[] | null; results: PlanResult[]; copies: PlanCopy[]; tree: Tree };
 
@@ -20,7 +20,7 @@ function Reader({ plan, above, onRead }: { plan: Plan; above: string[]; onRead: 
   const v = versions?.find((x) => x.n === plan.current);
   const read = useMemo((): Read => {
     const rows = v?.parts?.steps ?? [], needs = needsOf(rows, picks?.steps);
-    const ready = versions !== null && steps !== null && commands !== null;
+    const ready = versions !== null && notRead({ steps, commands, results, copies, moves, picks, forks }).length === 0;
     return { plan, forks: ready ? forks.map((f) => f.id) : null, v, rows, needs, steps, results, copies, tree: runTree(plan, rows, needs, steps ?? [], results, moves, commands ?? []) };
   }, [plan, forks, versions, v, steps, results, copies, moves, commands, picks]);
   useEffect(() => onRead(read), [read, onRead]);

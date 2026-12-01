@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useKept } from "./kept";
+import { useSource } from "./fs";
+import { PlanReading } from "./PlanReading";
+import { notRead } from "./data";
 import {
   PLAN_KINDS, runAllSteps, runStep, sendPlanMessage, updateBoard, setMaxTogether, setStepPick, stopChain, useHarness, usePlanChain, usePlanPicks, usePlanSteps,
   EFFORTS, exactEffort, exactModel, MODELS, useRunPrefs, type Fresh, type PlanPicks, type StepPick,
@@ -1004,10 +1007,13 @@ function RoundBudget({ plan }: { plan: Plan }) {
   );
 }
 
-export function PartsView({ plan, versions, items, runs, onOpenItem }: {
-  plan: Plan; versions: PlanVersion[]; items: InboxItem[]; runs: Run[]; onOpenItem: (id: string) => void;
+export function PartsView({ plan, versions, items, runs, runsRead, itemsRead, onOpenItem }: {
+  plan: Plan; versions: PlanVersion[]; items: InboxItem[]; runs: Run[]; runsRead: boolean; itemsRead: boolean; onOpenItem: (id: string) => void;
 }) {
-  const steps = usePlanSteps(plan.id) ?? [];
+  const source = useSource();
+  const root = useRef<HTMLDivElement>(null);
+  const stepRows = usePlanSteps(plan.id);
+  const steps = stepRows ?? [];
   const checks = useStepChecks(plan.id);
   const claims = useClaims(plan.id);
   const evidence = useStepEvidence(plan.id);
@@ -1024,12 +1030,14 @@ export function PartsView({ plan, versions, items, runs, onOpenItem }: {
   const [picked, setPicked] = useState<number | null>(null);
   const [diff, setDiff] = useState(false);
   const v = withParts.find((x) => x.n === picked) ?? withParts[withParts.length - 1];
+  const reading = notRead({ "step status": stepRows, runs: runsRead, results: runResults, "folder copies": copies, moves, checks, evidence,
+    "harness ticks": ticks, generated, "step picks": picks, revises, claims, questions: itemsRead });
+  if (reading.length) return <PlanReading what={reading} stuck={source.stuck} />;
   if (!v?.parts) return <p className="muted">The plan's first version is still being written.</p>;
   const parent = withParts.find((x) => x.n === (v.parent ?? v.n - 1));
   const before = diff ? parent?.parts : undefined;
   const asked = items.filter((i) => i.planId === plan.id);
   const msgs = runs.filter((r) => r.planId === plan.id || (r.action === "plan" && r.id === plan.source?.commandId));
-  const root = useRef<HTMLDivElement>(null);
   const stale = staleness(plan, versions, ticks, generated, steps, runs);
   const behind = stale.filter((r) => !r.ok).length;
   return (

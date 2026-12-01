@@ -12,7 +12,9 @@ import { ForkSection } from "./Forks";
 import { branchMaterials } from "./materials";
 import { chosen } from "./branches";
 import { BH, BW, GOAL, clampZoom, fitZoom, layout, runTree, stepZoom, type Layout, type State, type Tree, type TreeNode } from "./runTree";
-import { usePlanCommands, usePlanCopies, usePlanMoves, usePlanPicks, usePlanPuts, usePlanResults, usePlanSteps, useStepEvidence, type InboxItem, type Plan, type PlanCopy, type PlanResult, type PlanStep, type PlanVersion } from "./data";
+import { useSource } from "./fs";
+import { PlanReading } from "./PlanReading";
+import { notRead, usePlanCommands, usePlanCopies, usePlanMoves, usePlanPicks, usePlanPuts, usePlanResults, usePlanSteps, useStepEvidence, type InboxItem, type Plan, type PlanCopy, type PlanResult, type PlanStep, type PlanVersion } from "./data";
 
 export const STATES: State[] = ["done", "run", "review", "failed", "none"];
 export const SAID: Record<State, string> = { done: "done", run: "running", review: "to review", failed: "failed", none: "no report" };
@@ -285,8 +287,9 @@ export function PlanGraph({ plan, versions, asked }: { plan: Plan; versions: Pla
   const tree = useMemo(() => runTree(plan, rows, needs, steps ?? [], results, moves, commands ?? []), [plan, rows, needs, steps, results, moves, commands]);
   const lay = useMemo(() => layout(tree), [tree]);
   const [pick, setPick] = useState<string | null>(null);
-  const ready = steps !== null && commands !== null;
-  if (!ready) return <p className="muted">Loading</p>;
+  const source = useSource();
+  const reading = notRead({ "step status": steps, runs: commands, results, "folder copies": copies, moves, "step picks": picks });
+  if (reading.length || !steps || !commands) return <PlanReading what={reading} stuck={source.stuck} />;
   const n = tree.nodes.find((x) => x.id === pick) ?? tree.nodes.find((x) => x.id === tree.here) ?? tree.nodes[0];
   const same = n.kind === "goal" ? [] : tree.nodes.filter((x) => x.p === n.p && x.stepId === n.stepId && x.kind !== "goal").sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const runs = tree.nodes.filter((x) => x.kind !== "goal").sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -294,7 +297,7 @@ export function PlanGraph({ plan, versions, asked }: { plan: Plan; versions: Pla
     <>
       <Section id="plan.graph.legend" title="Legend" extra="what each mark means"><Legend /></Section>
       <Section id="plan.graph.tree" title="Tree" extra={`${runs.length} runs`}>
-        <Drawing lay={lay} nodes={tree.nodes} start={tree.here ?? GOAL} picked={pick !== null} ready={ready} first={1} whole="Whole tree" label="the runs of this plan"
+        <Drawing lay={lay} nodes={tree.nodes} start={tree.here ?? GOAL} picked={pick !== null} ready first={1} whole="Whole tree" label="the runs of this plan"
           box={(x) => <Box n={x} on={tree.on.has(x.id)} here={tree.here === x.id} mark={fileMark(x, copies)} picked={n.id === x.id} title={plan.title} head={["Plan", `${runs.length} runs`]} onPick={() => setPick(x.id)} />} />
       </Section>
       <Picked plan={plan} v={v} n={n} name={runName(n)} same={same} steps={steps} results={results} copies={copies} rows={rows} needs={needs} asked={asked} />

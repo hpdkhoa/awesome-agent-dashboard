@@ -214,7 +214,7 @@ export type PlanVersion = {
 export type PlanRevise = { id: string; planId: string; after: string; round: number; stepV: number; why: string; result: string;
   at: string; change: "none" | "steps"; planVersion: number; changed: { id: string; from: number | null; to: number }[] };
 export function usePlanRevises(planId: string | undefined): PlanRevise[] {
-  const [r, setR] = useState<PlanRevise[]>([]);
+  const [r, setR] = useState<PlanRevise[]>(NOT_READ);
   const active = useActive();
   useEffect(() => {
     if (!planId || !active) return;
@@ -323,6 +323,14 @@ export type Run = {
   costUsd?: number;
   error?: string;
 };
+
+// A list not read yet. It looks empty, so anything that says "none" checks isRead first (the owner, 2026-12-01: a plan
+// "loaded as empty and new plan").
+export const NOT_READ: never[] = [];
+export const isRead = (rows: unknown[] | null | undefined) => !!rows && rows !== NOT_READ;
+// The names of what is not read yet, in order; empty: all read.
+export const notRead = (what: Record<string, unknown>): string[] =>
+  Object.keys(what).filter((k) => what[k] == null || what[k] === false || what[k] === NOT_READ);
 
 // Every listener counts the documents it receives by name (pageReads.ts sends them to the bridge's counter) and runs
 // only while the tab is active (the owner's words, 2026-11-12: "Page listeners only while their tab is open").
@@ -441,14 +449,13 @@ export function planToShow(shown: Plan[], picked: string | null, read: Plan | nu
 export const usePlanInbox = (planId: string | undefined) => useScoped<InboxItem>("inbox", "planId", planId);
 export const usePlanRuns = (planId: string | undefined) => useScoped<Run>("commands", "planId", planId);
 function useScoped<T>(name: string, field: string, value: string | undefined): T[] {
-  const [rows, setRows] = useState<T[]>([]);
+  const [got, setGot] = useState<{ value: string; rows: T[] } | null>(null);
   const active = useActive();
   useEffect(() => {
-    if (!value) return setRows([]);
-    if (!active) return;
-    return onSnapshot(query(collection(db, name), where(field, "==", value)), (s) => (setRows(s.docs.map((d) => d.data() as T))));
+    if (!value || !active) return;
+    return onSnapshot(query(collection(db, name), where(field, "==", value)), (s) => setGot({ value, rows: s.docs.map((d) => d.data() as T) }));
   }, [name, field, value, active]);
-  return rows;
+  return got && got.value === value ? got.rows : NOT_READ;
 }
 
 // One plan's versions, read only while its page is open. Sorted here, so the query needs no composite index.
@@ -742,7 +749,7 @@ export type CheckRun = { at: string; endedAt: string; exit: number | null; secon
 export type StepCheck = { id: string; planId: string; stepId: string; command: string; proposedBy?: "session" | "owner";
   tick?: { ok: boolean; hash: string; at: string; by?: "auto" | "owner-inbox" }; state?: "idle" | "queued" | "running"; last?: CheckRun; runs?: CheckRun[] };
 export function useStepChecks(planId: string | undefined): StepCheck[] {
-  const [c, setC] = useState<StepCheck[]>([]);
+  const [c, setC] = useState<StepCheck[]>(NOT_READ);
   const active = useActive();
   useEffect(() => {
     if (!planId || !active) return;
@@ -775,7 +782,7 @@ export const setPlanRound = (machine: string, planId: string, op: "on" | "off" |
 export type Claim = { key: string; kind: "step" | "folder"; planId: string; stepId: string; folder: string; machine: string;
   sessionId: string; runId: string; by: "run" | "session"; at: string };
 export function useClaims(planId: string | undefined): Claim[] {
-  const [c, setC] = useState<Claim[]>([]);
+  const [c, setC] = useState<Claim[]>(NOT_READ);
   const active = useActive();
   useEffect(() => {
     if (!planId || !active) return;
@@ -805,7 +812,7 @@ export type PlanPut = { id: string; planId: string; resultId: string; kind: "put
   files: { real: string; rel: string; do: "write" | "remove"; clash: boolean; before: string | null; after: string | null; wrote?: boolean; pick?: string | null }[];
   clashes: number; digest: string; at: string; writtenAt?: string; undoneBy?: string; error?: string | null };
 function usePlanRows<T>(name: string, planId: string | undefined, sort: (a: T, b: T) => number): T[] {
-  const [c, setC] = useState<T[]>([]);
+  const [c, setC] = useState<T[]>(NOT_READ);
   const active = useActive();
   useEffect(() => {
     if (!planId || !active) return;
@@ -856,7 +863,7 @@ export const sendFork = async (plan: Plan, r: PlanResult, goal: string, w: RunWi
   return id;
 };
 export function usePlanForks(plan: Plan): Plan[] {
-  const [c, setC] = useState<Plan[]>([]);
+  const [c, setC] = useState<Plan[]>(NOT_READ);
   const active = useActive();
   useEffect(() => {
     if (!active) return;
@@ -876,7 +883,7 @@ export function usePlanFolders(planId: string | undefined): PlanFolders | null {
 export const savePlanFolders = (plan: Plan, folders: string[], skip: string, live: string[]) =>
   setDoc(doc(db, "planFolders", plan.id), { id: plan.id, planId: plan.id, machine: plan.machine, folders, skip, live, updatedAt: new Date().toISOString() });
 export function usePlanCopies(planId: string | undefined): PlanCopy[] {
-  const [c, setC] = useState<PlanCopy[]>([]);
+  const [c, setC] = useState<PlanCopy[]>(NOT_READ);
   const active = useActive();
   useEffect(() => {
     if (!planId || !active) return;
@@ -936,7 +943,7 @@ export const askGlance = async (plan: Plan, version: number, answers: Record<str
   await setDoc(doc(db, "planGlance", plan.id), { id: plan.id, planId: plan.id, state: "queued" }, { merge: true });
 };
 export function useStepEvidence(planId: string | undefined): StepEvidence[] {
-  const [e, setE] = useState<StepEvidence[]>([]);
+  const [e, setE] = useState<StepEvidence[]>(NOT_READ);
   const active = useActive();
   useEffect(() => {
     if (!planId || !active) return;
