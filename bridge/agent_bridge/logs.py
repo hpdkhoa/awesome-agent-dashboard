@@ -139,6 +139,8 @@ def session_files(logs: Path, max_age_days: float | None = None) -> dict[str, li
     """session id -> its log files (the main file first, then its subagents), for sessions touched within max_age_days."""
     out: dict[str, list[Path]] = {}
     now = datetime.now().timestamp()
+    if not logs.is_dir():  # a box without Claude has no sessions (plan c5cb9485 s14; the owner, 2026-12-01: "Fix the code")
+        return {}
     for project in sorted(p for p in logs.iterdir() if p.is_dir()):
         for main in sorted(project.glob("*.jsonl")):
             sid = main.stem
