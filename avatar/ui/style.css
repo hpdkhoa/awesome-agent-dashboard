@@ -135,6 +135,14 @@ html,body{margin:0;background:transparent;overflow:hidden;font-family:Tahoma,Ver
 .sfoot{display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-size:10px;color:#7a8a90;gap:8px}
 #ssend{font:12px Tahoma;letter-spacing:1px;color:var(--green);background:transparent;border:1px solid var(--green);padding:3px 14px;cursor:pointer}
 #ssend:disabled{color:#6a7a80;border-color:#4a5a60;cursor:default}
+/* s15: provider and effort buttons (approved preview cc/dashboard/avatar/n3/s15-preview.png, panels A1 to A4) */
+.chs{display:flex;gap:4px;margin:2px 0}
+.chs button{flex:1;font:11px Tahoma;background:transparent;border:1px solid #3a4a50;color:#9ab;padding:2px 0;cursor:pointer}
+.chs button.on{border-color:var(--blue);color:var(--blue);background:#021a20}
+.chs button:disabled{border-style:dashed;color:#667a80;cursor:default}
+.nt{font-size:10px;color:var(--orange);line-height:1.4;padding-bottom:2px;white-space:normal}
+.nt:empty{display:none}
+.stabs button:disabled{opacity:.4;cursor:default}
 .pk[hidden]{display:none}   /* s1: the tab hides FOLDER or SESSION; .pk display:block must not beat [hidden] */
 /* s3: the sent message's state + reply head (approved preview after-cont.png) */
 .sstate{border-top:1px solid #2a3a44;margin-top:7px;padding-top:5px;font-size:11px;line-height:1.5;color:#cfe;white-space:normal;word-break:break-word}

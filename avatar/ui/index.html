@@ -50,12 +50,12 @@
  <div class="wrap send" id="swrap"><div class="glow"><i></i></div><div class="glow2"><i></i></div><div class="box" id="sbox">
   <div class="title"><span>SEND//BOX</span><span id="sclock"></span></div>
   <div class="stabs"><button type="button" id="snew" data-tab="new">NEW</button><button type="button" id="scont" data-tab="cont">CONTINUE</button><button type="button" id="ssearch" data-tab="search">SEARCH</button></div>
-  <div class="sgrid">
-   <label class="pk"><b>BOX</b><select id="sbx"></select></label>
-   <label class="pk" id="smodelk"><b>MODEL</b><select id="smodel"></select></label>
-   <label class="pk" id="seffortk"><b>EFFORT</b><select id="seffort"></select></label>
-   <label class="pk" id="smodek"><b>MODE</b><select id="smode"></select></label>
-  </div>
+  <!-- s15 (the owner's pick "A: provider buttons"): box, then provider, then model, then effort -->
+  <label class="pk wide"><b>1 BOX</b><select id="sbx"></select></label>
+  <div class="pk wide" id="sprovk"><b>2 PROVIDER</b><div class="chs" id="sprov"></div><div class="nt" id="sprovn"></div></div>
+  <label class="pk wide" id="smodelk"><b>3 MODEL</b><select id="smodel"></select></label>
+  <div class="pk wide" id="seffortk"><b>4 EFFORT</b><div class="chs" id="seffort"></div><div class="nt" id="seffortn"></div></div>
+  <label class="pk wide" id="smodek"><b>MODE</b><select id="smode"></select></label>
   <label class="pk wide" id="sfolderk"><b>FOLDER</b><select id="sfolder"></select></label>
   <label class="pk wide" id="ssessk"><b>SESSION</b><select id="ssess"></select></label>
   <textarea id="smsg" rows="3" placeholder="message to the picked box..."></textarea>
