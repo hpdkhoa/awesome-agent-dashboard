@@ -365,6 +365,7 @@ class Copies:
         self.jobs: dict[str, dict] = {}  # command id -> {"thread", "error"}
         self.ends: list[threading.Thread] = []
         self.next_ask = time.time() + ASK_EVERY
+        self.sends = None  # sends.Sends (s9): copies sent to and from other boxes
         self.lock = threading.Lock()
 
     # --- which copy a command works in
@@ -442,15 +443,49 @@ class Copies:
         res = self.store.get(f"{results.COLL}/{rid}")
         frm = list((res.get("from") or []) if res else c["fromResults"] if c.get("fromResults") is not None
                    else results.started_from(self.store, c["planId"], str(c["stepId"])))
+        return self.start_recs(str(c["planId"]), frm, quiet)
+
+    def here(self, rid: str) -> dict | None:
+        """The copy's record; when it is on another box and was sent here, the sent one, under the copy's own id."""
+        rec = self.store.get(f"{COLL}/{rid}")
+        if not rec or rec.get("machine") == self.machine:
+            return rec
+        sent = self.store.get(f"{COLL}/{rid}@{self.machine}") or {}
+        if sent.get("state") == "ready" and os.path.isdir(sent.get("path") or ""):
+            return {**sent, "id": rid, "createdAt": sent.get("copiedAt") or rec.get("createdAt")}
+        return rec
+
+    def home(self, plan: dict, pf: dict) -> str:
+        """The other box that has the plan's real folders, or ""."""
+        box = str(pf.get("machine") or plan.get("machine") or "")
+        return "" if not box or box == self.machine or box in (getattr(self.runs, "former", None) or ()) else box
+
+    def work_type(self, plan: dict) -> str:
+        """The work type of a plan's copies here; a plan of another box's folders: its own, else this box's first."""
+        from .aggregate import work_type_of
+
+        wt = work_type_of(plan.get("cwd") or "", self.roots)
+        if wt != "other":
+            return wt
+        names = [w for w, _ in self.roots]
+        return plan["workType"] if plan.get("workType") in names else names[0] if names else "other"
+
+    def start_recs(self, pid: str, frm: list[str], quiet: bool = False, sent: bool = True) -> list[dict]:
+        """The copies of those results, without one another already holds; the fork's own copy when there is none. One on
+        another box: its record there when it was not sent here (quiet: left out). sent False: as if nothing
+        was sent here (each Continue sends the copy as it is now)."""
         held = {a["id"] for x in frm for a in results.ancestors(self.store, x)}
         out = []
         for x in frm:
-            rec = self.store.get(f"{COLL}/{x}")
+            rec = self.here(x) if sent else self.store.get(f"{COLL}/{x}")
             r = self.store.get(f"{results.COLL}/{x}") or {}
             if x in held or not (rec or r.get("copy")):
                 continue  # in another one's copy, or a result made with no folders named: the real folders
             box = (rec or r["copy"]).get("machine")
-            why = (f"is on box {box}; sending a copy to another box is step s9" if box != self.machine
+            if box != self.machine and rec and rec.get("state") == "ready" and not quiet:
+                out.append(rec)
+                continue
+            why = (f"is on box {box}" + ("" if rec and rec.get("state") == "ready" else ", and was removed there") if box != self.machine
                    else "was removed" if not rec or rec.get("state") != "ready" or not os.path.isdir(rec.get("path") or "") else "")
             if why and not quiet:
                 raise CopyError(f"the copy of {r.get('stepId')} run {r.get('run')} {why}; choose another result")
@@ -458,7 +493,10 @@ class Copies:
                 out.append(rec)
         if not out:  # a fork's run that starts from no copy of its own plan: the fork's own copy (forks.py, s5)
             from .forks import start_of
-            rec = start_of(self.store, str(c["planId"]))
+            rec = start_of(self.store, pid)
+            rec = self.here(rec["id"]) if rec and sent else rec
+            if rec and rec.get("machine") != self.machine and rec.get("state") == "ready" and not quiet:
+                return [rec]
             why = "" if not rec else f"is on box {rec.get('machine')}" if rec.get("machine") != self.machine \
                 else "was removed" if rec.get("state") != "ready" or not os.path.isdir(rec.get("path") or "") else ""
             if why and not quiet:
@@ -477,14 +515,21 @@ class Copies:
         plan, pf = {**(self.store.get(f"plans/{pid}") or {}), "id": pid}, self.store.get(f"{FOLDERS}/{pid}") or {}
         folders, skip, live = named(pf), str(pf.get("skip") or ""), text_lines(pf.get("live"))
         starts = self._starts(c)
-        bad = [w for f in folders if (w := refused_folder(f, self.roots, base))]
+        away = [x for x in starts if x.get("machine") != self.machine]
+        if away:
+            raise CopyError(f"the copy of {away[0].get('stepId')} run {away[0].get('run')} is on box {away[0].get('machine')}: press "
+                            f"Continue on it and pick box {self.machine}, it is sent here first")
+        home = self.home(plan, pf)
+        sent = {norm(x["real"]) for s in starts for x in s.get("folders") or []}
+        bad = [f"{f}: its real folder is on box {home}, and the copy sent here does not hold it" for f in folders if norm(f) not in sent] if home \
+            else [w for f in folders if (w := refused_folder(f, self.roots, base))]
         if bad:
             raise CopyError("; ".join(bad))
         share = self.runs.claims.next_run if self.runs.claims is not None else None
         root = results.root_run(self.store, c["id"])
         res = results.ensure(self.store, pid, sid, root, self.machine, c.get("sessionId") or "", share=share)
         rid, run = res["id"], int(res.get("run") or 0)
-        wt = work_type_of(plan.get("cwd") or folders[0], self.roots)
+        wt = self.work_type(plan) if home else work_type_of(plan.get("cwd") or folders[0], self.roots)
         safe = re.sub(r"[^A-Za-z0-9_-]", "-", sid)[:20]
         path = os.path.join(base, wt, pid[:8], f"{safe}-run{run}")
         old = self.store.get(f"{COLL}/{rid}") or {}
@@ -496,7 +541,8 @@ class Copies:
             path, n = os.path.join(base, wt, pid[:8], f"{safe}-run{run}-{n}"), n + 1
         branch = f"plan-{pid[:8]}-{safe}-run-{run}"
         rec = {"id": rid, "planId": pid, "stepId": sid, "run": run, "runId": root, "machine": self.machine, "path": path,
-               "state": "making", "createdAt": now_iso(), "folders": [], "live": live, "checks": [], "start": [x["id"] for x in starts]}
+               "state": "making", "createdAt": now_iso(), "folders": [], "live": live, "checks": [], "start": [x["id"] for x in starts],
+               **({"home": home} if home else {})}
         self.store.put_many({f"{COLL}/{rid}": rec})
         t0 = time.time()
         try:
@@ -549,7 +595,11 @@ class Copies:
             give_git(top, tops[norm(top)], branch, ["" if o == "." else o for o in only])
         cwd = plan.get("cwd") or ""
         home = next((r for r in rows if cwd and under(cwd, r["real"])), None)
-        if home:
+        first = next((x["copy"] for x in (start or {}).get("folders") or [] if x["real"] == rows[0]["real"]), "")
+        if rec.get("home") and first and under(start["cwd"], first):  # another box's paths: where the sent copy starts
+            at = os.path.join(rows[0]["copy"], os.path.relpath(os.path.realpath(start["cwd"]), os.path.realpath(first)))
+            start = os.path.normpath(at) if os.path.isdir(at) else rows[0]["copy"]
+        elif home:
             at = os.path.join(home["copy"], os.path.relpath(os.path.realpath(cwd), os.path.realpath(home["real"])))
             start = os.path.normpath(at) if os.path.isdir(at) else home["copy"]
         else:
@@ -613,14 +663,14 @@ class Copies:
     def _guard_files(self, rec: dict, plan: dict) -> None:
         self.data.mkdir(parents=True, exist_ok=True)
         guard = self._file(rec["id"], "guard")
-        live = [os.path.join(f["real"], x) for f in rec["folders"] for x in self._live_paths(f["real"], rec["live"])]
+        live = [] if rec.get("home") else [os.path.join(f["real"], x) for f in rec["folders"] for x in self._live_paths(f["real"], rec["live"])]
         guard.write_text(json.dumps({"real": [f["real"] for f in rec["folders"]], "copy": rec["path"], "live": live,
                                      "pairs": [[f["real"], f["copy"]] for f in rec["folders"]]}), encoding="utf-8")
         py = sys.executable.replace("pythonw.exe", "python.exe").replace("\\", "/")
         script = str(Path(__file__).with_name("copyguard.py")).replace("\\", "/")
         hook = {"type": "command", "command": f'"{py}" -I "{script}" "{str(guard).replace(chr(92), "/")}"', "timeout": 60}
         settings = {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}}
-        if plan.get("cwd"):
+        if plan.get("cwd") and not rec.get("home"):
             settings["autoMemoryDirectory"] = project_memory(plan["cwd"]).replace("\\", "/")
         self._file(rec["id"], "settings").write_text(json.dumps(settings), encoding="utf-8")
 
@@ -658,6 +708,8 @@ class Copies:
                 "the copy. Name files by their full path in the copy.\nReal -> copy:\n" + "\n".join(lines)
                 + ("\nCommit in the copy and push only its branch; main is never pushed from here." if any(f["git"] for f in rec["folders"]) else "")
                 + self._start_note(rec)
+                + (f"\nThe real folders are on box {rec['home']}, not on this one. Live files there ({', '.join(rec['live'])}): add lines, "
+                   "or read one, with the live_file tool of agent-inbox." if rec.get("home") and rec.get("live") else "")
                 + ("\nLive files, written at their real path:\n" + "\n".join(live) if live else "") + "\n</run-copy>\n\n")
 
     def _start_note(self, rec: dict) -> str:
@@ -679,7 +731,7 @@ class Copies:
         skip = str(pf.get("skip") or "")
         self.data.mkdir(parents=True, exist_ok=True)
         base = {"at": now_iso(), "skip": skip, "live": rec["live"], "real": {f["real"]: hashes(f["real"], skip, rec["live"]) for f in rec["folders"]
-                                                            if os.path.isdir(f["real"])}}
+                                                            if os.path.isdir(f["real"]) and not rec.get("home")}}
         self._file(f"{rec['id']}-{cid}", "real").write_text(json.dumps(base), encoding="utf-8")
 
     def ended(self, c: dict) -> None:
@@ -723,7 +775,7 @@ class Copies:
         self.next_ask = now + ASK_EVERY
         by_plan: dict[str, list[dict]] = {}
         for r in self.store.where(COLL, "machine", self.machine):
-            if r.get("state") in ("ready", "failed", "making") and os.path.isdir(r.get("path") or ""):
+            if r.get("state") in ("ready", "failed", "making", "sending") and os.path.isdir(r.get("path") or ""):
                 by_plan.setdefault(r["planId"], []).append(r)
         log = []
         for pid, rows in by_plan.items():
@@ -739,7 +791,7 @@ class Copies:
                         if r.get("askedAt"):
                             self.store.update(f"{COLL}/{r['id']}", {"askedAt": None})
                 continue
-            new = [r for r in rows if not r.get("askedAt") and r.get("state") != "making"]
+            new = [r for r in rows if not r.get("askedAt") and r.get("state") not in ("making", "sending")]
             if not new or not plan and not rows:
                 continue
             log.append(self.ask(plan or {"id": pid, "title": "a deleted plan", "current": 0}, pid, new))
@@ -747,7 +799,14 @@ class Copies:
 
     def busy(self, rec: dict) -> bool:
         return any(c.get("copyId") == rec["id"] for st in ("running", "stopping", "paused") for c in self.store.where("commands", "status", st)) \
-            or any(t["thread"].is_alive() and t["rid"] == rec["id"] for t in self.jobs.values())
+            or any(t["thread"].is_alive() and t["rid"] == rec["id"] for t in self.jobs.values()) \
+            or bool(self.sends and self.sends.sending(rec["id"])) or self._used(rec["id"])
+
+    def _used(self, rid: str) -> bool:
+        """A copy sent here that a run's own copy is being made from."""
+        at = rid.partition("@")[0]
+        return at != rid and any(t["thread"].is_alive() and at in (self.store.get(f"{COLL}/{t['rid']}") or {}).get("start", [])
+                                 for t in self.jobs.values())
 
     def unsaved(self, rec: dict) -> str:
         """Commits not pushed and changed files not committed, of a copy's git folders."""

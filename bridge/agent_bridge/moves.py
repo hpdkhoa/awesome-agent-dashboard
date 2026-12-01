@@ -104,7 +104,27 @@ def choose(store, pid: str, rid: str, kind: str, nxt: str = "") -> dict:
     return move
 
 
-def run_command(store, pid: str, sid: str, start: list[str], frm: dict, machine: str, move: dict | None, kind: str) -> dict:
+def would_start(store, pid: str, rid: str, nxt: str) -> list[str]:
+    """The results a run of the next step would start from once rid is chosen (results.started_from after choose): what
+    has to be on the box the owner picks, asked before anything is chosen (sends.py)."""
+    r = store.get(f"{results.COLL}/{rid}")
+    if not r or r.get("planId") != pid:
+        raise ValueError("no such result on this plan")
+    _, needs = _steps(store, pid)
+    if nxt not in needs or r["stepId"] not in starts_from(needs, nxt):
+        raise ValueError(f"{nxt or 'no step'} does not start from {r['stepId']}")
+    line = {x["stepId"]: x for x in [*results.ancestors(store, rid), r] if x["stepId"] in needs}
+    redo, out = {nxt, *after(needs, nxt)}, []
+    for s in starts_from(needs, nxt):
+        shown = line[s]["id"] if s in line else results.step_doc(store, pid, s).get("resultId")
+        other = s not in line and shown and any(a["stepId"] in line and line[a["stepId"]]["id"] != a["id"] for a in results.ancestors(store, shown))
+        if shown and not other and not (s in redo and s not in line):
+            out.append(shown)
+    return out
+
+
+def run_command(store, pid: str, sid: str, start: list[str], frm: dict, machine: str, move: dict | None, kind: str,
+                box: str = "", cwd: str = "") -> dict:
     """The Run step message of a move: the step's own words, its picks, the results it starts from; in a fresh session with
     a handoff from the result's session, so the other branch's session goes on untouched."""
     from .chain import harness_note, step_text
@@ -120,15 +140,17 @@ def run_command(store, pid: str, sid: str, start: list[str], frm: dict, machine:
     text += (f" This run starts from {said}" + (", chosen by the owner." if kind == "continue" else
              f", as {frm['stepId']} run {frm.get('run')} did; that run's work is not in it.")
              + " Work of other branches is not part of it.")
-    return {"id": uuid.uuid4().hex[:20], "action": "message", "machine": plan.get("machine") or machine,
-            "sessionId": frm.get("sessionId") or plan.get("sessionId", ""), "cwd": plan.get("cwd", ""), "prompt": text,
+    return {"id": uuid.uuid4().hex[:20], "action": "message", "machine": box or plan.get("machine") or machine,
+            "sessionId": frm.get("sessionId") or plan.get("sessionId", ""), "cwd": cwd or plan.get("cwd", ""), "prompt": text,
             "ownerText": text, "planId": pid, "stepId": sid, "status": "new", "createdAt": now_iso(), "fromResults": start,
             "fresh": "always", **{k: own[k] for k in ("model", "effort") if own.get(k)},
-            **({"moveId": move["id"]} if move else {}), **({"side": True} if kind == "again" else {})}
+            **({"moveId": move["id"]} if move else {}), # on another box than the plan's: the plan keeps its session, whose log is on its own box
+            **({"side": True} if kind == "again" or box and box != plan.get("machine") else {})}
 
 
-def act(store, c: dict, machine: str) -> str:
-    """The page's command. Raises ValueError with why not; nothing is changed then."""
+def act(store, c: dict, machine: str, cwd: str = "") -> str:
+    """The page's command. Raises ValueError with why not; nothing is changed then. box: the box the owner picked for the
+    run (Continue, sends.py); cwd: where its files are there."""
     pid, rid, kind, nxt = str(c.get("planId") or ""), str(c.get("resultId") or ""), c.get("move"), str(c.get("next") or "")
     plan = store.get(f"plans/{pid}")
     if not plan or kind not in KINDS:
@@ -151,7 +173,8 @@ def act(store, c: dict, machine: str) -> str:
     if kind == "back":
         return f"went back to {r['stepId']} run {r.get('run')}; waiting for a run: {', '.join(move['cleared']) or 'none'}"
     start = results.started_from(store, pid, nxt)
-    cmd = run_command(store, pid, nxt, start, r, machine, move, kind)
+    box = str(c.get("box") or "")
+    cmd = run_command(store, pid, nxt, start, r, machine, move, kind, box, cwd)
     store.put_many({f"commands/{cmd['id']}": cmd})
     store.update(f"{COLL}/{move['id']}", {"runId": cmd["id"]})
-    return f"continue from {r['stepId']} run {r.get('run')}: {nxt} as {cmd['id']}"
+    return f"continue from {r['stepId']} run {r.get('run')}: {nxt} as {cmd['id']}" + (f" on {box}" if box else "")

@@ -80,15 +80,16 @@ export function PlanFoldersSection({ plan }: { plan: Plan }) {
   );
 }
 
-const STATE: Record<string, string> = { making: "being made", ready: "here", failed: "not made", removed: "removed" };
+const STATE: Record<string, string> = { making: "being made", sending: "being sent", ready: "here", failed: "not made", removed: "removed" };
 
 function CopyRow({ c }: { c: PlanCopy }) {
   const last = c.checks?.[c.checks.length - 1];
   const hit = (c.checks ?? []).flatMap((k) => k.changed ?? []);
   return (
     <div className="copy-row small" data-copy={c.id} data-state={c.state}>
-      <b>{c.fork ? "the fork's starting files" : `${c.stepId} run ${c.run}`}</b> <span className={c.state === "failed" ? "tag bad" : "tag"}>{STATE[c.state] ?? c.state}</span> {c.machine} · {dt(c.createdAt)}
-      {c.bytes !== undefined && <> · {c.files} files, {sizeText(c.bytes)}{c.total ? `, ${sizeText(c.total)} with git` : ""}, {c.seconds} s</>}
+      <b>{c.fork ? "the fork's starting files" : `${c.stepId} run ${c.run}`}</b> {c.sentOf && <span className="tag" data-sent-from={c.from}>sent from {c.from}</span>} <span className={c.state === "failed" ? "tag bad" : "tag"}>{STATE[c.state] ?? c.state}</span> {c.machine} · {dt(c.createdAt)}
+      {c.bytes !== undefined && <> · {c.files} files, {sizeText(c.bytes)}{c.total && !c.sentOf ? `, ${sizeText(c.total)} with git` : c.sentOf ? " with git, every hash equal" : ""}, {c.seconds} s</>}
+      {c.state === "sending" && <> · {sizeText(c.got ?? 0)} of {c.total ? sizeText(c.total) : "its files are being listed"}</>}
       <ul>
         <li><code>{c.path}</code>{c.state === "removed" && c.keptFiles ? ` · ${c.keptFiles} files of reports kept` : ""}</li>
         {(c.folders ?? []).map((f) => (

@@ -8,7 +8,9 @@ import { dt } from "./fmt";
 import { startsFrom } from "./needs";
 import { ForkBox } from "./Forks";
 import { ExactFields } from "./PlanParts";
-import { sendMove, sendPut, useCommand, usePlanPuts, type Plan, type PlanCopy, type PlanMove, type PlanPut, type PlanResult, type PlanStep } from "./data";
+import { continueOn, places, useBoxesUp } from "./sends";
+import { sizeText } from "./PlanFolders";
+import { sendMove, sendPut, useCommand, usePlanCopies, usePlanPuts, type Plan, type PlanCopy, type PlanMove, type PlanPut, type PlanResult, type PlanStep } from "./data";
 
 export const REPORTED = ["checking", "done", "failed"];
 // the steps a run can go on to from a result: those that start from its step
@@ -54,11 +56,21 @@ export function RunCard({ plan, r, shown, byOwner, next, all, copy, puts }: {
 }) {
   const [to, setTo] = useState("");
   const [cmd, setCmd] = useState("");
+  const [boxName, setBox] = useState("");
+  const [press, setPress] = useState<"" | "going" | string>(""); // the press itself: the tickets, before the move's command
+  const { boxes, up } = useBoxesUp();
   const c = useCommand(cmd);
-  const busy = !!cmd && (!c || c.status === "new" || c.status === "running");
+  const busy = press === "going" || (!!cmd && (!c || c.status === "new" || c.status === "running"));
+  const at = places(boxes, up, plan, copy);
+  const box = at.find((b) => b.name === boxName) ?? at.find((b) => !b.why) ?? at[0];
+  const off = box?.why ?? "";
   const said = REPORTED.includes(r.state) || (r.versions ?? []).some((v) => REPORTED.includes(v.state));
   const target = next.includes(to) ? to : next[0] ?? "";
-  const go = (kind: "continue" | "again" | "back") => sendMove(plan, r, kind, kind === "continue" ? target : "").then(setCmd);
+  const go = (kind: "continue" | "again" | "back") => {
+    setPress("going");
+    (kind === "continue" && box ? continueOn(plan, r, target, box, boxes) : sendMove(plan, r, kind, kind === "continue" ? target : "")).then(
+      (id) => (setCmd(id), setPress("")), (e) => (setCmd(""), setPress(String((e as Error).message ?? e))));
+  };
   const from = (r.from ?? []).map((x) => all.find((y) => y.id === x)).filter((x): x is PlanResult => !!x);
   return (
     <div className={shown ? "run-card on" : "run-card"} data-result={r.id} data-shown={shown ? "1" : "0"}>
@@ -78,18 +90,43 @@ export function RunCard({ plan, r, shown, byOwner, next, all, copy, puts }: {
           </FoldAll.Provider>
         ) : <Md text={r.reply} cwd={copy?.cwd ?? plan.cwd} />) : <span className="muted small">no report yet</span>}</div>
       <div className="actions">
-        <button className="primary" data-continue disabled={busy || !said || !next.length} title={next.length ? "This run is chosen, and the next step runs from its files" : "No step starts from this one"}
+        <button className="primary" data-continue disabled={busy || !said || !next.length || !!off} title={off ? `On box ${box!.name}: ${off}` : next.length ? "This run is chosen, and the next step runs from its files" : "No step starts from this one"}
           onClick={() => go("continue")}>Continue from this{next.length === 1 ? ` to ${next[0]}` : ""}</button>
         {next.length > 1 && (
           <select value={target} aria-label="next step" onChange={(e) => setTo(e.target.value)}>{next.map((s) => <option key={s} value={s}>{s}</option>)}</select>
         )}
+        {at.length > 0 && (
+          <select data-box value={box!.name} aria-label="on which box" onChange={(e) => setBox(e.target.value)}>
+            {at.map((b) => <option key={b.name} value={b.name} data-why={b.why}>on {b.name}{b.why ? `: ${b.why}` : copy && b.name !== copy.machine ? ", its copy is sent there first" : ""}</option>)}
+          </select>
+        )}
         <button data-again disabled={busy} title="One more run of this step, from what this run started from; nothing is chosen" onClick={() => go("again")}>Run this step again</button>
         <button data-back disabled={busy || !said} title="This run is chosen; the steps after it wait for a run from here. Nothing runs, nothing is deleted" onClick={() => go("back")}>Go back to here</button>
       </div>
+      {off && <p className="small wait-fg" data-box-off>Continue on box {box!.name} is off: {off}</p>}
+      {press && press !== "going" && <p className="small bad" data-press-error>{press}</p>}
+      {at.length > 0 && <Sent plan={plan} r={r} />}
       {cmd && <p className="small" data-said>{busy ? "sent…" : c?.status === "failed" ? <span className="bad">{c.error}</span> : c?.said ?? "done"}</p>}
       <ForkBox plan={plan} r={r} copy={copy} can={said} />
       {copy && <PutBox plan={plan} r={r} copy={copy} puts={puts} />}
     </div>
+  );
+}
+
+// where this run's copy was sent, and how far a send is
+function Sent({ plan, r }: { plan: Plan; r: PlanResult }) {
+  const mine = usePlanCopies(plan.id).filter((x) => x.sentOf === r.id);
+  if (!mine.length) return null;
+  return (
+    <ul className="small muted" data-sent={mine.length}>
+      {mine.map((x) => (
+        <li key={x.id} data-sent-to={x.machine} data-state={x.state}>
+          {x.state === "sending" ? `being sent to ${x.machine}: ${x.total ? `${sizeText(x.got ?? 0)} of ${sizeText(x.total)}` : "its files are being hashed"}`
+            : x.state === "ready" ? `sent to ${x.machine}: ${x.files} files, ${sizeText(x.bytes ?? 0)} with git, ${x.seconds} s, every hash equal`
+            : x.state === "removed" ? `sent to ${x.machine}, removed there` : `not sent to ${x.machine}: ${x.error}`}
+        </li>
+      ))}
+    </ul>
   );
 }
 
