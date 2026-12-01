@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { bridgePost } from "./FileView";
+import { bridgePost, bridgePostEach } from "./FileView";
+import { byId, fuse, silent } from "./eachBox";
 import { Md } from "./Markdown";
 import { Section } from "./Section";
 import { dd } from "./fmt";
@@ -7,7 +8,9 @@ import { dd } from "./fmt";
 // Step i6 (the plan: "Ollama index of session logs; search box; daily digest"; the owner's choice, 2026-11-12: "Ollama
 // on this PC"): the bridge searches every prompt of every session log with a local embedding model and keeps a digest
 // per day written by a local model (bridge/agent_bridge/localsearch.py). Asked through the tunnel; nothing is stored.
-type Hit = { session: string; score: number; meaning: number; words: number; exact: boolean; turn: number; at: string; prompt: string; project: string; turns: number };
+// Several bridges (the owner, 2026-12-01: "build them all"): every plugged bridge searches its own logs; the hits are
+// ranked together (eachBox.ts fuse), each with its box's name, and a bridge that did not answer is named.
+type Hit = { session: string; score: number; meaning: number; words: number; exact: boolean; turn: number; at: string; prompt: string; project: string; turns: number; box?: string };
 type Digest = { day: string; text: string; days: string[]; missing?: boolean };
 
 const yesterday = () => {
@@ -18,12 +21,17 @@ const yesterday = () => {
 export function LocalSearch({ onPick, known }: { onPick: (id: string) => void; known: Set<string> }) {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Hit[] | string | null>(null);
+  const [off, setOff] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   async function go() {
     if (!q.trim()) return;
     setBusy(true);
+    setOff([]);
     try {
-      setHits((await bridgePost<{ results: Hit[] }>("/text", { search: q })).results);
+      const all = await bridgePostEach<{ results: Hit[] }>("/text", { search: q });
+      setOff(silent(all));
+      const hits = all.flatMap((a) => (a.got?.results ?? []).map((h) => ({ ...h, box: a.box })));
+      setHits(all.some((a) => a.got) ? fuse(byId(hits, (h) => h.session)) : null);
     } catch (e) {
       setHits(String((e as Error).message ?? e));
     }
@@ -31,10 +39,11 @@ export function LocalSearch({ onPick, known }: { onPick: (id: string) => void; k
   }
   return (
     <div className="local-search">
-      <input value={q} placeholder="Search all sessions (on the PC)" onChange={(e) => setQ(e.target.value)}
+      <input value={q} placeholder="Search all sessions (on every plugged box)" onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && go()} />
       <button disabled={busy} onClick={go}>{busy ? "Searching" : "Search"}</button>
       {typeof hits === "string" && <p className="bad small">{hits}</p>}
+      {off.length > 0 && <p className="bad small" data-search-off>Not searched: {off.join(" · ")}</p>}
       {Array.isArray(hits) && (
         <ul className="list hits">
           {hits.length === 0 && <li className="muted small">No match.</li>}
@@ -44,7 +53,7 @@ export function LocalSearch({ onPick, known }: { onPick: (id: string) => void; k
               <div className="grow">
                 <div className="title">{h.prompt.split("\n")[0].slice(0, 120)}</div>
                 <div className="muted small">
-                  {h.project} · turn {h.turn} of {h.turns} · {h.at ? dd(h.at) : ""} · {h.exact ? "word for word" : `meaning ${h.meaning.toFixed(2)}`}
+                  {h.box} · {h.project} · turn {h.turn} of {h.turns} · {h.at ? dd(h.at) : ""} · {h.exact ? "word for word" : `meaning ${h.meaning.toFixed(2)}`}
                   {!known.has(h.session) && <> · {h.session.slice(0, 8)}</>}
                 </div>
               </div>

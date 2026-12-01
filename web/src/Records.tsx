@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { bridgePost } from "./FileView";
+import { boxes } from "./bridge";
+import { byId as once, fuse, silent } from "./eachBox";
+import { bridgePost, bridgePostEach } from "./FileView";
+import { ownerOf } from "./fs";
 import { collection, getDocs, limit, onSnapshot, orderBy, query, isGone, startAfter, useUpKey, where, type QueryDocumentSnapshot } from "./fs";
 import { db } from "./firebase";
 import { Md } from "./Markdown";
@@ -59,15 +62,26 @@ export function RecordsSide({ rows, picked, onPick }: { rows: Rec[] | null; pick
   const [area, setArea] = useState("all");
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<{ ids: string[]; how: string } | string | null>(null);
+  const [off, setOff] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [n, setN] = useState(60);
   const areas = useMemo(() => [...new Set((rows ?? []).map((r) => r.area ?? "general"))].sort(), [rows]);
   async function go() {
     if (!q.trim()) return setHits(null);
     setBusy(true);
+    setOff([]);
     try {
-      const got = await bridgePost<{ how: string; results: { id: string }[] }>("/text", { records: q, type: type === "all" ? "" : type });
-      setHits({ ids: got.results.map((r) => r.id), how: got.how });
+      // every box that keeps its own records (a box on another's database holds no other ones): the hits ranked together;
+      // a hit whose id belongs to another box's record here is left out, it would open that other record
+      const list = await boxes();
+      const all = await bridgePostEach<{ how: string; results: { id: string; meaning?: number | null; wordShare?: number }[] }>("/text", { records: q, type: type === "all" ? "" : type }, list);
+      setOff(silent(all));
+      const rows = all.flatMap((a) => {
+        const url = list.find((b) => b.name === a.box)?.url;
+        return (a.got?.results ?? []).filter((r) => (ownerOf("records", r.id) ?? url) === url).map((r) => ({ ...r, words: r.wordShare ?? 0 }));
+      });
+      const how = all.filter((a) => a.got).map((a) => `${a.box}: ${a.got!.how}`).join(" · ");
+      setHits(how ? { ids: fuse(once(rows, (r) => r.id)).map((r) => r.id), how } : null);
     } catch (e) {
       setHits(String((e as Error).message ?? e));
     }
@@ -93,12 +107,13 @@ export function RecordsSide({ rows, picked, onPick }: { rows: Rec[] | null; pick
           {areas.map((a) => <option key={a} value={a}>{a}</option>)}
         </select>
         <div className="local-search">
-          <input value={q} placeholder="Search records (meaning and words, on the PC)" onChange={(e) => setQ(e.target.value)}
+          <input value={q} placeholder="Search records (meaning and words, on every plugged box)" onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && go()} />
           <button disabled={busy} onClick={go}>{busy ? "Searching" : "Search"}</button>
-          {hits && <button onClick={() => (setQ(""), setHits(null))}>Clear</button>}
+          {(hits || off.length > 0) && <button onClick={() => (setQ(""), setHits(null), setOff([]))}>Clear</button>}
         </div>
         {typeof hits === "string" && <p className="bad small">{hits}</p>}
+        {off.length > 0 && <p className="bad small" data-records-off>Not searched: {off.join(" · ")}</p>}
         {hits && typeof hits !== "string" && <p className="muted small">{shown.length} found · {hits.how}</p>}
       </div>
       <ul className="list">

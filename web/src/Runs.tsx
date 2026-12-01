@@ -5,7 +5,8 @@ import {
   addRoot, localRun, newestFirst, PAGE, cancelMessage, checkSession, continueRun, forceMessage, setAutoContinue, planFromSession, PLAN_KINDS, searchRun, sendMessage, setRunMode, startRun, stopRun, useRunMode,
   EFFORTS, exactEffort, exactModel, FRESH_OVER, MODELS, setRunPrefs, useRunPrefs, type Fresh, type RunWith,
   type LocalModel, type Machine, type Run, type Session, type Job } from "./data";
-import { boxes, bridgePost, postTo } from "./bridge";
+import { postTo, registry } from "./bridge";
+import { boxFor } from "./eachBox";
 import { num, usd } from "./Dashboard";
 import { Md } from "./Markdown";
 import { LiveText, PcText } from "./FileView";
@@ -128,7 +129,7 @@ export function StartForm({ machines, plan = false }: { machines: Machine[]; pla
         </select>
       )}
       {!local && <RunWithPicker value={w} onChange={setW} />}
-      {local && <FilePicker machine={local.machine} picked={files} onChange={setFiles} />}
+      {local && <FilePicker key={local.machine} machine={local.machine} picked={files} onChange={setFiles} />}
       {!plan && !local && (
         <label className="small keep-session">
           <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> keep the session
@@ -164,8 +165,10 @@ export function StartForm({ machines, plan = false }: { machines: Machine[]; pla
 // for a local run. Secret files are never listed; a folder outside the work folders is refused by the bridge.
 type Listing = { folder: string; parent: string | null; entries: { name: string; path: string; dir: boolean; size?: number }[]; more?: number };
 async function listOn(machine: string, folder: string): Promise<Listing> {
-  const box = (await boxes()).find((b) => b.name === machine);
-  return box ? postTo<Listing>(box.url, "/list", { folder }) : bridgePost<Listing>("/list", { folder });
+  // that machine's bridge, also one on another box's database, and never another one's folders (2026-12-01)
+  const kept = await registry();
+  const list = kept.some((b) => b.name === machine) ? kept : await registry(true); // a box new since the list was read
+  return postTo<Listing>(boxFor(list, machine).url, "/list", { folder });
 }
 const kb = (n?: number) => (n == null ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 export function FilePicker({ machine, picked, onChange }: { machine: string; picked: string[]; onChange: (p: string[]) => void }) {
@@ -175,6 +178,7 @@ export function FilePicker({ machine, picked, onChange }: { machine: string; pic
   useEffect(() => {
     let live = true;
     setError("");
+    setList(null); // never the last machine's folders under this one
     listOn(machine, folder).then((l) => live && setList(l)).catch((e) => live && setError(String((e as Error).message ?? e)));
     return () => { live = false; };
   }, [machine, folder]);

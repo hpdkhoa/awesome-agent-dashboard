@@ -6,6 +6,7 @@
 // bridge writes its own (bridge/agent_bridge/registry.py); `plugged` belongs to the owner, set here on the page. The
 // registry is read at most every 10 minutes per browser and kept in localStorage, so a load costs no Firestore read.
 import { collection, doc, getDocs, setDoc } from "firebase/firestore";
+import type { FromBox } from "./eachBox";
 import { auth, db } from "./firebase";
 
 export type Box = { name: string; url: string; plugged: boolean; db?: string; dbHost?: string; seenAt?: string }; // db "host": it works on the database of the box at dbHost
@@ -85,11 +86,26 @@ export async function postTo<T>(url: string, path: string, body: unknown, signal
   return j as T;
 }
 
-// The first box (usage, health, search: this PC's own things).
+// The first box: the daily digest, the records' human copy, hayaku's packs and this tab's read count.
 export async function bridgePost<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const url = await filesUrl();
   if (!url) throw new BridgeDown("The file viewer is off: set FILES_URL on the bridge.");
   return postTo<T>(url, path, body, signal);
+}
+
+// The same question to several bridges at once: every answer or its reason, named, in the order of the list. One bridge
+// that is off holds no other (the owner, 2026-12-01, the panels that asked only the first bridge: "build them all").
+export async function bridgePostEach<T>(path: string, body: unknown, list?: Box[]): Promise<FromBox<T>[]> {
+  const ask = list ?? (await registry()).filter((b) => b.plugged !== false);
+  if (!ask.length) throw new BridgeDown("No bridge is plugged in: plug one in under Bridge health.");
+  return Promise.all(
+    ask.map((b) =>
+      postTo<T>(b.url, path, body).then(
+        (got) => ({ box: b.name, got }),
+        (e) => ({ box: b.name, error: e instanceof BridgeDown ? "its bridge does not answer" : String((e as Error).message ?? e) }),
+      ),
+    ),
+  );
 }
 
 // Something that lives on one box only (a file, a run's text, a session's log): each box is asked until one has it.

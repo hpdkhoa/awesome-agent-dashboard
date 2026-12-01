@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { bridgePostAny } from "./bridge";
-export { bridgePost, filesUrl } from "./bridge";
+export { bridgePost, bridgePostEach, filesUrl } from "./bridge";
 import { Md } from "./Markdown";
 import { dt, nf } from "./fmt";
 import { getSettings } from "./prefs";

@@ -73,6 +73,8 @@ export function useSource(): { source: Source; boxes: BoxState[]; stuck: string[
 }
 // The boxes that answer now, as one text: something read once (no listener) is read again when it changes.
 export const useUpKey = (): string => useSource().boxes.filter((b) => b.up).map((b) => b.url).join(" ");
+// The address of the box that gave this record: two boxes may hold different records under one id.
+export const ownerOf = (coll: string, id: string): string | undefined => owners.get(`${coll}/${id}`);
 // The box that gave this record is off, unplugged or gone: a list read earlier leaves the record out.
 export const isGone = (coll: string, id: string): boolean => {
   const url = owners.get(`${coll}/${id}`);

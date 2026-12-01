@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { bridgePost } from "./FileView";
+import { bridgePostEach } from "./FileView";
+import { silent, sumOf, type FromBox } from "./eachBox";
+import { Section } from "./Section";
 import { pageReads } from "./pageReads";
 import { countAll } from "./storeData";
 import { dt, nf } from "./fmt";
@@ -9,6 +11,8 @@ import { dt, nf } from "./fmt";
 // Note: but need two separated button for claude and firestore"). Two buttons, nothing stored: each asks the bridge on
 // the PC (bridge/agent_bridge/usage.py). Every bar shows its value, the legend says what the colours mean, and the
 // numbers under it say what they are (the charts rule, 2026-11-08).
+// Several bridges (the owner, 2026-12-01: "build them all"): Claude is read on every plugged bridge, each under its own
+// name (each box has its own sign-in); Firestore is one project, so the bridges' counts are added up, each share named.
 
 type Window = { key: string; label: string; percent: number; resetsAt?: string | null; locked?: string | null };
 type ClaudeUsage = { windows: Window[]; plan?: string; tier?: string; extraUsage: boolean; checkedAt: string };
@@ -53,11 +57,11 @@ const LEGEND = (
 );
 
 function ClaudeBlock() {
-  const [got, setGot] = useState<ClaudeUsage | string | null>(null);
+  const [all, setAll] = useState<FromBox<ClaudeUsage>[] | string | null>(null);
   const [busy, setBusy] = useState(false);
   const check = () => {
     setBusy(true);
-    bridgePost<ClaudeUsage>("/usage", { what: "claude" }).then(setGot, (e) => setGot(String(e.message ?? e))).finally(() => setBusy(false));
+    bridgePostEach<ClaudeUsage>("/usage", { what: "claude" }).then(setAll, (e) => setAll(String(e.message ?? e))).finally(() => setBusy(false));
   };
   return (
     <div className="ucheck">
@@ -65,9 +69,11 @@ function ClaudeBlock() {
         <b>Claude plan</b>
         <button className="primary" disabled={busy} onClick={check}>{busy ? "Checking" : "Check Claude"}</button>
       </div>
-      {typeof got === "string" && <p className="bad small">{got}</p>}
-      {got && typeof got !== "string" && (
-        <>
+      {typeof all === "string" && <p className="bad small">{all}</p>}
+      {Array.isArray(all) && all.map(({ box, got, error }) => (
+        <Section key={box} id={`usage.check.claude.${box}`} title={box} extra={got ? `${got.windows.length} limit window${got.windows.length === 1 ? "" : "s"}` : "no answer"}>
+        {!got ? <p className="bad small" data-usage-box={box}>{error}</p> : (
+        <div data-usage-box={box}>
           {got.windows.length === 0 && <p className="muted small">The account reports no limit window.</p>}
           {got.windows.map((w) => (
             <Bar
@@ -80,17 +86,19 @@ function ClaudeBlock() {
           ))}
           {LEGEND}
           <p className="small muted">
-            plan {got.plan ?? "unknown"}{got.tier ? ` · tier ${got.tier}` : ""} · extra usage {got.extraUsage ? "on" : "off"} · checked {when(got.checkedAt)} · read on the PC from the Claude account the bridge signs in with
+            plan {got.plan ?? "unknown"}{got.tier ? ` · tier ${got.tier}` : ""} · extra usage {got.extraUsage ? "on" : "off"} · checked {when(got.checkedAt)} · read on {box} from the Claude account signed in there
           </p>
-        </>
-      )}
-      {!got && <p className="small muted">Your 5-hour and weekly windows, read from the signed-in Claude account on your PC. Nothing is stored.</p>}
+        </div>
+        )}
+        </Section>
+      ))}
+      {!all && <p className="small muted">Your 5-hour and weekly windows, read from the Claude account signed in on each plugged box. Nothing is stored.</p>}
     </div>
   );
 }
 
 function FirestoreBlock() {
-  const [got, setGot] = useState<FirestoreUsage | string | null>(null);
+  const [all, setAll] = useState<FromBox<FirestoreUsage>[] | string | null>(null);
   const [counts, setCounts] = useState<Record<string, number> | null>(null);
   const [reads, setReads] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -98,12 +106,14 @@ function FirestoreBlock() {
     setBusy(true);
     setReads(pageReads());
     Promise.all([
-      bridgePost<FirestoreUsage>("/usage", { what: "firestore" }).then(setGot, (e) => setGot(String(e.message ?? e))),
+      bridgePostEach<FirestoreUsage>("/usage", { what: "firestore" }).then(setAll, (e) => setAll(String(e.message ?? e))),
       countAll().then(setCounts, () => setCounts(null)),
     ]).finally(() => setBusy(false));
   };
-  const t = got && typeof got !== "string" ? got.today : null;
-  const tier = got && typeof got !== "string" ? got.freeTier : null;
+  const list = Array.isArray(all) ? all : [];
+  const tier = list.find((a) => a.got)?.got?.freeTier ?? null;
+  const off = silent(list);
+  const checked = list.map((a) => a.got?.checkedAt ?? "").sort().at(-1);
   const docs = counts ? Object.values(counts).reduce((a, b) => a + b, 0) : 0;
   return (
     <div className="ucheck">
@@ -111,11 +121,13 @@ function FirestoreBlock() {
         <b>Firestore</b>
         <button className="primary" disabled={busy} onClick={check}>{busy ? "Checking" : "Check Firestore"}</button>
       </div>
-      {typeof got === "string" && <p className="bad small">{got}</p>}
-      {t && tier && (
+      {typeof all === "string" && <p className="bad small">{all}</p>}
+      {off.length > 0 && <p className="bad small" data-usage-off>Not counted: {off.join(" · ")}</p>}
+      {tier && (
         <>
           {(["reads", "writes", "deletes"] as const).map((k) => {
-            const bridge = t[k] ?? 0;
+            const { total: bridge, parts } = sumOf(list, k);
+            const shares = parts.map((p) => `${p.box} ${nf(p.n)}`).join(" + ");
             const page = k === "reads" ? reads : 0;
             const n = bridge + page;
             return (
@@ -126,8 +138,8 @@ function FirestoreBlock() {
                 value={`${nf(n)} of ${nf(tier[k])}`}
                 means={
                   k === "reads"
-                    ? `bridge ${nf(bridge)} (its queries and listeners since ${when(t.since)}) + this page tab ${nf(page)} since it loaded · the free tier allows ${nf(tier[k])} document reads a day`
-                    : `by the bridge since ${when(t.since)} · the free tier allows ${nf(tier[k])} a day`
+                    ? `${shares} (each bridge's queries and listeners today) + this page tab ${nf(page)} since it loaded · the free tier allows ${nf(tier[k])} document reads a day`
+                    : `${shares}, each bridge's own today · the free tier allows ${nf(tier[k])} a day`
                 }
               />
             );
@@ -140,11 +152,11 @@ function FirestoreBlock() {
             </p>
           )}
           <p className="small muted">
-            checked {when(got && typeof got !== "string" ? got.checkedAt : undefined)} · counted by the bridge and this page, not Google's own meter; other open dashboard tabs add their own reads
+            checked {when(checked)} · counted by the bridges and this page, not Google's own meter; other open dashboard tabs add their own reads
           </p>
         </>
       )}
-      {!got && <p className="small muted">Today's document reads, writes and deletes against the free tier, and how many documents each collection holds. Nothing is stored.</p>}
+      {!all && <p className="small muted">Today's document reads, writes and deletes against the free tier, and how many documents each collection holds. Nothing is stored.</p>}
     </div>
   );
 }
