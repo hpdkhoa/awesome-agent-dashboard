@@ -37,7 +37,10 @@ done
 BRIDGE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(dirname "$BRIDGE")"
 ENVF="$REPO/.env"
+export PYTHONUNBUFFERED=1   # over ssh there is no terminal: the sign-in link must reach hayaku at once
+VENV="$BRIDGE/.venv"
 PY="$(command -v python3 || command -v python || true)"
+[ ! -x "$VENV/bin/python" ] || PY="$VENV/bin/python"   # made by step 2 on a box whose pip refuses
 say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
 run() { if [ "$DRY" = 1 ]; then say "would run: $*"; else "$@"; fi; }
@@ -51,6 +54,14 @@ say "$("$PY" --version) at $PY"
 step "2. The bridge's packages"
 if "$PY" -c 'import agent_bridge, keyring, mcp, psutil, jwt' 2>/dev/null && [ "$("$PY" -c 'import agent_bridge, os; print(os.path.dirname(os.path.dirname(agent_bridge.__file__)))')" = "$BRIDGE" ]; then
   say "already installed"
+elif [ "$PY" = "$VENV/bin/python" ]; then
+  run "$PY" -m pip install -e "$BRIDGE"
+elif "$PY" -c 'import os, sys, sysconfig; raise SystemExit(0 if sys.prefix == sys.base_prefix and os.path.exists(os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED")) else 1)'; then
+  # the owner's pick, 2026-12-01 (plan c5cb9485 s14): "Own venv when pip refuses."
+  say "this Python is managed by the system, pip refuses: the bridge gets its own Python in $VENV"
+  run "$PY" -m venv "$VENV" || fail "could not make $VENV (Debian, Ubuntu: sudo apt install python3-venv)"
+  [ "$DRY" = 1 ] || PY="$VENV/bin/python"
+  if [ "$DRY" = 1 ]; then say "would run: $VENV/bin/python -m pip install -e $BRIDGE"; else "$PY" -m pip install -e "$BRIDGE"; fi
 else
   run "$PY" -m pip install --user -e "$BRIDGE"
 fi

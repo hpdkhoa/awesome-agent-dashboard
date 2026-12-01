@@ -22,6 +22,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
   fi
   BRIDGE=$(cd "$(dirname "$0")" && pwd)
   PYTHON=$(command -v python3)
+  [ ! -x "$BRIDGE/.venv/bin/python" ] || PYTHON="$BRIDGE/.venv/bin/python"   # setup-box.sh step 2 made it
   LOG="$HOME/.awesome-agent-dashboard/bridge.log"
   mkdir -p "$(dirname "$PLIST")" "$(dirname "$LOG")"
   cat > "$PLIST" <<PLISTEOF
@@ -55,6 +56,7 @@ fi
 
 BRIDGE=$(cd "$(dirname "$0")" && pwd)
 PYTHON=$(command -v python3)
+[ ! -x "$BRIDGE/.venv/bin/python" ] || PYTHON="$BRIDGE/.venv/bin/python"   # setup-box.sh step 2 made it
 mkdir -p "$(dirname "$UNIT")"
 cat > "$UNIT" <<UNITEOF
 [Unit]
