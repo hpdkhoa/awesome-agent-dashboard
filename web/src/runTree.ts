@@ -219,3 +219,13 @@ function lane(at: Layout["at"], from: string, to: string, y: number): Pt[] {
   const a = at.get(from)!, b = at.get(to)!;
   return [[a.x + BW, a.y], [a.x + BW + 12, a.y], [a.x + BW + 12, y], [b.x - BW - 12, y], [b.x - BW - 12, b.y], [b.x - BW, b.y]];
 }
+
+// Zoom (the owner, 2026-12-01: "add zoom"): 1 is reading size; the whole tree fits the box it is shown in
+export const ZOOM_MAX = 3, ZOOM_STEP = 1.25;
+export const fitZoom = (w: number, h: number, boxW: number, boxH: number) => (boxW > 0 && boxH > 0 ? Math.min(1, boxW / w, boxH / h) : 1);
+export const clampZoom = (z: number, fit: number) => Math.min(ZOOM_MAX, Math.max(Math.min(0.1, fit), z));
+// a step in or out stops at reading size when it would pass it
+export const stepZoom = (z: number, dir: 1 | -1, fit: number) => {
+  const n = dir > 0 ? z * ZOOM_STEP : z / ZOOM_STEP;
+  return clampZoom((z < 0.999 && n > 1) || (z > 1.001 && n < 1) ? 1 : n, fit);
+};

@@ -2,6 +2,7 @@
 // graph, keep list."; "Every old run, marked."; 2026-12-01: "File mark."). The boxes and lines are runTree.ts. A click on a
 // box shows its run beside the others from the same place, with the same buttons as on the step.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Section } from "./Section";
 import { Md } from "./Markdown";
 import { dt } from "./fmt";
@@ -10,7 +11,7 @@ import { nextSteps, RunCard } from "./StepResults";
 import { ForkSection } from "./Forks";
 import { branchMaterials } from "./materials";
 import { chosen } from "./branches";
-import { BH, BW, GOAL, layout, runTree, type Layout, type State, type Tree, type TreeNode } from "./runTree";
+import { BH, BW, GOAL, clampZoom, fitZoom, layout, runTree, stepZoom, type Layout, type State, type Tree, type TreeNode } from "./runTree";
 import { usePlanCommands, usePlanCopies, usePlanMoves, usePlanPicks, usePlanPuts, usePlanResults, usePlanSteps, useStepEvidence, type InboxItem, type Plan, type PlanCopy, type PlanVersion } from "./data";
 
 const STATES: State[] = ["done", "run", "review", "failed", "none"];
@@ -91,6 +92,71 @@ function Stats({ tree, lay }: { tree: Tree; lay: Layout }) {
   );
 }
 
+// The tree's zoom: buttons, Ctrl + wheel and two fingers; what is under the pointer stays under it
+function useZoom(lay: Layout) {
+  const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const [zoom, setZoom] = useState<number | "fit">(1);
+  useEffect(() => {
+    if (!wrap) return;
+    const see = () => setBox({ w: wrap.clientWidth, h: window.innerHeight * 0.7 });
+    const ro = new ResizeObserver(see);
+    see(), ro.observe(wrap), window.addEventListener("resize", see);
+    return () => (ro.disconnect(), window.removeEventListener("resize", see));
+  }, [wrap]);
+  const fit = fitZoom(lay.w, lay.h, box.w, box.h), z = zoom === "fit" ? fit : zoom;
+  const now = useRef({ z, fit });
+  now.current = { z, fit };
+  const touched = useRef(false); // you zoomed: new data does not move the view
+  const place = () => wrap!.querySelector("svg[data-tree]")!.getBoundingClientRect();
+  const at = (x: number, y: number) => ({ x: (x - place().left) / now.current.z, y: (y - place().top) / now.current.z });
+  // pt: the place in the tree that is to be at x, y on the screen
+  const to = (want: number, x: number, y: number, pt = at(x, y)) => {
+    touched.current = true;
+    const v = clampZoom(want, now.current.fit);
+    flushSync(() => setZoom(v));
+    const r = place();
+    wrap!.scrollLeft += r.left + pt.x * v - x;
+    wrap!.scrollTop += r.top + pt.y * v - y;
+  };
+  useEffect(() => {
+    if (!wrap) return;
+    let held: { x: number; y: number; t: number; pt: { x: number; y: number } } | null = null;
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return; // a plain wheel scrolls
+      e.preventDefault();
+      // one go of the wheel holds one place, also while the tree is too small to scroll
+      if (!held || e.timeStamp - held.t > 600 || Math.hypot(e.clientX - held.x, e.clientY - held.y) > 3) held = { x: e.clientX, y: e.clientY, t: 0, pt: at(e.clientX, e.clientY) };
+      held.t = e.timeStamp;
+      to(now.current.z * Math.exp(-Math.max(-100, Math.min(100, e.deltaY * (e.deltaMode ? 33 : 1))) * 0.0025), held.x, held.y, held.pt);
+    };
+    let two: { d: number; z: number; pt: { x: number; y: number } } | null = null;
+    const read = (t: TouchList) => ({ d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1, x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
+    const start = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return void (two = null);
+      const f = read(e.touches);
+      two = { d: f.d, z: now.current.z, pt: at(f.x, f.y) };
+    };
+    const move = (e: TouchEvent) => {
+      if (!two || e.touches.length !== 2) return;
+      e.preventDefault();
+      const f = read(e.touches);
+      to((two.z * f.d) / two.d, f.x, f.y, two.pt);
+    };
+    wrap.addEventListener("wheel", wheel, { passive: false });
+    wrap.addEventListener("touchstart", start, { passive: true });
+    wrap.addEventListener("touchmove", move, { passive: false });
+    wrap.addEventListener("touchend", start, { passive: true });
+    return () => (wrap.removeEventListener("wheel", wheel), wrap.removeEventListener("touchstart", start), wrap.removeEventListener("touchmove", move), wrap.removeEventListener("touchend", start));
+  }, [wrap]);
+  const step = (dir: 1 | -1) => {
+    const r = wrap!.getBoundingClientRect();
+    to(stepZoom(now.current.z, dir, now.current.fit), r.left + wrap!.clientWidth / 2, r.top + wrap!.clientHeight / 2);
+  };
+  const set = (v: 1 | "fit") => ((touched.current = false), setZoom(v));
+  return { wrap, setWrap, zoom, z, fit, touched, step, set };
+}
+
 export function PlanGraph({ plan, versions, asked }: { plan: Plan; versions: PlanVersion[]; asked: InboxItem[] }) {
   const steps = usePlanSteps(plan.id), results = usePlanResults(plan.id), copies = usePlanCopies(plan.id), moves = usePlanMoves(plan.id);
   const commands = usePlanCommands(plan.id), picks = usePlanPicks(plan.id), evidence = useStepEvidence(plan.id), puts = usePlanPuts(plan.id);
@@ -100,14 +166,13 @@ export function PlanGraph({ plan, versions, asked }: { plan: Plan; versions: Pla
   const tree = useMemo(() => runTree(plan, rows, needs, steps ?? [], results, moves, commands ?? []), [plan, rows, needs, steps, results, moves, commands]);
   const lay = useMemo(() => layout(tree), [tree]);
   const [pick, setPick] = useState<string | null>(null);
-  const [whole, setWhole] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
+  const { wrap, setWrap, zoom, z, fit, touched, step, set } = useZoom(lay);
   const ready = steps !== null && commands !== null;
   // opens where the plan stands
   useEffect(() => {
-    const at = lay.at.get(tree.here ?? GOAL), w = wrap.current;
-    if (ready && w && at && pick === null) (w.scrollLeft = at.x - w.clientWidth / 2), (w.scrollTop = at.y - w.clientHeight / 2);
-  }, [ready, lay, tree.here, pick, whole]);
+    const at = lay.at.get(tree.here ?? GOAL);
+    if (ready && wrap && at && pick === null && !touched.current) (wrap.scrollLeft = at.x * z - wrap.clientWidth / 2), (wrap.scrollTop = at.y * z - wrap.clientHeight / 2);
+  }, [ready, wrap, lay, tree.here, pick, zoom]);
   if (!ready) return <p className="muted">Loading</p>;
   const n = tree.nodes.find((x) => x.id === pick) ?? tree.nodes.find((x) => x.id === tree.here) ?? tree.nodes[0];
   const same = n.kind === "goal" ? [] : tree.nodes.filter((x) => x.p === n.p && x.stepId === n.stepId && x.kind !== "goal").sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -119,10 +184,15 @@ export function PlanGraph({ plan, versions, asked }: { plan: Plan; versions: Pla
       <Section id="plan.graph.legend" title="Legend" extra="what each mark means"><Legend /></Section>
       <Section id="plan.graph.tree" title="Tree" extra={`${runs.length} runs`}>
         <div className="chips">
-          {[false, true].map((x) => <button key={String(x)} data-whole={x ? "1" : "0"} className={whole === x ? "chip on" : "chip"} onClick={() => setWhole(x)}>{x ? "Whole tree" : "Reading size"}</button>)}
+          <button data-whole="0" className={zoom === 1 ? "chip on" : "chip"} onClick={() => set(1)}>Reading size</button>
+          <button data-whole="1" className={zoom === "fit" ? "chip on" : "chip"} onClick={() => set("fit")}>Whole tree</button>
+          <button data-zoom="out" className="chip" aria-label="Zoom out" disabled={clampZoom(z * 0.99, fit) >= z} onClick={() => step(-1)}>−</button>
+          <span data-zoom-now className="small" aria-live="polite">{Math.round(z * 100)}%</span>
+          <button data-zoom="in" className="chip" aria-label="Zoom in" disabled={clampZoom(z * 1.01, fit) <= z} onClick={() => step(1)}>+</button>
+          <span className="muted small">Ctrl + wheel, or two fingers</span>
         </div>
-        <div className="tree-wrap rt-wrap" ref={wrap}>
-          <svg className="rt" data-tree viewBox={`0 0 ${lay.w} ${lay.h}`} width={whole ? "100%" : lay.w} height={whole ? undefined : lay.h} style={whole ? { maxWidth: lay.w, maxHeight: "70vh" } : undefined} role="img" aria-label="the runs of this plan">
+        <div className="tree-wrap rt-wrap" ref={setWrap} style={{ height: `min(75vh, ${Math.ceil(lay.h) + 20}px)` }}>
+          <svg className="rt" data-tree viewBox={`0 0 ${lay.w} ${lay.h}`} width={lay.w * z} height={lay.h * z} role="img" aria-label="the runs of this plan">
             <defs><marker id="rt-ar" markerWidth="5" markerHeight="5" refX="4" refY="2.5" orient="auto"><path className="rt-head" d="M0,0L5,2.5L0,5z" /></marker></defs>
             {lay.lines.map((l) => <path key={l.key} className={`rt-line ${l.kind}`} data-line={l.key} data-from={l.from} data-to={l.to} d={l.d} markerEnd={l.kind === "back" ? "url(#rt-ar)" : undefined} />)}
             {tree.nodes.map((x) => {

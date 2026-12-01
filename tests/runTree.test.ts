@@ -1,6 +1,6 @@
 // The Tree of a plan's runs (plan 765e20f1 s6; the owner, 2026-11-30: "tree first"; "Every old run, marked.").
 import { describe, expect, it } from "vitest";
-import { BH, BW, GOAL, layout, oldRuns, runTree, type Layout, type StepCommand, type Tree, type TreeNode } from "../web/src/runTree";
+import { BH, BW, GOAL, clampZoom, fitZoom, layout, oldRuns, runTree, stepZoom, type Layout, type StepCommand, type Tree, type TreeNode } from "../web/src/runTree";
 import type { PlanMove, PlanResult, PlanStep } from "../web/src/data";
 
 const at = (m: number) => new Date(Date.UTC(2026, 10, 30, 10, m)).toISOString();
@@ -127,5 +127,28 @@ describe("layout", () => {
     const l = layout({ nodes: [g, { ...g, id: "a", p: GOAL }, { ...g, id: "b", p: "a" }], on: new Set(), here: null, moves: [] });
     const bad = { ...l, lines: [{ ...l.lines[0], from: GOAL, to: "b", pts: [[l.at.get(GOAL)!.x + BW, l.at.get(GOAL)!.y], [l.at.get("b")!.x - BW, l.at.get("b")!.y]] as [number, number][] }] };
     expect(walked(bad)).toBe(1);
+  });
+});
+
+// the owner, 2026-12-01: "add zoom"
+describe("zoom", () => {
+  it("the whole tree fits both ways and never grows past reading size", () => {
+    expect(fitZoom(4940, 800, 988, 700)).toBeCloseTo(0.2);
+    expect(fitZoom(400, 2800, 988, 700)).toBeCloseTo(0.25);
+    expect(fitZoom(400, 300, 988, 700)).toBe(1);
+    expect(fitZoom(400, 300, 0, 0)).toBe(1);
+  });
+  it("stays between the whole tree (or 10%) and 300%", () => {
+    expect(clampZoom(9, 0.2)).toBe(3);
+    expect(clampZoom(0.01, 0.2)).toBe(0.1);
+    expect(clampZoom(0.01, 0.05)).toBe(0.05);
+    expect(clampZoom(0.7, 0.2)).toBe(0.7);
+  });
+  it("a step stops at reading size, both ways, and goes on from it", () => {
+    expect(stepZoom(0.9, 1, 0.2)).toBe(1);
+    expect(stepZoom(1.1, -1, 0.2)).toBe(1);
+    expect(stepZoom(1, 1, 0.2)).toBe(1.25);
+    expect(stepZoom(1, -1, 0.2)).toBe(0.8);
+    expect(stepZoom(2.9, 1, 0.2)).toBe(3);
   });
 });
