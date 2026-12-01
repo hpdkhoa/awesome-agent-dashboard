@@ -49,7 +49,7 @@ export function StepResults({ plan, stepId, steps, needs, sv, results, copies, m
   );
 }
 
-function RunCard({ plan, r, shown, byOwner, next, all, copy, puts }: {
+export function RunCard({ plan, r, shown, byOwner, next, all, copy, puts }: {
   plan: Plan; r: PlanResult; shown: boolean; byOwner: boolean; next: string[]; all: PlanResult[]; copy?: PlanCopy; puts: PlanPut[];
 }) {
   const [to, setTo] = useState("");

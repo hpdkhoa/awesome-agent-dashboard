@@ -1,242 +1,183 @@
-import { useState } from "react";
-import { useKept } from "./kept";
-import { chooseVersion, reopenItem, type InboxItem, type Plan, type PlanVersion } from "./data";
-import { Md } from "./Markdown";
-import { chip, chosenLine, layout, lineDiff, parentOf, steps, type Step } from "./planTree";
-import { phaseName, phaseOf, phaseStarts } from "./phases";
+// The graph of a plan: the Tree of its runs (plan 765e20f1 s6; preview round 3; the owner, 2026-11-30: "tree first"; "Replace
+// graph, keep list."; "Every old run, marked."; 2026-12-01: "File mark."). The boxes and lines are runTree.ts. A click on a
+// box shows its run beside the others from the same place, with the same buttons as on the step.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Section } from "./Section";
+import { Md } from "./Markdown";
 import { dt } from "./fmt";
+import { needsOf } from "./needs";
+import { nextSteps, RunCard } from "./StepResults";
+import { ForkSection } from "./Forks";
+import { branchMaterials } from "./materials";
+import { chosen } from "./branches";
+import { BH, BW, GOAL, layout, runTree, type Layout, type State, type Tree, type TreeNode } from "./runTree";
+import { usePlanCommands, usePlanCopies, usePlanMoves, usePlanPicks, usePlanPuts, usePlanResults, usePlanSteps, useStepEvidence, type InboxItem, type Plan, type PlanCopy, type PlanVersion } from "./data";
 
-// The graph version of a plan (approved 2026-11-01): step cards with your answers (the session's work on hover), the
-// tree of versions and question rounds, and a panel for the node you click.
+const STATES: State[] = ["done", "run", "review", "failed", "none"];
+const SAID: Record<State, string> = { done: "done", run: "running", review: "to review", failed: "failed", none: "no report" };
+const CUE: Record<State, string> = { done: "done", run: "doing", review: "need", failed: "failed", none: "next" }; // the board's colours (ui.css [data-state])
+const LINE: Record<string, string> = { on: "chosen path", off: "other branch, kept", time: "order in time; what it started from was not recorded", "time on": "chosen path, order in time", join: "also uses this result", back: "backward move" };
 
-type Pick = { kind: "v"; n: number } | { kind: "r"; round: number } | null;
+export const runName = (n: TreeNode) => (n.kind === "goal" ? "the plan" : `${n.stepId} ${n.kind === "old" ? "old run" : "run"} ${n.run}`);
+export function fileMark(n: TreeNode, copies: PlanCopy[]): string {
+  if (n.kind === "old") return "no files";
+  const c = copies.find((x) => x.id === n.id);
+  return !c ? "no copy" : c.state === "ready" ? "own copy" : c.state === "removed" ? "copy removed" : c.state === "making" ? "copy being made" : "copy not made";
+}
+const hex = (w: number, h: number) => `${-w},0 ${-w + w / 5},${-h} ${w - w / 5},${-h} ${w},0 ${w - w / 5},${h} ${-w + w / 5},${h}`;
 
-function Work({ s }: { s: Step }) {
+function Box({ n, tree, mark, picked, title, onPick }: { n: TreeNode; tree: Tree; mark: string; picked: boolean; title: string; onPick: () => void }) {
+  const join = n.extra.length > 0;
+  return (
+    <g className={`rt-box${tree.on.has(n.id) ? " on" : ""}${n.kind === "goal" ? " goal" : ""}`} data-state={n.kind === "goal" ? "doing" : CUE[n.state]} data-node={n.id} data-kind={n.kind}
+      role="button" tabIndex={0} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && onPick()}>
+      <title>{n.kind === "goal" ? title : [`${runName(n)}: ${SAID[n.state]}${n.minutes != null ? `, ${n.minutes} min` : ""}`, dt(n.at), mark].join("\n")}</title>
+      {picked && <rect className="rt-pick" x={-BW - 7} y={-BH - 7} width={2 * BW + 14} height={2 * BH + 14} rx={14} />}
+      {n.kind === "goal" || join ? <polygon className="rt-shape" points={hex(BW, BH)} /> : (
+        <rect className={`rt-shape${n.state === "run" ? " going" : ""}${n.kind === "old" ? " old" : ""}`} x={-BW} y={-BH} width={2 * BW} height={2 * BH} rx={n.state === "failed" ? 0 : 16} />
+      )}
+      {n.kind === "goal" ? <><text y={-4} className="rt-1">Plan</text><text y={17} className="rt-2">{tree.nodes.length - 1} runs</text></> : (
+        <>
+          <text y={-12} className="rt-1">{runName(n)}{tree.here === n.id ? " ◀ here" : ""}</text>
+          <text y={6} className="rt-2">{SAID[n.state]}{n.minutes != null ? ` · ${n.minutes} min` : ""}</text>
+          <text y={24} className="rt-2 rt-mark">{mark}</text>
+        </>
+      )}
+    </g>
+  );
+}
+
+const Swatch = ({ children }: { children: ReactNode }) => <svg className="rt rt-sw" width={54} height={26} viewBox="-27 -13 54 26" aria-hidden="true">{children}</svg>;
+
+function Legend() {
+  const box = (s: State, cls = "") => <g className="rt-box" data-state={CUE[s]}><rect className={`rt-shape ${cls}`} x={-24} y={-10} width={48} height={20} rx={s === "failed" ? 0 : 8} /></g>;
+  const rows: [ReactNode, string][] = [
+    [<g className="rt-box goal" data-state="doing"><polygon className="rt-shape" points={hex(25, 11)} /></g>, "the plan"],
+    ...STATES.map((s): [ReactNode, string] => [box(s, s === "run" ? "going" : ""), `run: ${SAID[s]}`]),
+    [box("done", "old"), "old run: no files, cannot be continued from"],
+    [<g className="rt-box" data-state="next"><polygon className="rt-shape" points={hex(25, 11)} /></g>, "run that joins two results"],
+    ...Object.entries(LINE).map(([k, t]): [ReactNode, string] => [<path className={`rt-line ${k}`} d="M-25,0H25" />, t]),
+    [<rect className="rt-pick" x={-24} y={-10} width={48} height={20} rx={6} />, "box you picked"],
+    [<text className="rt-1" y={6}>◀</text>, "where the plan stands now"],
+  ];
+  return <div className="rt-legend small" data-legend>{rows.map(([s, t]) => <span key={t}><Swatch>{s}</Swatch>{t}</span>)}</div>;
+}
+
+function Stats({ tree, lay }: { tree: Tree; lay: Layout }) {
+  const runs = tree.nodes.filter((n) => n.kind !== "goal").sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const m = runs.map((n) => n.minutes).filter((x): x is number => x != null);
+  const sum = m.reduce((a, b) => a + b, 0);
+  const kids = (id: string) => tree.nodes.filter((n) => n.p === id).length;
+  const count = (f: (n: TreeNode) => boolean) => runs.filter(f).length;
+  const rows: [string, ReactNode, string][] = [
+    ["Runs drawn", runs.length, "one box per run of a step"],
+    ["Results, old runs", `${count((n) => n.kind === "result")}, ${count((n) => n.kind === "old")}`, "an old run is from before results were kept: no files"],
+    ...STATES.map((s): [string, ReactNode, string] => [`Runs: ${SAID[s]}`, count((n) => n.state === s), s === "none" ? "ended or stopped with no done or failed report" : "the run's state now"]),
+    ["Splits", tree.nodes.filter((n) => kids(n.id) > 1).length, "boxes where the path divides"],
+    ["Joins", count((n) => n.extra.length > 0), "runs that use two results or more"],
+    ["Backward moves", tree.moves.length, "times you went back to an earlier result"],
+    ["Not recorded", count((n) => !n.sure && n.p !== GOAL), "runs placed by time: what they started from was not recorded"],
+    ["First, last", runs.length ? `${runName(runs[0])}, ${runName(runs[runs.length - 1])}` : "none", "by start time"],
+    ["Period", runs.length ? `${dt(runs[0].at)} to ${dt(runs[runs.length - 1].at)}` : "none", "first start to last start"],
+    ["Minutes min, mean, max, total", m.length ? `${Math.min(...m)}, ${(sum / m.length).toFixed(1)}, ${Math.max(...m)}, ${sum.toFixed(1)}` : "none", `run time of the ${m.length} runs that have one`],
+    ["Lines over a box", lay.over, "lines that pass a box they do not belong to"],
+    ["Overlapping boxes", lay.overlap, "pairs of boxes that cover each other"],
+  ];
+  return (
+    <table className="small" data-stats data-over={lay.over} data-overlap={lay.overlap} data-runs={runs.length}>
+      <thead><tr><th>Stat</th><th>Value</th><th>Meaning</th></tr></thead>
+      <tbody>{rows.map(([a, b, c]) => <tr key={a}><td>{a}</td><td>{b}</td><td>{c}</td></tr>)}</tbody>
+    </table>
+  );
+}
+
+export function PlanGraph({ plan, versions, asked }: { plan: Plan; versions: PlanVersion[]; asked: InboxItem[] }) {
+  const steps = usePlanSteps(plan.id), results = usePlanResults(plan.id), copies = usePlanCopies(plan.id), moves = usePlanMoves(plan.id);
+  const commands = usePlanCommands(plan.id), picks = usePlanPicks(plan.id), evidence = useStepEvidence(plan.id), puts = usePlanPuts(plan.id);
+  const v = versions.find((x) => x.n === plan.current);
+  const rows = useMemo(() => v?.parts?.steps ?? [], [v]);
+  const needs = useMemo(() => needsOf(rows, picks?.steps), [rows, picks]);
+  const tree = useMemo(() => runTree(plan, rows, needs, steps ?? [], results, moves, commands ?? []), [plan, rows, needs, steps, results, moves, commands]);
+  const lay = useMemo(() => layout(tree), [tree]);
+  const [pick, setPick] = useState<string | null>(null);
+  const [whole, setWhole] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const ready = steps !== null && commands !== null;
+  // opens where the plan stands
+  useEffect(() => {
+    const at = lay.at.get(tree.here ?? GOAL), w = wrap.current;
+    if (ready && w && at && pick === null) (w.scrollLeft = at.x - w.clientWidth / 2), (w.scrollTop = at.y - w.clientHeight / 2);
+  }, [ready, lay, tree.here, pick, whole]);
+  if (!ready) return <p className="muted">Loading</p>;
+  const n = tree.nodes.find((x) => x.id === pick) ?? tree.nodes.find((x) => x.id === tree.here) ?? tree.nodes[0];
+  const same = n.kind === "goal" ? [] : tree.nodes.filter((x) => x.p === n.p && x.stepId === n.stepId && x.kind !== "goal").sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const runs = tree.nodes.filter((x) => x.kind !== "goal").sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const mats = branchMaterials(plan, v?.parts?.board?.materials ?? [], steps, evidence, asked, results, copies, n.kind === "result" && !chosen(steps, results).has(n.id) ? n.id : "")[0]?.mats ?? [];
+  const sv = (id: string) => steps.find((s) => s.stepId === id);
   return (
     <>
-      {s.made ? (
-        <>
-          Session's work: v{s.made.n}, {s.made.note || "no note"}
-          <br />+{s.add} / -{s.del} lines against v{s.round}
-        </>
-      ) : (
-        "No version made from these answers yet."
-      )}
-    </>
-  );
-}
-
-function StepCard({ s, k, onPick }: { s: Step; k: number; onPick: (p: Pick) => void }) {
-  return (
-    <div className="step">
-      <span className="muted small">
-        Step {k} · questions on {s.round ? `v${s.round}` : "the start"}
-      </span>
-      <div className="chips">
-        {s.answers.map((d) => (
-          <span key={d.id} className="hov chip on" onClick={() => onPick({ kind: "r", round: s.round })}>
-            {chip(d)}
-            <span className="pop">
-              {d.title}
-              <br />
-              <Work s={s} />
-            </span>
-          </span>
-        ))}
-        {s.answers.length === 0 && <span className="muted small">no answers yet</span>}
-        <span className="muted">→</span>
-        {s.made ? (
-          <span className="hov chip" onClick={() => onPick({ kind: "v", n: s.made!.n })}>
-            v{s.made.n}
-            <span className="pop">
-              <Work s={s} />
-            </span>
-          </span>
-        ) : (
-          <span className="muted small">no version yet</span>
+      <Section id="plan.graph.legend" title="Legend" extra="what each mark means"><Legend /></Section>
+      <Section id="plan.graph.tree" title="Tree" extra={`${runs.length} runs`}>
+        <div className="chips">
+          {[false, true].map((x) => <button key={String(x)} data-whole={x ? "1" : "0"} className={whole === x ? "chip on" : "chip"} onClick={() => setWhole(x)}>{x ? "Whole tree" : "Reading size"}</button>)}
+        </div>
+        <div className="tree-wrap rt-wrap" ref={wrap}>
+          <svg className="rt" data-tree viewBox={`0 0 ${lay.w} ${lay.h}`} width={whole ? "100%" : lay.w} height={whole ? undefined : lay.h} style={whole ? { maxWidth: lay.w, maxHeight: "70vh" } : undefined} role="img" aria-label="the runs of this plan">
+            <defs><marker id="rt-ar" markerWidth="5" markerHeight="5" refX="4" refY="2.5" orient="auto"><path className="rt-head" d="M0,0L5,2.5L0,5z" /></marker></defs>
+            {lay.lines.map((l) => <path key={l.key} className={`rt-line ${l.kind}`} data-line={l.key} data-from={l.from} data-to={l.to} d={l.d} markerEnd={l.kind === "back" ? "url(#rt-ar)" : undefined} />)}
+            {tree.nodes.map((x) => {
+              const at = lay.at.get(x.id)!;
+              return <g key={x.id} transform={`translate(${at.x},${at.y})`}><Box n={x} tree={tree} mark={fileMark(x, copies)} picked={n.id === x.id} title={plan.title} onPick={() => setPick(x.id)} /></g>;
+            })}
+          </svg>
+        </div>
+      </Section>
+      <Section id="plan.graph.pick" title={`Picked: ${runName(n)}`} extra={same.length > 1 ? `${same.length} to compare` : ""}>
+        {n.kind === "goal" ? <><Md text={v?.parts?.goal ?? v?.text ?? ""} cwd={plan.cwd} /><ForkSection plan={plan} /></> : (
+          <div className="run-cards" data-picked={n.id}>
+            {same.map((x) => {
+              const r = results.find((y) => y.id === x.id);
+              return r ? (
+                <RunCard key={x.id} plan={plan} r={r} shown={sv(x.stepId)?.resultId === r.id} byOwner={sv(x.stepId)?.chosenBy === "owner"} next={nextSteps(rows, needs, x.stepId)}
+                  all={results} copy={copies.find((c) => c.id === r.id)} puts={puts} />
+              ) : (
+                <div key={x.id} className={x.id === n.id ? "run-card on" : "run-card"} data-old={x.id}>
+                  <p className="run-head"><b>{runName(x)}</b> <span className="tag" data-state={CUE[x.state]}>{SAID[x.state]}</span> <span className="tag">no files</span></p>
+                  <p className="small muted">{dt(x.at)}{x.minutes != null ? ` · ${x.minutes} min` : ""}</p>
+                  <div className="run-report">{x.reply ? <Md text={x.reply} cwd={plan.cwd} /> : <span className="muted small">no report kept</span>}</div>
+                  <div className="actions">
+                    {["Continue from this", "Run this step again", "Go back to here", "Fork to a new goal"].map((t) => <button key={t} disabled title="An old run: its files were not kept">{t}</button>)}
+                  </div>
+                  <p className="small muted">Cannot be continued from: its files were not kept</p>
+                </div>
+              );
+            })}
+          </div>
         )}
-      </div>
-      <span className="muted small">
-        {s.answers.length} decision{s.answers.length === 1 ? "" : "s"} · +{s.add} / -{s.del} lines · {s.waiting} waiting
-      </span>
-    </div>
-  );
-}
-
-const X = (depth: number) => 16 + depth * 190;
-const Y = (lane: number) => 34 + lane * 84;
-
-function Tree({ plan, versions, asked, pick, onPick }: {
-  plan: Plan; versions: PlanVersion[]; asked: InboxItem[]; pick: Pick; onPick: (p: Pick) => void;
-}) {
-  const { nodes, lanes } = layout(versions);
-  const line = chosenLine(plan, versions);
-  const starts = phaseStarts(versions); // the phase divider: where each phase begins
-  const at = new Map(nodes.map((d) => [d.v.n, d]));
-  const roundOf = (n: number) => asked.filter((q) => (q.round ?? 0) === n);
-  const width = Math.max(...nodes.map((d) => X(d.depth)), 0) + 200;
-  const height = Y(lanes) - 20;
-  return (
-    <svg className="tree" viewBox={`0 0 ${width} ${height}`} style={{ width, maxWidth: "none" }} role="img" aria-label="plan graph">
-      {nodes.map(({ v, depth, lane }) => {
-        const p = at.get(parentOf(v));
-        if (!p) return null;
-        const hasRound = roundOf(p.v.n).length > 0;
-        const x0 = X(p.depth) + (hasRound ? 130 : 70), y0 = Y(p.lane);
-        const x1 = X(depth), y1 = Y(lane);
-        return (
-          <path key={"e" + v.n} className={line.has(v.n) ? "edge" : "edge off"}
-            d={`M${x0} ${y0} H${x1 - 30} Q${x1 - 15} ${y0} ${x1 - 15} ${(y0 + y1) / 2} T${x1} ${y1}`} />
-        );
-      })}
-      {nodes.map(({ v, depth, lane }) => {
-        const qs = roundOf(v.n);
-        const x = X(depth), y = Y(lane);
-        const on = line.has(v.n);
-        const waiting = qs.filter((q) => q.status === "open").length;
-        return (
-          <g key={v.n}>
-            {qs.length > 0 && <path className={on ? "edge" : "edge off"} d={`M${x + 70} ${y} H${x + 90}`} />}
-            <g className={`node${on ? "" : " off"}${pick?.kind === "v" && pick.n === v.n ? " picked" : ""}`} onClick={() => onPick({ kind: "v", n: v.n })}>
-              <title>{`v${v.n} · ${phaseName(phaseOf(v))}: ${v.note}${v.parts?.steps.some((s) => s.new) ? ` · ${v.parts.steps.filter((s) => s.new).length} new steps` : ""}`}</title>
-              <rect x={x} y={y - 20} width={70} height={40} rx={8} />
-              <text x={x + 35} y={y + 5}>v{v.n}</text>
-              {starts.has(v.n) && <text className="tag-t phase-t" x={x + 35} y={y - 26}>{phaseName(starts.get(v.n)!)}</text>}
-              {v.n === plan.current && <text className="tag-t" x={x + 35} y={y + 34}>newest</text>}
-              {on && v.n === (plan.chosen ?? plan.current) && v.n !== plan.current && <text className="tag-t" x={x + 35} y={y + 34}>chosen</text>}
-            </g>
-            {qs.length > 0 && (
-              <g className={`round${waiting ? " waiting" : ""}${pick?.kind === "r" && pick.round === v.n ? " picked" : ""}`} onClick={() => onPick({ kind: "r", round: v.n })}>
-                <title>{qs.map((q) => `${q.title}: ${q.answer ? chip({ id: q.id, title: q.title, choice: q.answer.choice, text: q.answer.text }) : "waiting"}`).join("\n")}</title>
-                <polygon points={`${x + 110},${y - 20} ${x + 130},${y} ${x + 110},${y + 20} ${x + 90},${y}`} />
-                <text x={x + 110} y={y + 4}>Q</text>
-                <text className="tag-t" x={x + 110} y={y + 34}>
-                  {qs.length - waiting}/{qs.length}
-                </text>
-              </g>
-            )}
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
-function Reopen({ q }: { q: InboxItem }) {
-  const [open, setOpen] = useState(false);
-  const [choice, setChoice] = useState("");
-  const [text, setText, sent] = useKept(`reopen.${q.id}`);
-  const [msg, setMsg] = useState("");
-  if (!open) return <button className="link" onClick={() => setOpen(true)}>Reopen with another choice</button>;
-  return (
-    <div className="reopen">
-      <div className="chips">
-        {q.options.map((o) => (
-          <button key={o.label} className={choice === o.label ? "chip on" : "chip"} onClick={() => setChoice(o.label)}>
-            {o.label}
-          </button>
-        ))}
-      </div>
-      <textarea rows={2} value={text} placeholder="Note (optional)" onChange={(e) => setText(e.target.value)} />
-      <button className="primary" disabled={!choice && !text.trim()}
-        onClick={() => reopenItem(q, choice, text.trim()).then(() => (sent(), setMsg("Sent. The session branches the plan from here.")), (e) => setMsg(String(e)))}>
-        Send new answer
-      </button>{" "}
-      <button onClick={() => setOpen(false)}>Cancel</button>
-      {msg && <p className="small muted">{msg}</p>}
-    </div>
-  );
-}
-
-function Panel({ plan, versions, asked, pick, onOpenItem }: {
-  plan: Plan; versions: PlanVersion[]; asked: InboxItem[]; pick: Pick; onOpenItem: (id: string) => void;
-}) {
-  const [full, setFull] = useState(false);
-  if (!pick) return <p className="muted small">Click a version or a Q to see it here.</p>;
-  if (pick.kind === "r") {
-    const qs = asked.filter((q) => (q.round ?? 0) === pick.round);
-    return (
-      <Section id="plan.panel" title={pick.round ? `Questions on v${pick.round}` : "Questions before v1"} extra={`${qs.length} asked`}>
-        <table>
+        {n.kind !== "old" && (
+          <Section id="plan.graph.files" title="Latest files of this branch" extra={mats.length} open={false}>
+            {mats.length === 0 && <p className="muted small">none</p>}
+            <ul className="small">{mats.map((m, i) => <li key={i}><Md text={m.path ? `[${m.name}](<${m.path}>)` : m.name} cwd={plan.cwd} /></li>)}</ul>
+          </Section>
+        )}
+      </Section>
+      <Section id="plan.graph.stats" title="Stats" extra="what is drawn"><Stats tree={tree} lay={lay} /></Section>
+      <Section id="plan.graph.list" title="Runs list" extra={runs.length} open={false}>
+        <table className="small">
+          <thead><tr><th>Run</th><th>State</th><th>Files</th><th>Min</th><th>Started</th><th>From</th></tr></thead>
           <tbody>
-            {qs.map((q) => (
-              <tr key={q.id}>
-                <td>
-                  <button className="link" onClick={() => onOpenItem(q.id)}>
-                    {q.title}
-                  </button>
-                  {q.history?.length ? <span className="muted small"> · was: {q.history.map((h) => h.choice || h.text).join(", then ")}</span> : null}
-                </td>
-                <td className="small">
-                  {q.status === "open" ? <span className="wait-fg">waiting for you</span> : q.answer ? chip({ id: q.id, title: q.title, choice: q.answer.choice, text: q.answer.text }) : q.status}
-                  {q.answer && q.kind === "question" && (
-                    <>
-                      <br />
-                      <Reopen q={q} />
-                    </>
-                  )}
-                </td>
-              </tr>
-            ))}
+            {runs.map((x) => {
+              const from = [x.p, ...x.extra].map((e) => tree.nodes.find((y) => y.id === e)).filter((y): y is TreeNode => !!y);
+              return (
+                <tr key={x.id} data-row={x.id}>
+                  <td><button className="link" onClick={() => setPick(x.id)}>{runName(x)}</button></td><td>{SAID[x.state]}</td><td>{fileMark(x, copies)}</td><td>{x.minutes ?? ""}</td><td>{dt(x.at)}</td>
+                  <td>{from.map(runName).join(", ")}{!x.sure && x.p !== GOAL ? " (by time, not recorded)" : ""}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </Section>
-    );
-  }
-  const v = versions.find((x) => x.n === pick.n);
-  if (!v) return null;
-  const parent = versions.find((x) => x.n === parentOf(v));
-  const diff = lineDiff(parent?.text ?? "", v.text).filter((l) => l.op !== "same");
-  const chosen = chosenLine(plan, versions).has(v.n);
-  return (
-    <Section id="plan.panel" title={`v${v.n}${parent ? ` (parent v${parent.n})` : ""} · ${v.note || "no note"}`} extra={dt(v.createdAt)}>
-      {v.madeBy?.length ? (
-        <p className="small">Made by: {v.madeBy.map((d) => `${d.title} = ${chip(d)}`).join(" · ")}</p>
-      ) : (
-        <p className="small muted">Made by: no recorded answers.</p>
-      )}
-      <pre className="diff">
-        {diff.slice(0, 80).map((l, i) => (
-          <div key={i} className={l.op === "add" ? "in" : "bad"}>
-            {l.op === "add" ? "+ " : "- "}
-            {l.line}
-          </div>
-        ))}
-        {diff.length === 0 && <span className="muted">no line changed</span>}
-        {diff.length > 80 && <span className="muted">… {diff.length - 80} more changed lines</span>}
-      </pre>
-      <div className="actions">
-        <button onClick={() => setFull(!full)}>{full ? "Hide full text" : "Show full text"}</button>{" "}
-        {!(chosen && v.n === (plan.chosen ?? plan.current)) && (
-          <button onClick={() => chooseVersion(plan.id, v.n)}>Choose this branch</button>
-        )}
-      </div>
-      {full && <Md text={v.text} cwd={plan.cwd} />}
-    </Section>
-  );
-}
-
-export function PlanGraph({ plan, versions, asked, onOpenItem }: {
-  plan: Plan; versions: PlanVersion[]; asked: InboxItem[]; onOpenItem: (id: string) => void;
-}) {
-  const [pick, setPick] = useState<Pick>({ kind: "v", n: plan.chosen ?? plan.current });
-  const all = steps(plan, versions, asked);
-  const last = all.at(-1);
-  return (
-    <>
-      {last && <StepCard s={last} k={all.length} onPick={setPick} />}
-      {all.length > 1 && (
-        <Section id="plan.steps" title="Earlier steps" extra={all.length - 1} open={false}>
-          {all.slice(0, -1).reverse().map((s, i) => (
-            <StepCard key={s.round} s={s} k={all.length - 1 - i} onPick={setPick} />
-          ))}
-        </Section>
-      )}
-      <div className="tree-wrap">
-        <Tree plan={plan} versions={versions} asked={asked} pick={pick} onPick={setPick} />
-      </div>
-      <Panel plan={plan} versions={versions} asked={asked} pick={pick} onOpenItem={onOpenItem} />
     </>
   );
 }

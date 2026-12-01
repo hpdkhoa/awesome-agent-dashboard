@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useKept } from "./kept";
-import { isClosed, setPlanStatus, sendApproveGenerated, sendGenerate, usePlanGenerated, sendPhaseOrder, sendPlanCheck, usePlanVersions, type InboxItem, type Plan, type PlanVersion, type Run, type Session } from "./data";
+import { chooseVersion, isClosed, reopenItem, setPlanStatus, sendApproveGenerated, sendGenerate, usePlanGenerated, sendPhaseOrder, sendPlanCheck, usePlanVersions, type InboxItem, type Plan, type PlanVersion, type Run, type Session } from "./data";
 import { approvals, approvedFiles, checkGenerate, compareBase, FORMATS, generateFolder, generatePrompt, relPath, versionFolderOf, kindName, lastOrder, ownKind, PICK, resumePrompt, type Base, type Format, type GenerateCheck, type Kind } from "./planCheck";
 import { openFile } from "./FileView";
 import { HarnessSection } from "./HarnessView";
@@ -13,6 +13,7 @@ import type { RunWith } from "./data";
 import { isWaiting } from "./Inbox";
 import { Md } from "./Markdown";
 import { PlanGraph } from "./PlanGraph";
+import { chosenLine } from "./planTree";
 import { Section } from "./Section";
 import { dt } from "./fmt";
 import { useSettings } from "./prefs";
@@ -228,6 +229,34 @@ function StatusBar({ plan, runs }: { plan: Plan; runs: Run[] }) {
   );
 }
 
+// Reopen an answered question with another choice: the session branches the plan from there (on the List tab, the owner,
+// 2026-12-01: "Move to the List.").
+function Reopen({ q }: { q: InboxItem }) {
+  const [open, setOpen] = useState(false);
+  const [choice, setChoice] = useState("");
+  const [text, setText, sent] = useKept(`reopen.${q.id}`);
+  const [msg, setMsg] = useState("");
+  if (!open) return <button className="link" data-reopen={q.id} onClick={() => setOpen(true)}>Reopen with another choice</button>;
+  return (
+    <div className="reopen">
+      <div className="chips">
+        {q.options.map((o) => (
+          <button key={o.label} className={choice === o.label ? "chip on" : "chip"} onClick={() => setChoice(o.label)}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+      <textarea rows={2} value={text} placeholder="Note (optional)" onChange={(e) => setText(e.target.value)} />
+      <button className="primary" disabled={!choice && !text.trim()}
+        onClick={() => reopenItem(q, choice, text.trim()).then(() => (sent(), setMsg("Sent. The session branches the plan from here.")), (e) => setMsg(String(e)))}>
+        Send new answer
+      </button>{" "}
+      <button onClick={() => setOpen(false)}>Cancel</button>
+      {msg && <p className="small muted">{msg}</p>}
+    </div>
+  );
+}
+
 // The board of every plan by phase (the owner's choice, 2026-11-09, "Both"): one column per phase (six, Done last), one card per plan with its
 // status; Close or Reopen on the card, a click on the card opens the plan.
 export function PlanBoard({ plans, items, picked, onPick }: { plans: Plan[]; items: InboxItem[]; picked?: string; onPick: (id: string) => void }) {
@@ -313,7 +342,7 @@ export function PlanView({ plan, items, session, runs = [], onOpenItem }: {
       })()}
       {versions === null && <p className="muted">Loading</p>}
       {versions && view === "parts" && <PartsView plan={plan} versions={versions} items={items} runs={runs} onOpenItem={onOpenItem} />}
-      {versions && view === "graph" && <PlanGraph plan={plan} versions={versions} asked={asked} onOpenItem={onOpenItem} />}
+      {versions && view === "graph" && <PlanGraph plan={plan} versions={versions} asked={asked} />}
       {view === "list" && rounds.map((n) => {
         const v = versions?.find((x) => x.n === n);
         const qs = asked.filter((i) => (i.round ?? 0) === n);
@@ -324,6 +353,9 @@ export function PlanView({ plan, items, session, runs = [], onOpenItem }: {
             {v && (
               <Section id={`plan.v.${n === plan.current ? "latest" : "old"}`} title={`v${n} · ${v.note || "no note"}`} extra={when(v.createdAt)}
                 open={n === plan.current} tools={<MoreMenu path={`planVersions/${plan.id}_v${n}`} />}>
+                {versions && !(chosenLine(plan, versions).has(v.n) && v.n === (plan.chosen ?? plan.current)) && (
+                  <div className="actions"><button data-choose={v.n} onClick={() => chooseVersion(plan.id, v.n)}>Choose this branch</button></div>
+                )}
                 <Md text={v.text} cwd={plan.cwd} />
               </Section>
             )}
@@ -344,6 +376,7 @@ export function PlanView({ plan, items, session, runs = [], onOpenItem }: {
                             : q.answer
                               ? [q.answer.choice, q.answer.text && `note: ${q.answer.text}`].filter(Boolean).join(" · ")
                               : q.status}
+                          {q.answer && q.kind === "question" && !isWaiting(q) && <><br /><Reopen q={q} /></>}
                         </td>
                       </tr>
                     ))}

@@ -95,7 +95,7 @@ export type BranchMaterials = { id: string; name: string; chosen: boolean; mats:
 
 // each branch's own list: the chosen branch first (the one list, on a plan with no branch), then the others, newest first
 export function branchMaterials(plan: { cwd: string }, listed: Material[], steps: PlanStep[], evidence: StepEvidence[], asked: InboxItem[],
-  results: PlanResult[], copies: PlanCopy[]): BranchMaterials[] {
+  results: PlanResult[], copies: PlanCopy[], only?: string): BranchMaterials[] { // only: the one list of a result's branch ("" the chosen one)
   const tips = others(steps, results, listed.map((m) => m.from ?? "").filter(Boolean));
   const of = (id: string): BranchMaterials => {
     const ids = id ? branch(id, steps, results) : chosen(steps, results);
@@ -115,5 +115,5 @@ export function branchMaterials(plan: { cwd: string }, listed: Material[], steps
     const mats = listed.filter((m) => (!m.from || ids.has(m.from)) && !(m.out ?? []).some((x) => ids.has(x)));
     return { id, name: id ? branchName(id, steps, results) : "", chosen: !id, mats: boardMaterials(mats, found, at) };
   };
-  return ["", ...tips].map(of);
+  return (only === undefined ? ["", ...tips] : [only]).map(of);
 }

@@ -3,6 +3,7 @@ import type { Phase } from "./phases";
 import { checkHash, itemHash, type HarnessItem, type HarnessTicks } from "./harness";
 import type { Base, Format, Kind } from "./planCheck";
 import { useEffect, useRef, useState } from "react";
+import type { StepCommand } from "./runTree";
 import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, setDoc, startAfter, updateDoc, where, type QueryConstraint, type QueryDocumentSnapshot, isGone, useUpKey } from "./fs";
 import { db } from "./firebase";
 import { useActive } from "./pageReads";
@@ -759,7 +760,7 @@ export type PlanCopy = { id: string; planId: string; stepId: string; run: number
   checks?: { commandId: string; endedAt: string; files?: number; changed?: string[]; put?: string[]; others?: string[]; error?: string }[] };
 // One result per run of a step (bridge results.py), the owner's moves (moves.py) and puts in the real folder (puts.py).
 export type PlanResult = { id: string; planId: string; stepId: string; run: number; runId: string; machine: string; sessionId: string; from?: string[];
-  state: string; reply: string; report?: StepReport | null; startedAt: string; endedAt?: string | null; minutes?: number | null; versions?: { state: string; reply?: string; report?: StepReport }[] };
+  state: string; reply: string; report?: StepReport | null; startedAt: string; endedAt?: string | null; minutes?: number | null; runStatus?: string; versions?: { state: string; reply?: string; report?: StepReport }[] };
 export type PlanMove = { id: string; planId: string; kind: "continue" | "again" | "back"; resultId: string; stepId: string; run: number; next?: string | null;
   shown: Record<string, string | null>; cleared: string[]; backward?: boolean; runId?: string | null; at: string };
 export type PlanPut = { id: string; planId: string; resultId: string; kind: "put" | "undo"; of?: string | null; state: "look" | "writing" | "done" | "failed";
@@ -776,6 +777,16 @@ function usePlanRows<T>(name: string, planId: string | undefined, sort: (a: T, b
   return c;
 }
 export const usePlanResults = (planId?: string) => usePlanRows<PlanResult>("planResults", planId, (a, b) => a.run - b.run || a.startedAt.localeCompare(b.startedAt));
+// every message on the plan, for the Tree's old runs (runTree.ts); null until read
+export function usePlanCommands(planId: string): StepCommand[] | null {
+  const [c, setC] = useState<{ id: string; rows: StepCommand[] } | null>(null);
+  const active = useActive();
+  useEffect(() => {
+    if (!active) return;
+    return onSnapshot(query(collection(db, "commands"), where("planId", "==", planId)), (s) => setC({ id: planId, rows: s.docs.map((d) => d.data() as StepCommand) }));
+  }, [planId, active]);
+  return c?.id === planId ? c.rows : null;
+}
 export const usePlanMoves = (planId?: string) => usePlanRows<PlanMove>("planMoves", planId, (a, b) => b.at.localeCompare(a.at));
 export const usePlanPuts = (planId?: string) => usePlanRows<PlanPut>("planPuts", planId, (a, b) => b.at.localeCompare(a.at));
 export type ActCommand = { status: string; error?: string; said?: string; stage?: string; newPlanId?: string };
