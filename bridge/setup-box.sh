@@ -136,11 +136,11 @@ else
     i=$((i + 1)); sleep 2
   done
   if [ $i -lt 45 ]; then
-    say "This box is registered. Open the dashboard: it is under Boxes (right panel), plugged in."
+    say "This box is registered. Open the dashboard: it is under Bridge health (right panel), plugged in."
   else
     say "The bridge has not said it registered yet. Look at its output (journalctl --user -u agent-dashboard-bridge, or $LOG)."
     say "Common causes: the tunnel does not route $URL to 127.0.0.1:${PORT:-8793}; SITE_ORIGINS in .env lacks the page's address."
   fi
 fi
 say ""
-say "Unplug later: Boxes on the dashboard, Unplug. Remove the service: sh $BRIDGE/install-service.sh --uninstall"
+say "Unplug later: Bridge health on the dashboard, pick the box, Unplug. Remove the service: sh $BRIDGE/install-service.sh --uninstall"

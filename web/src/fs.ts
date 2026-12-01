@@ -135,7 +135,7 @@ function mark(b: Live, up: boolean) {
   if (up) void pump(b);
 }
 const OFF = "Every bridge is off: nothing was read or saved. Try again when a bridge is back.";
-const NONE = "No bridge is plugged in: plug one in under Boxes.";
+const NONE = "No bridge is plugged in: plug one in under Bridge health.";
 const offText = () => (sourceNow() === "none" ? NONE : OFF);
 
 const ASKS = new Set(["get", "find", "count", "seq", "changes"]); // safe to ask again; a write never is

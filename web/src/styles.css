@@ -342,6 +342,9 @@ td + td { padding-left: 0.75rem; }
 .bad-text { color: var(--bad); }
 .warn-text { color: var(--wait-fg); font-weight: bold; }
 .health table td:first-child { padding-right: 0.75rem; }
+.bridge-picks { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-bottom: 0.5rem; }
+.bridge-picks .chip.on .dot { border-color: var(--bg); }
+.health td.num { overflow-wrap: anywhere; }
 
 /* Settings classes (index.html aadApplySettings). Density on desktop (wider than 560 px) and on the phone, each its own. */
 html.tnum body { font-variant-numeric: tabular-nums; }

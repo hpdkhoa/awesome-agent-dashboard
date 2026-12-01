@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { auth } from "./firebase";
-import { filesUrl } from "./FileView";
+import { registry, setPlugged, type Box } from "./bridge";
+import { dataOf, otherName, pickOf, pinged, summary, wordOf, type States } from "./bridgeHealth";
+import { reloadBoxes, useSource } from "./fs";
 import { dt, tm } from "./fmt";
 
 // The health panel (plan 4672cf3d step i10). The owner's choices, 2026-11-12: "Ping through the tunnel" (this page asks
@@ -8,6 +10,11 @@ import { dt, tm } from "./fmt";
 // (the Windows task starts a stopped bridge within 1 min); "Load new code" (Update shows when the repo's commit is not
 // the one the bridge runs, and restarts to load it). Restart and Update: "Confirm tap, owner only" (round 2); the
 // bridge writes who and when to its restarts.log (bridge/agent_bridge/health.py).
+// Several bridges (the owner, 2026-12-01: "the bridge health now is only 1 bridge and don't know which target is, improve
+// it for now is multiple bridge phase"; "C: Pick one bridge"; "Join into Bridge health"): every plugged bridge is pinged
+// on its own; a row of names with their state, the picked one's details below; Restart and Update name their bridge and
+// go to its own address; Plug in and Unplug sit there too (the Boxes section before; the owner, 2026-11-13: "make it in
+// the way I can plug and play another box in this dashboard, same with unplug").
 
 export type HealthAnswer = {
   alive: boolean; machine: string; pid: number; startedAt: string; uptimeSeconds: number; runningCommit: string;
@@ -29,22 +36,20 @@ const EVERY_MS = 20_000;
 const FAST_MS = 3_000; // after a restart tap, until the bridge answers with a new start time
 const TIMEOUT_MS = 8_000;
 
-async function call<T>(path: string, body: unknown): Promise<T> {
-  const url = await filesUrl();
-  if (!url) throw new Error("The file viewer is off: set FILES_URL on the bridge.");
+async function call<T>(b: Box, path: string, body: unknown): Promise<T> {
   const token = await auth.currentUser?.getIdToken();
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), TIMEOUT_MS);
   let r: Response;
   try {
-    r = await fetch(url + path, {
+    r = await fetch(b.url + path, {
       method: "POST",
       signal: stop.signal,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
   } catch {
-    throw new Error("no answer from the PC");
+    throw new Error(`no answer from ${b.name}`);
   } finally {
     clearTimeout(timer);
   }
@@ -53,52 +58,90 @@ async function call<T>(path: string, body: unknown): Promise<T> {
   return j as T;
 }
 
-export function useHealth(): [HealthState, (why: "restart" | "update") => Promise<string>] {
-  const [st, setSt] = useState<HealthState>({ kind: "wait" });
-  const restartedFrom = useRef<string | null>(null);
-  const last = useRef<HealthAnswer | undefined>(undefined);
+export type Bridges = {
+  list: Box[] | null; // every registered bridge, plugged or not
+  states: States;
+  restart: (b: Box, why: "restart" | "update") => Promise<string>;
+  plug: (b: Box, plugged: boolean) => Promise<void>;
+  refresh: () => Promise<void>;
+};
+
+export function useBridges(): Bridges {
+  const [list, setList] = useState<Box[] | null>(null);
+  const [states, setStates] = useState<States>({});
+  const last = useRef<Record<string, HealthAnswer | undefined>>({});
+  const from = useRef<Record<string, string>>({}); // restarting: the start time it had; gone once it answers a new one
+  const asking = useRef<Set<string>>(new Set());
+  const due = useRef<Record<string, number>>({});
+  const gone = useRef(false);
+  const kick = useRef<() => void>(() => {});
+
+  const ping = useCallback(async (b: Box) => {
+    if (asking.current.has(b.name)) return; // its last ping is still out
+    asking.current.add(b.name);
+    let next: (s?: HealthState) => HealthState;
+    try {
+      const h = await call<HealthAnswer>(b, "/health", {});
+      if (b.name in from.current && h.startedAt !== from.current[b.name]) delete from.current[b.name];
+      last.current[b.name] = h;
+      next = () => ({ kind: "ok", h, at: Date.now() });
+    } catch (e) {
+      const why = String((e as Error).message ?? e);
+      next = (s) => ({ kind: "down", why, since: s?.kind === "down" ? s.since : Date.now(), last: last.current[b.name] });
+    }
+    asking.current.delete(b.name);
+    due.current[b.name] = Date.now() + (b.name in from.current ? FAST_MS : EVERY_MS);
+    if (!gone.current) setStates((all) => ({ ...all, [b.name]: next(all[b.name]) }));
+  }, []);
+
   useEffect(() => {
+    gone.current = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let gone = false;
     const tick = async () => {
+      clearTimeout(timer);
       if (document.visibilityState === "visible") {
-        try {
-          const h = await call<HealthAnswer>("/health", {});
-          if (restartedFrom.current !== null && h.startedAt !== restartedFrom.current) restartedFrom.current = null;
-          last.current = h;
-          if (!gone) setSt({ kind: "ok", h, at: Date.now() });
-        } catch (e) {
-          if (!gone)
-            setSt((s) => ({
-              kind: "down",
-              why: String((e as Error).message ?? e),
-              since: s.kind === "down" ? s.since : Date.now(),
-              last: last.current,
-            }));
-        }
+        const got = await registry().catch(() => null);
+        if (gone.current) return;
+        if (got) setList((was) => (JSON.stringify(was) === JSON.stringify(got) ? was : got));
+        else setList((was) => was ?? []);
+        for (const b of pinged(got ?? [])) if ((due.current[b.name] ?? 0) <= Date.now()) void ping(b); // one slow bridge holds no other
       }
-      if (!gone) timer = setTimeout(tick, restartedFrom.current !== null ? FAST_MS : EVERY_MS);
+      clearTimeout(timer); // a second tick may have started while the list was read
+      timer = setTimeout(tick, 1000);
     };
     const wake = () => {
-      if (document.visibilityState === "visible") {
-        clearTimeout(timer);
-        tick();
-      }
+      if (document.visibilityState !== "visible") return;
+      due.current = {}; // the owner looks: every bridge now
+      void tick();
     };
-    tick();
+    kick.current = () => void tick();
+    void tick();
     document.addEventListener("visibilitychange", wake);
     return () => {
-      gone = true;
+      gone.current = true;
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, []);
-  const restart = async (why: "restart" | "update") => {
-    const r = await call<{ at: string }>("/restart", { confirm: true, why });
-    restartedFrom.current = last.current?.startedAt ?? "";
+  }, [ping]);
+
+  const restart = async (b: Box, why: "restart" | "update") => {
+    const r = await call<{ at: string }>(b, "/restart", { confirm: true, why });
+    from.current[b.name] = last.current[b.name]?.startedAt ?? "";
+    due.current[b.name] = Date.now() + FAST_MS;
     return r.at;
   };
-  return [st, restart];
+  const take = async (boxes: Box[]) => {
+    setList(boxes);
+    await reloadBoxes();
+    kick.current();
+  };
+  const plug = async (b: Box, plugged: boolean) => {
+    const boxes = await setPlugged(b.name, plugged);
+    delete due.current[b.name];
+    setStates(({ [b.name]: _, ...rest }) => rest); // plugged in again: checking, never an old answer
+    await take(boxes);
+  };
+  return { list, states, restart, plug, refresh: async () => take(await registry(true)) };
 }
 
 const ago = (iso?: string) => {
@@ -109,47 +152,128 @@ const ago = (iso?: string) => {
 const span = (sec: number) =>
   sec < 3600 ? `${Math.round(sec / 60)} min` : sec < 86400 ? `${(sec / 3600).toFixed(1)} h` : `${(sec / 86400).toFixed(1)} d`;
 
-export function HealthPill({ st }: { st: HealthState }) {
-  if (st.kind === "wait") return <span className="stat muted">bridge: checking</span>;
-  if (st.kind === "down")
+export function HealthPill({ b }: { b: Bridges }) {
+  if (!b.list) return <span className="stat muted">bridges: checking</span>;
+  const m = summary(b.list, b.states);
+  if (!m.total) return <span className="stat muted">no bridge plugged in</span>;
+  if (m.down.length)
     return (
-      <span className="pill bad" title={st.why}>
-        <span className="dot bad inline" /> bridge down {ago(new Date(st.since).toISOString())}
+      <span className="pill bad" data-bridges="down" title={`on: ${m.on.join(", ") || "none"}`}>
+        <span className="dot bad inline" /> down: {m.down.join(", ")} · {m.on.length} of {m.total} bridges on
       </span>
     );
+  if (!m.on.length) return <span className="stat muted">bridges: checking</span>;
   return (
-    <span className={st.h.newCode ? "pill wait" : "stat"} title={`answered ${ago(st.h.at)}`}>
-      <span className="dot live inline" /> bridge{st.h.newCode ? " · new code" : ""}
+    <span className={m.newCode.length ? "pill wait" : "stat"} data-bridges="on" title={`on: ${m.on.join(", ")}`}>
+      <span className="dot live inline" /> {m.on.length} of {m.total} bridges on{m.checking.length ? ` · checking ${m.checking.join(", ")}` : ""}
+      {m.newCode.length ? ` · new code: ${m.newCode.join(", ")}` : ""}
     </span>
   );
 }
 
-export function HealthPanel({ st, restart }: { st: HealthState; restart: (why: "restart" | "update") => Promise<string> }) {
-  const [ask, setAsk] = useState<"restart" | "update" | null>(null);
-  const [msg, setMsg] = useState("");
-  const h = st.kind === "ok" ? st.h : st.kind === "down" ? st.last : undefined;
-  const go = (why: "restart" | "update") =>
-    restart(why).then(
-      (at) => setMsg(`${why} asked at ${tm(at)}; waiting for the bridge to answer again`),
-      (e) => setMsg(String(e.message ?? e)),
-    );
+const DOT = { on: "live", down: "bad", checking: "", unplugged: "" };
+const PICK = "aad.health.pick";
+const kept = () => {
+  try {
+    return localStorage.getItem(PICK);
+  } catch {
+    return null;
+  }
+};
+
+export function HealthPanel({ b }: { b: Bridges }) {
+  const [picked, setPicked] = useState<string | null>(kept);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const { source } = useSource();
+  const box = pickOf(b.list ?? [], b.states, picked);
+  const pick = (name: string) => {
+    setPicked(name);
+    setError("");
+    try {
+      localStorage.setItem(PICK, name);
+    } catch {
+      // private window: picked until the page is loaded again
+    }
+  };
+  const act = (p: Promise<void>) => {
+    setBusy(true);
+    setError("");
+    p.catch((e) => setError(String((e as Error).message ?? e))).finally(() => setBusy(false));
+  };
   return (
     <div className="health">
-      <p className={st.kind === "down" ? "bad-text" : ""}>
-        <span className={"dot inline " + (st.kind === "ok" ? "live" : st.kind === "down" ? "bad" : "")} />{" "}
-        {st.kind === "ok"
-          ? `Answering · checked ${ago(new Date(st.at).toISOString())}`
-          : st.kind === "down"
-            ? `Down since ${tm(st.since)}: ${st.why}. The task watchdog starts it within 1 min.`
-            : "Checking"}
+      {b.list === null && <p className="muted small">loading</p>}
+      {b.list?.length === 0 && <p className="muted small">No box has registered yet. A bridge registers itself when it starts.</p>}
+      {!!b.list?.length && (
+        <div className="bridge-picks" role="group" aria-label="Bridges">
+          {b.list.map((x) => {
+            const w = wordOf(x, b.states[x.name]);
+            return (
+              <button key={x.name} className={x.name === box?.name ? "chip on" : "chip"} aria-pressed={x.name === box?.name} data-bridge={x.name} data-state={w} onClick={() => pick(x.name)}>
+                <span className={"dot inline " + DOT[w]} /> {x.name} · {w}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {box && (
+        <BridgeDetail key={box.name} box={box} list={b.list ?? []} st={box.plugged === false ? undefined : b.states[box.name]}
+          restart={b.restart} busy={busy} plug={(on) => act(b.plug(box, on))} />
+      )}
+      {error && <p className="bad-text small">{error}</p>}
+      <p className="small muted">
+        {source === "off" ? "Every bridge is off: the page shows no data. " : source === "none" ? "No bridge is plugged in: the page shows no data. " : ""}
+        on: answers · down: none of its records are shown until it answers · unplugged: left out, its data stays on the box.{" "}
+        <button className="link" disabled={busy} onClick={() => act(b.refresh())}>Refresh the list</button>
       </p>
-      {h && (
-        <table className="small">
-          <tbody>
+      <p className="small muted">
+        Add a box: install the bridge there, sign in, set its FILES_URL (its own tunnel address), run <code>python -m agent_bridge init-local</code>, start it. It shows here by itself.
+      </p>
+    </div>
+  );
+}
+
+function BridgeDetail({ box, list, st, restart, busy, plug }: {
+  box: Box; list: Box[]; st?: HealthState; restart: Bridges["restart"]; busy: boolean; plug: (on: boolean) => void;
+}) {
+  const [ask, setAsk] = useState<"restart" | "update" | null>(null);
+  const [msg, setMsg] = useState("");
+  const h = st?.kind === "ok" ? st.h : st?.kind === "down" ? st.last : undefined;
+  const other = otherName(box, st);
+  const go = (why: "restart" | "update") =>
+    restart(box, why).then(
+      (at) => setMsg(`${box.name}: ${why} asked at ${tm(at)}; waiting for it to answer again`),
+      (e) => setMsg(`${box.name}: ${e.message ?? e}`),
+    );
+  return (
+    <div data-bridge-detail={box.name}>
+      <p className={st?.kind === "down" ? "bad-text" : ""}>
+        <b>{box.name}</b>{" "}
+        {box.plugged === false
+          ? "unplugged: not asked"
+          : st?.kind === "ok"
+            ? `answering · checked ${ago(new Date(st.at).toISOString())}`
+            : st?.kind === "down"
+              ? `down since ${tm(st.since)}: ${st.why}. Its watchdog or service starts it within 1 min while the box is on.`
+              : "checking"}
+      </p>
+      {other && (
+        <p className="small bad-text" data-other-name>
+          The bridge at this address calls itself {other}, not {box.name}: Restart and Update are off here until the names agree.
+        </p>
+      )}
+      <table className="small">
+        <tbody>
+          <tr><td>Address</td><td className="num">{box.url.replace(/^https?:\/\//, "")}</td></tr>
+          <tr><td>Data</td><td className="num">{dataOf(box, list)}</td></tr>
+          <tr><td>In the registry</td><td className="num">seen {ago(box.seenAt)}</td></tr>
+          {h && (
+            <>
             <tr><td>Code it runs</td><td className="num">{h.runningCommit || "unknown"}</td></tr>
             <tr><td>Code in the repo</td><td className={"num" + (h.newCode ? " warn-text" : "")}>{h.repoCommit || "unknown"}</td></tr>
             <tr><td>Up for</td><td className="num">{span(h.uptimeSeconds)}</td></tr>
-            <tr><td>Last sync</td><td className="num">{ago(h.lastSync)}</td></tr>
+            <tr><td>Last sync</td><td className={"num" + (h.lastSync ? "" : " warn-text")}>{ago(h.lastSync)}</td></tr>
             <tr><td>Runs going</td><td className="num">{h.runsGoing}</td></tr>
             <tr>
               <td>Log errors, last {h.errors.hours} h</td>
@@ -173,9 +297,10 @@ export function HealthPanel({ st, restart }: { st: HealthState; restart: (why: "
                 <td className={"num" + (h.resources!.limits.gpuGB && g.freeGB < h.resources!.limits.gpuGB ? " bad-text" : "")}>{gb(g.freeGB)} of {gb(g.totalGB)}</td>
               </tr>
             ))}
-          </tbody>
-        </table>
-      )}
+            </>
+          )}
+        </tbody>
+      </table>
       {h?.resources && (h.resources.low?.length || h.resources.error) ? (
         <p className="small bad-text" data-resources-low>
           {h.resources.error ? `Resource check failed: ${h.resources.error}` : `New runs wait: ${h.resources.low.join("; ")}`}
@@ -191,23 +316,28 @@ export function HealthPanel({ st, restart }: { st: HealthState; restart: (why: "
         </ul>
       )}
       {h?.lastRestart && <p className="small muted">Last restart: {h.lastRestart}</p>}
-      {st.kind === "ok" && !ask && (
+      {st?.kind === "ok" && !ask && !other && (
         <p>
-          <button className="danger" onClick={() => setAsk("restart")}>Restart bridge</button>{" "}
+          <button className="danger" onClick={() => setAsk("restart")}>Restart {box.name}</button>{" "}
           {st.h.newCode && (
-            <button className="primary" onClick={() => setAsk("update")}>Update: load {st.h.repoCommit}</button>
+            <button className="primary" onClick={() => setAsk("update")}>Update {box.name}: load {st.h.repoCommit}</button>
           )}
         </p>
       )}
-      {ask && (
+      {ask && !other && (
         <p>
-          {ask === "update" ? "Restart to load the new code?" : "Restart the bridge?"}
+          {ask === "update" ? `Restart ${box.name} to load the new code?` : `Restart ${box.name}?`}
           {h && h.runsGoing > 0 ? ` ${h.runsGoing} run(s) keep going and finish from their output file.` : ""}{" "}
-          <button className="danger" onClick={() => { go(ask); setAsk(null); }}>Yes, {ask}</button>{" "}
+          <button className="danger" onClick={() => { go(ask); setAsk(null); }}>Yes, {ask} {box.name}</button>{" "}
           <button onClick={() => setAsk(null)}>Cancel</button>
         </p>
       )}
       {msg && <p className="small muted">{msg}</p>}
+      <p>
+        <button className={box.plugged === false ? "primary" : ""} disabled={busy} onClick={() => plug(box.plugged === false)}>
+          {box.plugged === false ? `Plug in ${box.name}` : `Unplug ${box.name}`}
+        </button>
+      </p>
     </div>
   );
 }

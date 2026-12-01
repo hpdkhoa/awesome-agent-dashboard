@@ -1,0 +1,51 @@
+// Which bridge is which in the Bridge health section: pure, no page, no Firestore (the owner, 2026-12-01: "the bridge
+// health now is only 1 bridge and don't know which target is, improve it for now is multiple bridge phase").
+import type { Box } from "./bridge";
+import type { HealthState } from "./Health";
+
+// on: answers; down: pinged, no answer; checking: not answered yet; unplugged: the owner left it out, never pinged
+export type Word = "on" | "down" | "checking" | "unplugged";
+export type States = Record<string, HealthState>; // by the box's name in the registry
+
+export const wordOf = (b: Box, s?: HealthState): Word =>
+  b.plugged === false ? "unplugged" : !s || s.kind === "wait" ? "checking" : s.kind === "ok" ? "on" : "down";
+
+// The bridges the page pings: every plugged one, also one that works on another box's database.
+export const pinged = (list: Box[]): Box[] => list.filter((b) => b.plugged !== false);
+
+export function summary(list: Box[], st: States) {
+  const p = pinged(list);
+  const of = (w: Word) => p.filter((b) => wordOf(b, st[b.name]) === w).map((b) => b.name);
+  return {
+    total: p.length,
+    on: of("on"),
+    down: of("down"),
+    checking: of("checking"),
+    newCode: p.filter((b) => { const s = st[b.name]; return s?.kind === "ok" && s.h.newCode; }).map((b) => b.name),
+  };
+}
+
+// The bridge whose details show: the picked one while it is in the list, else the first that is down, else the first.
+export function pickOf(list: Box[], st: States, picked: string | null): Box | undefined {
+  return (
+    list.find((b) => b.name === picked) ??
+    list.find((b) => wordOf(b, st[b.name]) === "down") ??
+    pinged(list)[0] ??
+    list[0]
+  );
+}
+
+// The bridge at this address names itself otherwise than the registry does: a restart would reach another bridge than
+// the name on the button. "" when they agree or it has not answered.
+export const otherName = (b: Box, s?: HealthState): string => {
+  const said = s?.kind === "ok" ? s.h.machine : s?.kind === "down" ? s.last?.machine : "";
+  return said && said !== b.name ? said : "";
+};
+
+// How its data reaches the page (the Boxes section had this line).
+export const dataOf = (b: Box, list: Box[]): string =>
+  b.db === "host"
+    ? `on another box's database: ${list.find((x) => x.url === b.dbHost)?.name ?? b.dbHost}`
+    : b.db === "local"
+      ? "its own database"
+      : "old bridge, update it";

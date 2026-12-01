@@ -29,7 +29,7 @@ function keep(key: string, v: unknown): void {
 }
 
 let reading: Promise<Box[]> | null = null;
-// Every registered box, plugged or not. force: read Firestore now (the Boxes panel's Refresh, or after a plug).
+// Every registered box, plugged or not. force: read Firestore now (Bridge health's Refresh, or after a plug).
 export function registry(force = false): Promise<Box[]> {
   const c = kept<{ at: number; boxes: Box[] }>(KEY);
   if (!force && c && Date.now() - c.at < FRESH_MS) return Promise.resolve(c.boxes);
