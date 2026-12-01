@@ -104,7 +104,7 @@ else {
     for ($i = 0; $i -lt 45 -and -not $ok; $i++) {
         if ((Test-Path $log) -and (Select-String -Path $log -Pattern "registered as box|in the registry" -Quiet)) { $ok = $true } else { Start-Sleep 2 }
     }
-    if ($ok) { Write-Output "This box is registered. Open the dashboard: it is under Boxes (right panel), plugged in." }
+    if ($ok) { Write-Output "This box is registered. Open the dashboard: it is under Bridge health (right panel), plugged in." }
     else {
         Write-Output "The bridge has not said it registered yet. Look at $log."
         Write-Output "Common causes: the tunnel does not route the address to 127.0.0.1:$(if ($Port) { $Port } else { 8793 }); SITE_ORIGINS in .env lacks the page's address."

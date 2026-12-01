@@ -88,6 +88,12 @@ def main(argv: list[str] | None = None) -> None:
     if sys.stdout is None:
         # Started without a console (pythonw, a scheduled task): write to a log file next to the bridge's state.
         sys.stdout = sys.stderr = open(data_dir() / "bridge.log", "a", encoding="utf-8", buffering=1)
+    elif os.environ.get("INVOCATION_ID") and (argv if argv is not None else sys.argv[1:])[:1] == ["watch"]:
+        # The bridge as a systemd service: its lines go to the journal and to bridge.log, the file the health panel
+        # counts errors in (the owner, 2026-12-01: "Write bridge.log on linux too").
+        from .servicelog import to_both
+
+        sys.stdout, sys.stderr = to_both(data_dir() / "bridge.log", sys.stdout, sys.stderr)
     from .config import use_temp_dir
 
     if said := use_temp_dir():

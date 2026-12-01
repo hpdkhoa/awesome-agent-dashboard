@@ -6,7 +6,7 @@ import { SettingsSide, SettingsView } from "./Settings";
 import { useSettings, type TabId } from "./prefs";
 import { signOut } from "firebase/auth";
 import { auth } from "./firebase";
-import { RECENT_DAYS, newestFirst, useInbox, useJobs, useLeft, useMachines, usePager, usePlanInbox, usePlan, usePlanRuns, usePlans, planToShow, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
+import { RECENT_DAYS, isRead, newestFirst, useInbox, useJobs, useLeft, useMachines, usePager, usePlanInbox, usePlan, usePlanRuns, usePlans, planToShow, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
 import { JobList, MessageBox, ModeSwitch, PlanFromSession, RunList, SearchBox, StartForm } from "./Runs";
 import { PlanBoard, PlanList, PlanView } from "./Plans";
 import { usePush, type PushState } from "./notify";
@@ -14,8 +14,8 @@ import { FileViewer, PcText } from "./FileView";
 import { SpendChart } from "./Charts";
 import { useSource } from "./fs";
 import { UsageCheck } from "./UsageCheck";
-import { Boxes } from "./Boxes";
-import { HealthPanel, HealthPill, useHealth } from "./Health";
+import { summary } from "./bridgeHealth";
+import { HealthPanel, HealthPill, useBridges } from "./Health";
 import { MoreMenu } from "./MoreMenu";
 import { pageAddress } from "./planName";
 
@@ -146,7 +146,8 @@ export function Dashboard() {
   const [phoneOpen, setPhoneOpen] = useState(!!opened.get("item"));
   const pickItem = (id: string) => (setPickedItem(id), setPhoneOpen(true), window.scrollTo(0, 0));
   const [push, turnOnPush] = usePush();
-  const [health, restartBridge] = useHealth();
+  const bridges = useBridges();
+  const bridgeSum = summary(bridges.list ?? [], bridges.states);
   // Money data loads only while the Money or Rates tab is open.
   const entries = useEntries(tab === "money");
   // Records (plan bf73af63 F1): loaded only while the Records tab is open
@@ -208,6 +209,11 @@ export function Dashboard() {
             off: {source.boxes.filter((b) => !b.up).map((b) => b.name || "the bridge").join(", ")}
           </span>
         )}
+        {source.source === "on" && source.stuck.length > 0 && (
+          <span className="stat wait-fg" data-boxes="stuck" title="This box is on but has not answered a read: it is asked again every 5 s; the last data read from it stays.">
+            not answering a read: {source.stuck.join(", ")}
+          </span>
+        )}
         <button className={waiting ? "pill wait" : "pill"} onClick={() => setTab("inbox")}>
           {waiting} waiting for you
         </button>
@@ -221,7 +227,7 @@ export function Dashboard() {
           {spendDays === 1 ? "today" : `${usage.length} days`} {num(month.tokens)} tok · {usd(month.cost)} est.
         </span>
         <span className="stat muted">{lastSync ? "synced " + ago(lastSync) : "no sync yet"}</span>
-        <HealthPill st={health} />
+        <HealthPill b={bridges} />
         {push && (
           <button className={push === "off" ? "pill wait" : "pill"} disabled={push !== "off"} onClick={turnOnPush}
             title="A push when a run needs your approval and when a run ends">
@@ -334,7 +340,7 @@ export function Dashboard() {
       <main className="main" ref={mainRef}>
         {(source.source === "off" || source.source === "none") && tab !== "money" && tab !== "rates" && tab !== "settings" && (
           <p className="bad" data-no-data>
-            {source.source === "none" ? "No bridge is plugged in: there is no data to show, and an empty list here does not mean none exists. Plug one in under Boxes."
+            {source.source === "none" ? "No bridge is plugged in: there is no data to show, and an empty list here does not mean none exists. Plug one in under Bridge health."
               : `Every bridge is off (${source.boxes.map((b) => b.name || "the bridge").join(", ")}): there is no data to show, and an empty list here does not mean none exists.`}
           </p>
         )}
@@ -364,7 +370,7 @@ export function Dashboard() {
             <>
               <PlanBoard plans={shownPlans} items={inbox} picked={plan.id} onPick={setPickedPlan} />
               <PlanView key={plan.id} plan={plan} items={newestFirst(dedupe([...(inbox ?? []), ...planInbox]), "createdAt")} session={sessions.find((s) => s.id === plan.sessionId)}
-                runs={newestFirst(dedupe([...(runs ?? []), ...planRuns]), "createdAt")} onOpenItem={openItem} />
+                runs={newestFirst(dedupe([...(runs ?? []), ...planRuns]), "createdAt")} runsRead={isRead(planRuns)} itemsRead={isRead(planInbox)} onOpenItem={openItem} />
             </>
           ) : (
             <>
@@ -393,14 +399,11 @@ export function Dashboard() {
       <FileViewer />
 
       <section className="usage" hidden={layout.rightHidden}>
-        <Section id="usage.health" title="Bridge health" extra="pinged every 20 s through the tunnel">
-          <HealthPanel st={health} restart={restartBridge} />
+        <Section id="usage.health" title="Bridge health" extra={`${bridgeSum.on.length} of ${bridgeSum.total} on · each pinged every 20 s`}>
+          <HealthPanel b={bridges} />
         </Section>
         <Section id="usage.days" title="Spend by day" extra={spendDays === 1 ? "today" : spendDays ? `last ${spendDays} days` : `${usage.length} days, whole history`}>
           <SpendChart usage={usage} range={spendDays} onRange={setSpendDays} />
-        </Section>
-        <Section id="usage.boxes" title="Boxes" extra={`${source.boxes.filter((b) => b.up).length} on`} open={false}>
-          <Boxes />
         </Section>
         <Section id="usage.check" title="Usage check" extra="Claude plan · Firestore">
           <UsageCheck />

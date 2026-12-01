@@ -58,8 +58,8 @@ const tell = () => seen.forEach((f) => f());
 const sourceNow = (): Source => (live === null ? "loading" : !live.length ? "none" : live.some((b) => b.up) ? "on" : "off");
 
 export const boxStates = (): BoxState[] => (live ?? []).map((b) => ({ name: b.name, url: b.url, up: b.up }));
-export function useSource(): { source: Source; boxes: BoxState[] } {
-  const snap = () => ({ source: sourceNow(), boxes: boxStates() });
+export function useSource(): { source: Source; boxes: BoxState[]; stuck: string[] } {
+  const snap = () => ({ source: sourceNow(), boxes: boxStates(), stuck: stuckBoxes() });
   const [s, setS] = useState(snap);
   useEffect(() => {
     const f = () => setS(snap());
@@ -135,7 +135,7 @@ function mark(b: Live, up: boolean) {
   if (up) void pump(b);
 }
 const OFF = "Every bridge is off: nothing was read or saved. Try again when a bridge is back.";
-const NONE = "No bridge is plugged in: plug one in under Boxes.";
+const NONE = "No bridge is plugged in: plug one in under Bridge health.";
 const offText = () => (sourceNow() === "none" ? NONE : OFF);
 
 const ASKS = new Set(["get", "find", "count", "seq", "changes"]); // safe to ask again; a write never is
@@ -202,18 +202,42 @@ function findBody(q: Query) {
   };
 }
 
-// Every box that answers is asked; null: none answered.
-async function findAll(q: Query): Promise<Row[] | null> {
+// A box that is on but gave no answer to this read, or refused it (401, 500).
+const stuckError = (b: Live, e: unknown): Error =>
+  Object.assign(e instanceof BridgeDown ? new BridgeDown("A bridge that is on did not answer: asked again.") : (e as Error), { box: b.name });
+// A list of one plan's records: a part of it missing would show the plan as empty (the owner, 2026-12-01: "the plan
+// loaded but without the step status and the run data, loaded as empty and new plan").
+const ofOnePlan = (q: Query) => q.cons.some((c) => c.t === "where" && c.f[0] === "planId");
+type Kept = { last: Map<string, Row[]>; stuck: Error | null }; // a listener's last good rows per box; its read to ask again
+
+// Every box that answers is asked; null: none answered. kept: a listener's. A box that is on but does not answer this
+// read gives the listener's last good rows from it, and the read is asked again (kept.stuck).
+async function findAll(q: Query, kept?: Kept): Promise<Row[] | null> {
   const list = await ups();
   if (!list.length) return null;
   const got = await Promise.allSettled(list.map((b) => callBox<{ docs: Row[] }>(b, findBody(q))));
-  // a box that is on but did not answer this call: a list without its part would look complete, so it is asked again
-  if (got.some((g, i) => g.status === "rejected" && g.reason instanceof BridgeDown && list[i].up)) throw new BridgeDown("A bridge that is on did not answer: asked again.");
+  if (kept) kept.stuck = null;
   const parts: Row[][] = [];
   got.forEach((g, i) => {
-    if (g.status !== "fulfilled") return;
-    for (const r of g.value.docs) owners.set(`${q.name}/${r.id}`, list[i].url);
-    parts.push(g.value.docs);
+    const b = list[i];
+    if (g.status === "fulfilled") {
+      for (const r of g.value.docs) owners.set(`${q.name}/${r.id}`, b.url);
+      kept?.last.set(b.url, g.value.docs);
+      parts.push(g.value.docs);
+      return;
+    }
+    if (!b.up) return; // off: none of its records are shown
+    const e = stuckError(b, g.reason);
+    const had = kept?.last.get(b.url);
+    if (kept && had) {
+      kept.stuck = e;
+      parts.push(had);
+      return;
+    }
+    // never read: a list without its part would look complete, so nothing is shown and it is asked again. A refusal on
+    // a list of no one plan still shows the other boxes, so one box that keeps refusing never blocks the whole page.
+    if (g.reason instanceof BridgeDown || (kept && ofOnePlan(q))) throw e;
+    if (kept) kept.stuck = e;
   });
   if (!parts.length) {
     const hard = got.find((g) => g.status === "rejected" && !(g.reason instanceof BridgeDown)) as PromiseRejectedResult | undefined;
@@ -229,6 +253,7 @@ async function getAll(ref: DocRef): Promise<{ doc: Data | null } | null> {
   const own = owners.get(ref.path);
   const ordered = [...list.filter((b) => b.url === own), ...list.filter((b) => b.url !== own)];
   let answered = false;
+  let stuck: Error | null = null;
   for (const b of ordered) {
     try {
       const d = (await callBox<{ doc: Data | null }>(b, { op: "get", path: ref.path })).doc;
@@ -238,9 +263,10 @@ async function getAll(ref: DocRef): Promise<{ doc: Data | null } | null> {
         return { doc: d };
       }
     } catch (e) {
-      if (!(e instanceof BridgeDown)) throw e;
+      if (b.up) stuck ??= stuckError(b, e); // it is on and may hold the record: no answer is not "no such record"
     }
   }
+  if (stuck) throw stuck;
   return answered ? { doc: null } : null;
 }
 
@@ -314,15 +340,37 @@ export function writeBatch(_db: unknown) {
 // listeners ----------------------------------------------------------------------------------------------------------
 type Listener = {
   target: Query | DocRef; cb: (s: never) => void; before?: Map<string, string>; gone?: boolean; again?: ReturnType<typeof setTimeout>;
+  kept: Kept;
 };
 const listeners = new Set<Listener>();
 const collOf = (l: Listener) => (l.target.kind === "doc" ? l.target.coll : l.target.name);
 
+// The boxes that are on but have a read not answered yet: named in the header and where a plan waits for them.
+export const stuckBoxes = (): string[] =>
+  [...new Set([...listeners].filter((l) => l.kept.stuck).map((l) => (l.kept.stuck as { box?: string }).box || "the bridge"))].sort();
+let stuckSaid = "";
+function sayStuck() {
+  const now = stuckBoxes().join(" ");
+  if (now === stuckSaid) return;
+  stuckSaid = now;
+  tell();
+}
+function askAgain(l: Listener) {
+  l.again ??= setTimeout(() => {
+    l.again = undefined;
+    void refresh(l);
+  }, 5000);
+}
 async function refresh(l: Listener): Promise<void> {
+  await ask(l);
+  sayStuck();
+}
+async function ask(l: Listener): Promise<void> {
   if (l.gone) return;
   try {
     if (l.target.kind === "doc") {
       const got = await getAll(l.target);
+      l.kept.stuck = null;
       if (!got && sourceNow() === "on") return; // a box went away meanwhile: mark() asks again
       const data = got ? got.doc : null; // no box answers: nothing is shown
       const key = JSON.stringify(data);
@@ -330,7 +378,8 @@ async function refresh(l: Listener): Promise<void> {
       l.before = new Map([["doc", key]]);
       if (!l.gone) (l.cb as (s: DocumentSnapshot) => void)(docSnap(l.target, data));
     } else {
-      const found = await findAll(l.target);
+      const found = await findAll(l.target, l.kept);
+      if (l.kept.stuck && !l.gone) askAgain(l);
       if (!found && sourceNow() === "on") return;
       const rows = found ?? []; // no box answers: nothing is shown
       const snap = querySnap(l.target.name, rows, l.before);
@@ -338,14 +387,10 @@ async function refresh(l: Listener): Promise<void> {
       l.before = new Map(rows.map((r) => [r.id, JSON.stringify(r.data)]));
       if (!l.gone) (l.cb as (s: QuerySnapshot) => void)(snap);
     }
-  } catch {
-    // a box went away: mark() asked every listener again. A call that got no answer from a box that is on: asked again
-    if (!l.gone && sourceNow() === "on" && !l.again) {
-      l.again = setTimeout(() => {
-        l.again = undefined;
-        void refresh(l);
-      }, 5000);
-    }
+  } catch (e) {
+    // a box went away: mark() asked every listener again. A read not answered by a box that is on: asked again
+    l.kept.stuck = (e as { box?: string }).box !== undefined ? (e as Error) : null;
+    if (!l.gone && sourceNow() === "on") askAgain(l);
   }
 }
 // one open call per box for every listener: the box answers when something changed there, or after 25 s
@@ -391,7 +436,7 @@ if (typeof document !== "undefined") {
 export function onSnapshot(target: DocRef, cb: (s: DocumentSnapshot) => void, onError?: (e: unknown) => void): () => void;
 export function onSnapshot(target: Query | CollRef, cb: (s: QuerySnapshot) => void, onError?: (e: unknown) => void): () => void;
 export function onSnapshot(target: DocRef | Query | CollRef, cb: ((s: DocumentSnapshot) => void) | ((s: QuerySnapshot) => void)): () => void {
-  const l: Listener = { target: target.kind === "coll" ? query(target) : target, cb: cb as (s: never) => void };
+  const l: Listener = { target: target.kind === "coll" ? query(target) : target, cb: cb as (s: never) => void, kept: { last: new Map(), stuck: null } };
   listeners.add(l);
   void refresh(l);
   void pumpAll();
@@ -399,5 +444,6 @@ export function onSnapshot(target: DocRef | Query | CollRef, cb: ((s: DocumentSn
     l.gone = true;
     if (l.again) clearTimeout(l.again);
     listeners.delete(l);
+    sayStuck();
   };
 }

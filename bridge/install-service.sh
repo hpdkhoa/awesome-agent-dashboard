@@ -66,7 +66,7 @@ After=network-online.target
 [Service]
 WorkingDirectory=$BRIDGE
 ExecStart=$PYTHON -m agent_bridge watch
-Restart=on-failure
+Restart=always
 RestartSec=60
 
 [Install]

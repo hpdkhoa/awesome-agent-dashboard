@@ -238,7 +238,7 @@ answers; a record's changes go back to the box that holds it.
   `powershell -ExecutionPolicy Bypass -File bridge\setup-box.ps1 -Url https://<its address> -Roots "name=path;..."`
   (Windows). It installs the packages, writes the box's lines into `.env`, signs you in, makes the empty local
   database, registers the inbox with Claude Code, installs the background service and waits until the bridge says it
-  registered. The box then shows under Boxes on the dashboard. `--dry-run` / `-DryRun` says what it would do; over ssh
+  registered. The box then shows under Bridge health on the dashboard. `--dry-run` / `-DryRun` says what it would do; over ssh
   add `--signin-port 8790`. Safe to run again.
-- Unplug: Boxes, Unplug. The page stops asking that box; its data and bridge stay as they are. Plug in brings it back.
+- Unplug: Bridge health, pick the box, Unplug. The page stops asking that box; its data and bridge stay as they are. Plug in brings it back.
 - A box that is off: none of its records are shown until its bridge answers; the header names it.

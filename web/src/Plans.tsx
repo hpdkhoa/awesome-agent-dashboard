@@ -1,3 +1,5 @@
+import { useSource } from "./fs";
+import { PlanReading } from "./PlanReading";
 import { useState } from "react";
 import { CopyPlanLink, RenamePlan } from "./RenamePlan";
 import { useKept } from "./kept";
@@ -298,11 +300,12 @@ export function PlanBoard({ plans, items, picked, onPick }: { plans: Plan[]; ite
   );
 }
 
-export function PlanView({ plan, items, session, runs = [], onOpenItem }: {
-  plan: Plan; items: InboxItem[]; session?: Session; runs?: Run[]; onOpenItem: (id: string) => void;
+export function PlanView({ plan, items, session, runs = [], runsRead = true, itemsRead = true, onOpenItem }: {
+  plan: Plan; items: InboxItem[]; session?: Session; runs?: Run[]; runsRead?: boolean; itemsRead?: boolean; onOpenItem: (id: string) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
   const versions = usePlanVersions(plan.id);
+  const source = useSource();
   // Settings tab, Phone: "Plan graph Off" draws no graph on a phone; plans open as the plan or the list there
   const [settings] = useSettings();
   const noGraph = usePhone() && !settings.phoneGraph;
@@ -349,8 +352,8 @@ export function PlanView({ plan, items, session, runs = [], onOpenItem }: {
         const cur = versions.find((x) => x.n === plan.current);
         return cur ? <HarnessSection plan={plan} v={cur} parent={versions.find((x) => x.n === (cur.parent ?? cur.n - 1))} /> : null;
       })()}
-      {versions === null && <p className="muted">Loading</p>}
-      {versions && view === "parts" && <PartsView plan={plan} versions={versions} items={items} runs={runs} onOpenItem={onOpenItem} />}
+      {versions === null && <PlanReading what={["versions"]} stuck={source.stuck} />}
+      {versions && view === "parts" && <PartsView plan={plan} versions={versions} items={items} runs={runs} runsRead={runsRead} itemsRead={itemsRead} onOpenItem={onOpenItem} />}
       {versions && view === "graph" && <PlanGraphs key={plan.id} plan={plan} versions={versions} items={items} />}
       {view === "list" && rounds.map((n) => {
         const v = versions?.find((x) => x.n === n);
