@@ -165,21 +165,33 @@ function useZoom(lay: Layout, first: 1 | "fit") {
       for (const t of ["pointerup", "pointercancel", "blur"]) window.removeEventListener(t, drop);
       window.removeEventListener("pointermove", pull);
     };
-    const press = (e: PointerEvent) => {
+    const onBar = (e: MouseEvent) => {
       const r = wrap.getBoundingClientRect();
-      if (e.pointerType !== "mouse" || e.button !== 0 || e.clientX - r.left - wrap.clientLeft >= wrap.clientWidth || e.clientY - r.top - wrap.clientTop >= wrap.clientHeight) return; // not on a scroll bar
+      return e.clientX - r.left - wrap.clientLeft >= wrap.clientWidth || e.clientY - r.top - wrap.clientTop >= wrap.clientHeight;
+    };
+    const press = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || e.button !== 0 || onBar(e)) return;
       drag = { x: e.clientX, y: e.clientY, left: wrap.scrollLeft, top: wrap.scrollTop, on: false };
       for (const t of ["pointerup", "pointercancel", "blur"]) window.addEventListener(t, drop);
       window.addEventListener("pointermove", pull);
     };
+    // Safari takes the press as the start of a text selection and scrolls the view by itself while the mouse is outside it
+    const hold = (e: MouseEvent) => {
+      if (e.button !== 0 || onBar(e)) return;
+      e.preventDefault();
+      const box = (e.target as Element).closest<SVGElement>("[tabindex]"); // the focus goes where the press would put it
+      if (box && wrap.contains(box)) box.focus({ preventScroll: true });
+      else (document.activeElement as HTMLElement | null)?.blur();
+    };
     const click = (e: MouseEvent) => dragged && (e.stopPropagation(), e.preventDefault());
     wrap.addEventListener("pointerdown", press);
+    wrap.addEventListener("mousedown", hold);
     wrap.addEventListener("click", click, true);
     wrap.addEventListener("wheel", wheel, { passive: false });
     wrap.addEventListener("touchstart", start, { passive: true });
     wrap.addEventListener("touchmove", move, { passive: false });
     wrap.addEventListener("touchend", start, { passive: true });
-    return () => (drop(), wrap.removeEventListener("pointerdown", press), wrap.removeEventListener("click", click, true), wrap.removeEventListener("wheel", wheel), wrap.removeEventListener("touchstart", start), wrap.removeEventListener("touchmove", move), wrap.removeEventListener("touchend", start));
+    return () => (drop(), wrap.removeEventListener("pointerdown", press), wrap.removeEventListener("mousedown", hold), wrap.removeEventListener("click", click, true), wrap.removeEventListener("wheel", wheel), wrap.removeEventListener("touchstart", start), wrap.removeEventListener("touchmove", move), wrap.removeEventListener("touchend", start));
   }, [wrap]);
   const step = (dir: 1 | -1) => {
     const r = wrap!.getBoundingClientRect();
