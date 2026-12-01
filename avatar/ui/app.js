@@ -609,8 +609,16 @@ function sortKeys(v) {
 const MODELS = ["claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const MODES = [["manual", "Manual"], ["auto", "Auto"]];
-let sp = Object.assign({ tab: "cont", box: "", model: "claude-opus-5-5", effort: "medium", mode: "manual", folder: "", session: "" },
-  JSON.parse(localStorage.getItem("send") || "{}"));
+// s15 (the owner, 2026-12-01: "box -> provider (local, claude or cloud) -> model -> effort"; pick "A: provider buttons"):
+// each box's provider and each box + provider's model and effort are the owner's own last picks; a first use has none, and
+// nothing is sent without them (exact model rule). With LOCAL the models are the picked box's own.
+const PROVS = [["local", "LOCAL"], ["claude", "CLAUDE"], ["cloud", "CLOUD"]];
+let sp = Object.assign({ tab: "cont", box: "", mode: "manual", folder: "", session: "" }, JSON.parse(localStorage.getItem("send") || "{}"));
+if (!sp.picks) {   // the picks kept before s15 were Claude's on the last used box
+  sp.prov = {}; sp.picks = {};
+  if (sp.box && sp.model) { sp.prov[sp.box] = "claude"; sp.picks[sp.box + "|claude"] = { model: sp.model, effort: sp.effort || "" }; }
+  delete sp.model; delete sp.effort;
+}
 let sSessions = null, sSessErr = "", sSessFor = "", sTick = null;
 const saveSp = () => localStorage.setItem("send", JSON.stringify(sp));
 const opt = (v, label, on) => `<option value="${esc(v)}"${on ? " selected" : ""}>${esc(label)}</option>`;
@@ -625,8 +633,29 @@ function sendBoxes() {
   return (machines || []).map((m) => {
     const age = m.seenAt ? (now - Date.parse(m.seenAt)) / 1000 : null;
     const self = !!localName && m.name === localName;
-    return { name: m.name, online: self && localSeen ? localOk : !m.off && age != null && age < MACHINE_LIVE_S, folders: m.folders || [] };
+    return { name: m.name, online: self && localSeen ? localOk : !m.off && age != null && age < MACHINE_LIVE_S, folders: m.folders || [], state: m.avatar || null };
   });
+}
+// what the picked box's bridge says it has (status.py providers); an older bridge says nothing: Claude stays as before
+function sendProvs(box) {
+  const st = (box && box.state) || {}, n = (st.localModels && st.localModels.models) || [];
+  return st.providers || { local: { ok: false, why: n.length ? "update this box's bridge" : "no model on this box" }, claude: { ok: true, why: "" },
+    cloud: { ok: false, why: "no provider added on this box" } };
+}
+// the picked provider, its models and the picked model's efforts (null: the box did not say); picks no longer there count as none
+function sendPick(box) {
+  const provs = sendProvs(box), prov = box && provs[sp.prov[box.name]] && provs[sp.prov[box.name]].ok ? sp.prov[box.name] : "";
+  const models = prov === "claude" ? MODELS.map((m) => ({ name: m, efforts: EFFORTS }))
+    : prov === "local" ? box.state.localModels.models : [];
+  const p = prov ? sp.picks[box.name + "|" + prov] || {} : {}, m = models.find((x) => x.name === p.model);
+  const efforts = m ? m.efforts || null : [];
+  return { provs, prov, models, model: m ? m.name : "", efforts, effort: m && efforts && efforts.includes(p.effort) ? p.effort : "" };
+}
+function setPick(f) {
+  const box = sendBoxes().find((b) => b.name === sp.box), prov = box && sendPick(box).prov;
+  if (!prov) return;
+  sp.picks[box.name + "|" + prov] = f(sp.picks[box.name + "|" + prov] || {});
+  saveSp(); sNote = ""; renderSend(); fit();
 }
 function renderSend() {
   if (layer !== "send") return;
@@ -635,8 +664,19 @@ function renderSend() {
   const box = bs.find((b) => b.name === sp.box);
   setOpts($("sbx"), bs.length ? bs.map((b) => opt(b.name, `${b.name} (${b.online ? "online" : "offline"})`, b.name === sp.box)).join("")
     : opt("", !signed ? "not signed in" : machines === null ? "loading boxes..." : "no box yet", true));
-  setOpts($("smodel"), MODELS.map((m) => opt(m, m, m === sp.model)).join(""));
-  setOpts($("seffort"), EFFORTS.map((x) => opt(x, x, x === sp.effort)).join(""));
+  const pk = sendPick(box);
+  setOpts($("sprov"), PROVS.map(([v, l]) => `<button type="button" data-v="${v}"${pk.provs[v].ok ? "" : " disabled"} class="${v === pk.prov ? "on" : ""}">${l}</button>`).join(""));
+  setOpts($("sprovn"), PROVS.filter(([v]) => !pk.provs[v].ok).map(([v, l]) => esc(`${l} off: ${pk.provs[v].why}`)).join("<br>"));
+  setOpts($("smodel"), opt("", pk.prov ? "pick a model" : "pick a provider first", !pk.model) + pk.models.map((m) => opt(m.name, m.name, m.name === pk.model)).join(""));
+  setOpts($("seffort"), !pk.model ? `<button type="button" disabled>pick a model first</button>`
+    : pk.efforts && pk.efforts.length ? pk.efforts.map((x) => `<button type="button" data-v="${esc(x)}" class="${x === pk.effort ? "on" : ""}">${esc(x)}</button>`).join("")
+    : `<button type="button" disabled>${pk.efforts ? "none" : "not known"}</button>`);
+  setText($("seffortn"), !pk.model || pk.prov !== "local" ? "" : !pk.efforts ? "the box did not say: no send"
+    : pk.efforts.length ? "this model has: " + pk.efforts.join(", ") : "no thinking: no effort to set");
+  // a session is Claude's: with another provider the message starts new; a local run has no folder and no mode
+  const local = pk.prov === "local";
+  $("scont").disabled = local;
+  if (local && sp.tab === "cont") { sp.tab = "new"; saveSp(); }
   setOpts($("smode"), MODES.map(([v, l]) => opt(v, l, v === sp.mode)).join(""));
   const fs = box ? box.folders : [];
   // the folder's path is the value: two folders can share one name (engineering-reference twice on the PC)
@@ -654,11 +694,11 @@ function renderSend() {
   setOpts($("ssess"), ss);
   $("snew").classList.toggle("on", sp.tab === "new"); $("scont").classList.toggle("on", sp.tab === "cont");
   $("ssearch").classList.toggle("on", sp.tab === "search");
-  $("sfolderk").hidden = sp.tab !== "new"; $("ssessk").hidden = sp.tab !== "cont";
+  $("sfolderk").hidden = sp.tab !== "new" || local; $("ssessk").hidden = sp.tab !== "cont";
   // s9 SEARCH tab (the owner's pick "A: SEARCH tab"): Gemini needs only the box; model, effort and mode are hidden
   const srch = sp.tab === "search";
-  for (const id of ["smodelk", "seffortk", "smodek"]) $(id).hidden = srch;
-  $("sbx").closest(".sgrid").classList.toggle("one", srch);
+  for (const id of ["sprovk", "smodelk", "seffortk"]) $(id).hidden = srch;
+  $("smodek").hidden = srch || local;
   const ph = srch ? "ask the web (Gemini Flash + Google Search)..." : "message to the picked box...";
   if ($("smsg").placeholder !== ph) $("smsg").placeholder = ph;
   setText($("ssend"), srch ? "SEARCH" : "SEND");
@@ -680,7 +720,14 @@ function sendTab(t) { sp.tab = ["new", "search"].includes(t) ? t : "cont"; saveS
 function sendOn() { renderSend(); loadSessions(); sTick = setInterval(() => setText($("sclock"), hhmmss(new Date())), 1000); watchOn(); }
 function sendOff() { clearInterval(sTick); sTick = null; sSessions = null; sSessFor = ""; watchOff(); voiceOff(false); }
 $("sbx").addEventListener("change", (e) => { sp.box = e.target.value; saveSp(); loadSessions(); });
-for (const [id, k] of [["smodel", "model"], ["seffort", "effort"], ["smode", "mode"], ["sfolder", "folder"], ["ssess", "session"]])
+$("sprov").addEventListener("click", (e) => {
+  const v = e.target.dataset && e.target.dataset.v;
+  if (!v || e.target.disabled) return;
+  sp.prov[sp.box] = v; saveSp(); sNote = ""; renderSend(); fit();
+});
+$("smodel").addEventListener("change", (e) => setPick(() => ({ model: e.target.value, effort: "" })));
+$("seffort").addEventListener("click", (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) setPick((p) => ({ ...p, effort: v })); });
+for (const [id, k] of [["smode", "mode"], ["sfolder", "folder"], ["ssess", "session"]])
   $(id).addEventListener("change", (e) => { sp[k] = e.target.value; saveSp(); sNote = ""; sendReady(); });
 
 // s2: the send path. NEW writes a start command (machine, folder, prompt), CONTINUE a message command (machine,
@@ -693,6 +740,14 @@ function sendWhy() {
   if (!window.FB || !FB.signedIn()) return "not signed in";
   const box = sendBoxes().find((b) => b.name === sp.box);
   if (!box) return "pick a box";
+  if (sp.tab !== "search") {   // s15: no pick, no send (exact model rule)
+    const pk = sendPick(box);
+    if (!pk.prov) return "pick a provider";
+    if (!pk.model) return "pick a model";
+    if (!pk.efforts) return "efforts not known";
+    if (pk.efforts.length && !pk.effort) return "pick an effort";
+    if (pk.prov === "local") return $("smsg").value.trim() ? "" : "write a message";
+  }
   if (sp.tab === "new" && !box.folders.some((f) => f.path === sp.folder)) return "pick a folder";
   if (sp.tab === "cont" && !(sSessions || []).some((x) => x.id === sp.session)) return "pick a session";
   if (!$("smsg").value.trim()) return sp.tab === "search" ? "write a question" : "write a message";
@@ -708,7 +763,10 @@ function sendCommand() {
   // s9: a search (the owner's words, 2026-11-14: "Search box go to both send box and dashboard and count as a run"):
   // the box's bridge asks Gemini Flash with Google Search (bridge search.py); no model, effort or mode
   if (sp.tab === "search") return { id, action: "search", machine: sp.box, prompt, status: "new", createdAt: at };
-  const run = { model: sp.model, effort: sp.effort, mode: sp.mode };   // mode per message (the owner's pick, s2)
+  const pk = sendPick(sendBoxes().find((b) => b.name === sp.box));
+  // s15: a local run is the box's own model with the picked effort (none when the model has none), a prompt and an answer
+  if (pk.prov === "local") return { id, action: "local", machine: sp.box, model: pk.model, ...(pk.effort ? { effort: pk.effort } : {}), prompt, status: "new", createdAt: at };
+  const run = { model: pk.model, effort: pk.effort, mode: sp.mode };   // mode per message (the owner's pick, s2)
   if (sp.tab === "new") return { id, action: "start", machine: sp.box, folder: sp.folder, prompt, status: "new", createdAt: at, ...run };
   const x = sSessions.find((s) => s.id === sp.session);
   return { id, action: "message", machine: sp.box, sessionId: x.id, cwd: x.cwd || "", prompt, status: "new", createdAt: at, ...run };

@@ -169,7 +169,9 @@ fn is_send(v: &serde_json::Value) -> bool {
         && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())
         && path == format!("commands/{id}")
         && s(d, "status").as_deref() == Some("new")
-        && matches!(s(d, "action").as_deref(), Some("start") | Some("message") | Some("search"))
+        && matches!(s(d, "action").as_deref(), Some("start") | Some("message") | Some("search") | Some("local"))
+        // s15: a local run from SEND is a prompt to a picked model: no tools, no files, no session log
+        && (s(d, "action").as_deref() != Some("local") || ["tools", "files", "sessionId"].iter().all(|k| d.get(*k).is_none()))
 }
 
 // plan c5cb9485 s10: the CONFIG box's one write: one allow-listed key into the box's .env ({op, name, value} and nothing
@@ -561,7 +563,10 @@ mod tests {
         assert!(is_send(&ok));
         assert!(is_send(&json!({"op": "set", "path": "commands/a1", "data": {"id": "a1", "action": "message", "status": "new"}})));
         assert!(is_send(&json!({"op": "set", "path": "commands/a1", "data": {"id": "a1", "action": "search", "status": "new"}})));
+        assert!(is_send(&json!({"op": "set", "path": "commands/a1", "data": {"id": "a1", "action": "local", "model": "qwen3:14b", "effort": "off", "status": "new"}})));
         for bad in [
+            json!({"op": "set", "path": "commands/a1", "data": {"id": "a1", "action": "local", "tools": true, "status": "new"}}),
+            json!({"op": "set", "path": "commands/a1", "data": {"id": "a1", "action": "local", "files": ["/etc/passwd"], "status": "new"}}),
             json!({"op": "set", "path": "commands/a1", "data": {"id": "a1", "action": "stop", "status": "new"}}),
             json!({"op": "set", "path": "commands/a1", "data": {"id": "a1", "action": "start", "status": "done"}}),
             json!({"op": "set", "path": "commands/a2", "data": {"id": "a1", "action": "start", "status": "new"}}),

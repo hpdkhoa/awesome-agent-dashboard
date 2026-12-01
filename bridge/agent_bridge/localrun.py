@@ -27,6 +27,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .digest import find_log, records
 from .files import inside, secret
@@ -44,6 +45,9 @@ MAX_CONTEXT_CHARS = 2_000_000
 SYSTEM = STYLE + (" Context files come between <<<FILE name>>> and <<<END FILE>>> lines; answer from them, and say so "
                   "when they do not hold the answer.")
 NUM_CTX = 8192  # the context window asked of Ollama (LOCAL_NUM_CTX in .env), capped by the model's own length
+# s15 (plan c5cb9485; the owner, 2026-12-01: "4,096 when on."): the answer's cap when the picked effort lets the model
+# think (its thinking counts as output: 719 tokens for 17 x 23 with it on, 4 with it off); off or no pick keeps 1,024
+THINK_TOKENS = 4096
 ANSWER_TOKENS = 1024  # tokens kept free for the answer; also the answer's cap (num_predict)
 KEEP_ALIVE = "30m"  # the model stays loaded between runs (LOCAL_KEEP_ALIVE); a cold load took 5.9 s (s3)
 CHUNK = 1500  # characters per context chunk, cut at a line end
@@ -71,9 +75,31 @@ def list_models(url: str, opener=None, timeout: float = 3) -> list[dict]:
         d = m.get("details") or {}
         if "embed" in (d.get("family") or "") or "bert" in (d.get("family") or ""):
             continue  # an embedding model (nomic-embed-text) cannot chat
-        out.append({"name": m.get("name") or m.get("model"), "sizeBytes": m.get("size"),
+        out.append({"name": m.get("name") or m.get("model"), "sizeBytes": m.get("size"), "digest": m.get("digest") or "",
                     "params": d.get("parameter_size") or "", "quant": d.get("quantization_level") or ""})
     return sorted(out, key=lambda x: x["name"] or "")
+
+
+def efforts_of(show: dict) -> list[str]:
+    """s15: the efforts a model has, from its Ollama /api/show. No "thinking" in its capabilities: none. thinking.values
+    (newer Ollama): those values. Else off and on: qwen3:14b also takes low and high, but used as many tokens with them
+    as with on (671, 665 and 719, one run each, 2026-12-01)."""
+    if "thinking" not in (show.get("capabilities") or []):
+        return []
+    values = (show.get("thinking") or {}).get("values") if isinstance(show.get("thinking"), dict) else None
+    if not isinstance(values, list) or not values:
+        return ["off", "on"]
+    return [{"true": "on", "false": "off"}.get(str(v).lower(), str(v)) for v in values]
+
+
+def think_value(effort: str):
+    """The request's `think` for a picked effort: off and on are false and true, a level is sent as it is."""
+    return {"off": False, "on": True}.get(effort, effort)
+
+
+def on_this_box(url: str) -> bool:
+    """s15 (the owner: "By where it runs."): LOCAL is a server on this box."""
+    return (urlsplit(url if "://" in url else "http://" + url).hostname or "") in ("127.0.0.1", "localhost", "::1", "0.0.0.0")
 
 
 class LocalModels:
@@ -83,6 +109,18 @@ class LocalModels:
         self.env_path_of, self.opener, self.clock, self.cache = env_path_of, opener, clock, cache
         self.at, self.value = -1e9, {"server": "", "models": [], "error": None}
         self.lock = threading.Lock()
+        self.known_efforts: dict[str, list[str]] = {}  # s15: a model's efforts, asked once per model file (its digest)
+
+    def efforts(self, url: str, model: str, digest: str) -> list[str] | None:
+        """None: Ollama did not say (asked again at the next list)."""
+        key = f"{model} {digest}"
+        if key not in self.known_efforts:
+            try:
+                self.known_efforts[key] = efforts_of(_post(url, "/api/show", {"model": model},
+                                                           self.opener or urllib.request.urlopen, 5))
+            except Exception:
+                return None
+        return self.known_efforts[key]
 
     def current(self, force: bool = False) -> dict:
         with self.lock:
@@ -92,6 +130,8 @@ class LocalModels:
             try:
                 models = list_models(url, self.opener)
                 scores = self._scores()
+                for m in models:
+                    m["efforts"] = self.efforts(url, m["name"], m.pop("digest", ""))
                 for m in models:  # s6: the gate task set's score, kept in local_models.json by gate.py
                     if m["name"] in scores:
                         m["score"] = scores[m["name"]]
@@ -329,7 +369,8 @@ class LocalRun:
     pid = 0
 
     def __init__(self, cid: str, url: str, model: str, prompt: str, pieces: list[dict], out: Path, budgets: Budgets,
-                 num_ctx: int = NUM_CTX, keep_alive: str = KEEP_ALIVE, opener=None):
+                 num_ctx: int = NUM_CTX, keep_alive: str = KEEP_ALIVE, opener=None, effort: str = ""):
+        self.effort, self.answer = effort, THINK_TOKENS if effort not in ("", "off") else ANSWER_TOKENS  # s15
         self.cid, self.url, self.model, self.prompt, self.pieces, self.out = cid, url, model, prompt, pieces, out
         self.budgets, self.num_ctx, self.keep_alive = budgets, num_ctx, keep_alive
         self.opener = opener or urllib.request.urlopen
@@ -352,11 +393,12 @@ class LocalRun:
             _line(f, {"type": "stream_event", "event": {"type": "message_start"}})
             try:
                 ctx, pieces, counted, counts = budget_fit(self.budgets, self.url, self.model, self.prompt, self.pieces,
-                                                          self.num_ctx, self.keep_alive)
+                                                          self.num_ctx, self.keep_alive, self.answer - ANSWER_TOKENS)
                 sent = [{"name": p["name"], "chars": p["chars"], "sent": p["sent"], "chunks": p["chunks"]} for p in pieces]
                 body = {"model": self.model, "stream": True, "keep_alive": self.keep_alive,
-                        "options": {"num_ctx": ctx, "num_predict": ANSWER_TOKENS},
-                        "messages": messages_of(self.prompt, pieces)}
+                        "options": {"num_ctx": ctx, "num_predict": self.answer},
+                        "messages": messages_of(self.prompt, pieces),
+                        **({"think": think_value(self.effort)} if self.effort else {})}
                 req = urllib.request.Request(self.url + "/api/chat", data=json.dumps(body).encode("utf-8"),
                                              method="POST", headers={"Content-Type": "application/json"})
                 with self.opener(req, timeout=TIMEOUT) as resp:
@@ -403,7 +445,8 @@ class LocalRun:
                 answer += "\n\n[stopped: the answer repeated itself]"
             answer = answer.strip()
             is_error = bool(err) or not answer
-            err = err or ("" if not is_error else "Ollama sent no text.")
+            err = err or ("" if not is_error else f"The {self.answer:,} tokens ran out before an answer."
+                          if last.get("done_reason") == "length" else "Ollama sent no text.")
             ns = lambda k: last.get(k) or 0
             out_tokens, gen_ns = ns("eval_count"), ns("eval_duration")
             _line(f, {"type": "result", "subtype": "error" if is_error else "success", "is_error": is_error,

@@ -131,7 +131,20 @@ class Status:
         lm = getattr(self.runs, "local_models", None)
         if lm is not None:  # s3 (plan 1c08f4c2): this machine's local models, so a run can pick one per machine
             st["localModels"] = lm.current()
+            st["providers"] = self.providers(st["localModels"])
         return st
+
+    def providers(self, local: dict) -> dict:
+        """s15 (plan c5cb9485; the owner, 2026-12-01: "box -> provider (local, claude or cloud) -> model -> effort"): what
+        hayaku's SEND may pick on this box, each with the reason when it is off. Cloud is a placeholder for any provider
+        ("Placeholder."): a server elsewhere, none can be added yet."""
+        from .localrun import on_this_box, server_url
+
+        why = ("" if local.get("models") and on_this_box(server_url(self.runs.env_path)) else
+               local.get("error") or ("no model on this box" if not local.get("models") else "OLLAMA_URL is not on this box"))
+        return {"local": {"ok": not why, "why": why},
+                "claude": {"ok": bool(self.runs.claude), "why": "" if self.runs.claude else "no Claude CLI on this box"},
+                "cloud": {"ok": False, "why": "no provider added on this box"}}
 
     def publish_state(self) -> dict:
         """p11: what goes into machines/<this machine>: this bridge's own state, plus the account's counts (commands

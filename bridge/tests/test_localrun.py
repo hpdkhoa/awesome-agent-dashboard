@@ -38,6 +38,7 @@ class Resp(list):
 class FakeOllama:
     def __init__(self, chat=CHAT, up=True, length=262144):
         self.chat, self.up, self.sent, self.calib, self.length, self.shows = chat, up, [], [], length, 0
+        self.caps, self.thinking = ["completion"], None  # s15: what /api/show says the model has
 
     def __call__(self, req, timeout):
         if not self.up:
@@ -47,7 +48,8 @@ class FakeOllama:
         body = json.loads(req.data)
         if req.full_url.endswith("/api/show"):
             self.shows += 1
-            return Resp([], json.dumps({"model_info": {"qwen3.context_length": self.length}}).encode())
+            return Resp([], json.dumps({"model_info": {"qwen3.context_length": self.length},
+                                         "capabilities": self.caps, "thinking": self.thinking}).encode())
         if not body.get("stream"):  # the count call: 3 characters per token, plus 10 for the template
             n = sum(len(m["content"]) for m in body["messages"]) // 3 + 10
             self.calib.append(n)
@@ -223,7 +225,7 @@ def test_each_run_counts_its_own_message_and_the_cache_keeps_the_measured_number
     f.write_text("word " * 600)
     run(store, runs, "k1", model="qwen3:4b-instruct", prompt="x", files=[str(f)])
     run(store, runs, "k2", model="qwen3:4b-instruct", prompt="x", files=[str(f)])
-    assert fake.shows == 1 and len(fake.calib) == 2  # the length once per model; each run's message counted once
+    assert fake.shows == 2 and len(fake.calib) == 2  # the length once per model and its efforts once (s15); each run's message counted once
     cache = json.loads((tmp / "local_models.json").read_text())["qwen3:4b-instruct"]
     assert cache["contextLength"] == 262144 and cache["charsPerToken"] > 2.9 and "chars =" in cache["measuredFrom"]
     run(store, runs, "k3", model="qwen3:4b-instruct", prompt="Hi")
@@ -271,3 +273,57 @@ def test_stop_on_repeat_ends_the_answer_and_keeps_the_block_once(setup):
     ans = parse_result((tmp / "out" / "p1.out").read_text(encoding="utf-8"))["result"]
     assert c["status"] == "done" and c["stoppedOnRepeat"] is True
     assert ans.count("the same line") == 1 and ans.endswith("[stopped: the answer repeated itself]")
+
+
+# s15 (plan c5cb9485): the provider, the model's own efforts, room to think
+def test_a_model_lists_the_efforts_it_has():
+    f = localrun.efforts_of
+    assert f({"capabilities": ["completion", "tools"]}) == [] and f({}) == []
+    assert f({"capabilities": ["completion", "thinking"]}) == ["off", "on"]
+    assert f({"capabilities": ["thinking"], "thinking": {"values": [False, "low", "high"]}}) == ["off", "low", "high"]
+
+
+@pytest.mark.parametrize("effort, think, cap", [("on", True, 4096), ("off", False, 1024)])
+def test_the_picked_effort_goes_to_the_model_with_its_room(setup, effort, think, cap):
+    store, runs, root, fake, tmp = setup
+    fake.caps = ["completion", "thinking"]
+    c = run(store, runs, "f1", model="qwen3:4b-instruct", prompt="x", effort=effort)
+    assert c["status"] == "done" and c["effort"] == effort and c["model"] == "qwen3:4b-instruct"
+    assert fake.sent[0]["think"] is think and fake.sent[0]["options"]["num_predict"] == cap
+
+
+def test_no_effort_picked_is_sent_as_before(setup):
+    store, runs, root, fake, tmp = setup
+    c = run(store, runs, "f2", model="qwen3:4b-instruct", prompt="x")
+    assert c["status"] == "done" and "effort" not in c and "think" not in fake.sent[0]
+    assert fake.sent[0]["options"]["num_predict"] == 1024
+
+
+@pytest.mark.parametrize("caps, effort, why", [(["completion"], "on", "it has none"), (["thinking"], "max", "off, on")])
+def test_an_effort_the_model_does_not_have_is_refused_and_nothing_is_sent(setup, caps, effort, why):
+    store, runs, root, fake, tmp = setup
+    fake.caps = caps
+    c = run(store, runs, "f3", model="qwen3:4b-instruct", prompt="x", effort=effort)
+    assert c["status"] == "failed" and why in c["error"] and fake.sent == []
+
+
+def test_a_run_that_spent_its_room_thinking_says_so(setup):
+    store, runs, root, fake, tmp = setup
+    fake.caps = ["thinking"]
+    fake.chat = [{"message": {"content": "", "thinking": "hm"}}, {"message": {"content": ""}, "done": True, "done_reason": "length"}]
+    c = run(store, runs, "f4", model="qwen3:4b-instruct", prompt="x", effort="on")
+    assert c["status"] == "failed" and "4,096 tokens ran out" in c["error"]
+
+
+def test_the_machine_record_says_each_provider_and_why_it_is_off(setup):
+    store, runs, root, fake, tmp = setup
+    st = Status(store, "PC", [], runs).own_state()
+    assert st["localModels"]["models"][0]["efforts"] == [] and "digest" not in st["localModels"]["models"][0]
+    assert st["providers"] == {"local": {"ok": True, "why": ""}, "claude": {"ok": False, "why": "no Claude CLI on this box"},
+                               "cloud": {"ok": False, "why": "no provider added on this box"}}
+    runs.claude = "claude"
+    assert Status(store, "PC", [], runs).own_state()["providers"]["claude"] == {"ok": True, "why": ""}
+    (tmp / ".env").write_text("OLLAMA_URL=http://10.0.0.9:11434")
+    assert Status(store, "PC", [], runs).own_state()["providers"]["local"]["why"] == "OLLAMA_URL is not on this box"
+    fake.up, runs.local_models.at = False, -1e9
+    assert Status(store, "PC", [], runs).own_state()["providers"]["local"] == {"ok": False, "why": "no Ollama answered"}

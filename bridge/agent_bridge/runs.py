@@ -956,7 +956,8 @@ class Runs:
         path, prompt = f"commands/{c['id']}", str(c.get("prompt") or "").strip()
         model, files, sid = str(c.get("model") or "").strip(), c.get("files") or [], str(c.get("sessionId") or "").strip()
         url = server_url(self.env_path)
-        base = {"engine": "ollama", "model": model, "workType": "local"}
+        effort = str(c.get("effort") or "").strip()  # s15: only one the model has; none picked stays as before
+        base = {"engine": "ollama", "model": model, "workType": "local", **({"effort": effort} if effort else {})}
 
         def refuse(why: str) -> str:
             self.store.update(path, {"status": "failed", "endedAt": now_iso(), "error": why, **base})
@@ -972,6 +973,13 @@ class Runs:
         names = [m["name"] for m in known["models"]]
         if model not in names:
             return refuse(f"{model or 'No model'} is not one of this machine's models: {', '.join(names) or 'none'}.")
+        if effort:
+            has = next(m.get("efforts") for m in known["models"] if m["name"] == model)
+            if effort not in (has or []):
+                said = ", ".join(has) if has else "it has none" if has == [] else "not known"
+                return refuse(f"{model} has no effort {effort[:20]}: {said}.")
+            if c.get("tools") is True:
+                return refuse("A run with tools takes no effort yet.")
         pieces, why = gather([str(f) for f in files], sid, self.roots, self.logs)
         if why:
             return refuse(why)
@@ -993,7 +1001,7 @@ class Runs:
             return f"{c['id']}: agent run sent to {model}"
         self.store.update(path, {"status": "running", "startedAt": now_iso(), **base, "keepAlive": st["keep_alive"]})
         self.procs[c["id"]] = LocalRun(c["id"], url, model, prompt, pieces, self.out_dir / f"{c['id']}.out", self.budgets,
-                                       st["num_ctx"], st["keep_alive"])
+                                       st["num_ctx"], st["keep_alive"], effort=effort)
         return f"{c['id']}: local run sent to {model}"
 
     def _unknown(self, c: dict) -> str:
