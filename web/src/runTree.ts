@@ -131,7 +131,7 @@ export function runTree(plan: { createdAt: string }, stepRows: { id: string }[],
 // --- where the boxes and lines are
 export const BW = 112, BH = 34;
 export type Pt = [number, number];
-export type Line = { key: string; from: string; to: string; kind: "on" | "off" | "time" | "time on" | "join" | "back"; pts: Pt[]; d: string };
+export type Line = { key: string; from: string; to: string; kind: "on" | "off" | "time" | "time on" | "join" | "back" | "fork"; pts: Pt[]; d: string };
 export type Layout = { at: Map<string, { x: number; y: number }>; w: number; h: number; lines: Line[]; over: number; overlap: number };
 
 // the part of a line that runs through a box
@@ -160,7 +160,7 @@ export function boxesOver(pts: Pt[], at: Layout["at"], ends: string[], pad = 3, 
   }
   return out;
 }
-const poly = (pts: Pt[]) => "M" + pts.map((p) => p.map((x) => Math.round(x * 10) / 10).join(",")).join("L");
+export const poly = (pts: Pt[]) => "M" + pts.map((p) => p.map((x) => Math.round(x * 10) / 10).join(",")).join("L");
 
 export function layout({ nodes, on, moves }: Tree): Layout {
   const kids = new Map<string, TreeNode[]>();
@@ -198,7 +198,7 @@ export function layout({ nodes, on, moves }: Tree): Layout {
 }
 
 // the shortest curve between two boxes that passes no box; null when there is none
-function route(at: Layout["at"], from: string, to: string, w: number, h: number, next: boolean): Pt[] | null {
+export function route(at: Layout["at"], from: string, to: string, w: number, h: number, next: boolean): Pt[] | null {
   const a = at.get(from)!, b = at.get(to)!;
   const ports = (p: { x: number; y: number }): Pt[] => [...(next ? [] : [[p.x + BW + 3, p.y], [p.x - BW - 3, p.y]] as Pt[]), ...[0, 60, -60].flatMap((k) => [[p.x + k, p.y + BH + 3], [p.x + k, p.y - BH - 3]] as Pt[])];
   // the cheapest first, so the first one that passes no box is the shortest

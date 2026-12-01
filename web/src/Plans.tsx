@@ -12,7 +12,7 @@ import { RunWithPicker } from "./Runs";
 import type { RunWith } from "./data";
 import { isWaiting } from "./Inbox";
 import { Md } from "./Markdown";
-import { PlanGraph } from "./PlanGraph";
+import { PlanGraphs } from "./PlanRadial";
 import { chosenLine } from "./planTree";
 import { Section } from "./Section";
 import { dt } from "./fmt";
@@ -342,7 +342,7 @@ export function PlanView({ plan, items, session, runs = [], onOpenItem }: {
       })()}
       {versions === null && <p className="muted">Loading</p>}
       {versions && view === "parts" && <PartsView plan={plan} versions={versions} items={items} runs={runs} onOpenItem={onOpenItem} />}
-      {versions && view === "graph" && <PlanGraph plan={plan} versions={versions} asked={asked} />}
+      {versions && view === "graph" && <PlanGraphs key={plan.id} plan={plan} versions={versions} items={items} />}
       {view === "list" && rounds.map((n) => {
         const v = versions?.find((x) => x.n === n);
         const qs = asked.filter((i) => (i.round ?? 0) === n);
