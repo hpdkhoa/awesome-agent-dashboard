@@ -270,7 +270,7 @@ td + td { padding-left: 0.75rem; }
 .hov:hover .pop { display: block; }
 .tree-wrap { overflow-x: auto; margin: 0.5rem 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 /* the Tree of runs (PlanGraph.tsx, plan 765e20f1 s6): a state's colour is the board's ([data-state], ui.css) */
-.rt-wrap { max-height: 75vh; overflow: auto; }
+.rt-wrap { display: flex; overflow: auto; touch-action: pan-x pan-y; } .rt-wrap > .rt { flex: none; margin: auto; } [data-zoom-now] { min-width: 3.5em; text-align: center; }
 .rt { display: block; font-family: var(--font, system-ui, sans-serif); max-width: none; }
 .rt-box { cursor: pointer; outline: none; } .rt-legend .rt-box { cursor: default; }
 .rt-shape { fill: var(--bg); stroke: var(--st); stroke-width: 3; } .rt-box.on .rt-shape { fill: var(--line); } .rt-box.goal .rt-shape { fill: var(--accent-bg); }

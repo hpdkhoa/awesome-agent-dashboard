@@ -419,6 +419,23 @@ export const useUsage = (days = 1) => {
 export const useWorkTypes = () => useCollection<WorkType>("workTypes");
 export const useMachines = () => useCollection<Machine>("machines");
 export const usePlans = () => useCollection<Plan>("plans", orderBy("updatedAt", "desc"), limit(PAGE));
+// The plan a link or a click names, read by its id: it may be behind Show more plans, or drop out of the newest ten while
+// it is open (the owner, 2026-12-01: "fix now"). undefined: not read yet; null: no bridge that answers has it.
+export function usePlan(id: string | null): Plan | null | undefined {
+  const [got, setGot] = useState<{ id: string; plan: Plan | null } | null>(null);
+  const active = useActive();
+  useEffect(() => {
+    if (!id || !active) return;
+    return onSnapshot(doc(db, "plans", id), (s) => setGot({ id, plan: (s.data() as Plan) ?? null }));
+  }, [id, active]);
+  return got && got.id === id ? got.plan : undefined;
+}
+// the plan the Plans tab shows: the one picked, never another one in its place; none picked, or hidden by the work type: the first
+export function planToShow(shown: Plan[], picked: string | null, read: Plan | null | undefined): Plan | "reading" | "missing" | undefined {
+  const p = shown.find((x) => x.id === picked);
+  if (p || !picked) return p ?? shown[0];
+  return read === undefined ? "reading" : read === null ? "missing" : shown[0];
+}
 // the plan page's own questions and runs, scoped to that plan (bounded by the plan, read only while it is open)
 export const usePlanInbox = (planId: string | undefined) => useScoped<InboxItem>("inbox", "planId", planId);
 export const usePlanRuns = (planId: string | undefined) => useScoped<Run>("commands", "planId", planId);

@@ -6,7 +6,7 @@ import { SettingsSide, SettingsView } from "./Settings";
 import { useSettings, type TabId } from "./prefs";
 import { signOut } from "firebase/auth";
 import { auth } from "./firebase";
-import { RECENT_DAYS, newestFirst, useInbox, useJobs, useLeft, useMachines, usePager, usePlanInbox, usePlanRuns, usePlans, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
+import { RECENT_DAYS, newestFirst, useInbox, useJobs, useLeft, useMachines, usePager, usePlanInbox, usePlan, usePlanRuns, usePlans, planToShow, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
 import { JobList, MessageBox, ModeSwitch, PlanFromSession, RunList, SearchBox, StartForm } from "./Runs";
 import { PlanBoard, PlanList, PlanView } from "./Plans";
 import { usePush, type PushState } from "./notify";
@@ -90,8 +90,9 @@ export function Dashboard() {
   useLeft(moreRuns, liveRuns, "commands");
   const jobs = useJobs();
   const runs = liveRuns ? newestFirst(dedupe([...liveRuns, ...moreRuns.rows]), "createdAt") : null;
-  const plans = livePlans ? newestFirst(dedupe([...livePlans, ...morePlans.rows]), "updatedAt") : null;
   const [pickedPlan, setPickedPlan] = useState<string | null>(opened.get("plan"));
+  const readPlan = usePlan(pickedPlan); // also one behind Show more plans
+  const plans = livePlans ? newestFirst(dedupe([...livePlans, ...(readPlan ? [readPlan] : []), ...morePlans.rows]), "updatedAt") : null;
   const [wt, setWt] = useState<string>("all");
   const [picked, setPicked] = useState<string | null>(null);
   // the tab this browser opens on and the tabs it shows (Settings tab, this browser only); a link still opens its own tab
@@ -161,7 +162,8 @@ export function Dashboard() {
   const waiting = (inbox ?? []).filter(waits).length;
   const item = shownItem(items.find((i) => i.id === pickedItem) ?? items.find(waits) ?? items[0], items);
   const shownPlans = (plans ?? []).filter((p) => wt === "all" || p.workType === wt);
-  const plan = shownPlans.find((p) => p.id === pickedPlan) ?? shownPlans[0];
+  const toShow = planToShow(shownPlans, pickedPlan, readPlan);
+  const plan = typeof toShow === "object" ? toShow : undefined;
   const planInbox = usePlanInbox(plan?.id);
   const planRuns = usePlanRuns(plan?.id);
   const openItem = (id: string) => (pickItem(id), setTab("inbox"));
@@ -359,7 +361,10 @@ export function Dashboard() {
                 runs={newestFirst(dedupe([...(runs ?? []), ...planRuns]), "createdAt")} onOpenItem={openItem} />
             </>
           ) : (
-            <p className="muted">No plans yet.</p>
+            <>
+              {shownPlans.length > 0 && <PlanBoard plans={shownPlans} items={inbox} onPick={setPickedPlan} />}
+              <p className="muted" data-plan-shown={String(toShow)}>{toShow === "reading" || !plans ? "Loading" : toShow === "missing" ? "This plan was not found on the bridges that answer." : "No plans yet."}</p>
+            </>
           )
         ) : tab === "inbox" ? (
           item ? (
