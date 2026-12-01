@@ -17,10 +17,11 @@ import { UsageCheck } from "./UsageCheck";
 import { Boxes } from "./Boxes";
 import { HealthPanel, HealthPill, useHealth } from "./Health";
 import { MoreMenu } from "./MoreMenu";
+import { pageAddress } from "./planName";
 
 // A tap on a push opens /?item=<inbox id>, /?run=<command id> or /?plan=<plan id> (bridge/agent_bridge/push.py).
 const opened = new URLSearchParams(window.location.search);
-if ([...opened].length) window.history.replaceState(null, "", "/");
+if ([...opened].length && !opened.get("plan")) window.history.replaceState(null, "", "/");
 
 const PUSH_LABEL: Record<PushState, string> = {
   unsupported: "No notifications in this browser",
@@ -164,6 +165,11 @@ export function Dashboard() {
   const shownPlans = (plans ?? []).filter((p) => wt === "all" || p.workType === wt);
   const toShow = planToShow(shownPlans, pickedPlan, readPlan);
   const plan = typeof toShow === "object" ? toShow : undefined;
+  // the address holds the open plan's link, so a reload opens the same plan (planName.ts)
+  const address = pageAddress(tab, plan, pickedPlan);
+  useEffect(() => {
+    if (window.location.pathname + window.location.search !== address) window.history.replaceState(null, "", address);
+  }, [address]);
   const planInbox = usePlanInbox(plan?.id);
   const planRuns = usePlanRuns(plan?.id);
   const openItem = (id: string) => (pickItem(id), setTab("inbox"));

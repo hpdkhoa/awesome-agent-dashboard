@@ -4,7 +4,8 @@ import { planFolder } from "./storeData";
 
 // The "..." button on every record the page stores in Firestore (the owner's words, 2026-11-03: "every item that store
 // in firestore will have a "..." button, inside it will have the first button is delete record from firestore").
-export function MoreMenu({ path, onDeleted }: { path: string; onDeleted?: () => void }) {
+// items: a record's own actions. Delete record stays the first button (the owner's words above).
+export function MoreMenu({ path, onDeleted, items = [] }: { path: string; onDeleted?: () => void; items?: { label: string; onClick: () => void }[] }) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<Linked[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -50,6 +51,7 @@ export function MoreMenu({ path, onDeleted }: { path: string; onDeleted?: () => 
       {open && (
         <span className="more-menu" role="menu">
           <button role="menuitem" className="bad" onClick={ask}>Delete record</button>
+          {items.map((x) => <button key={x.label} role="menuitem" onClick={() => (setOpen(false), x.onClick())}>{x.label}</button>)}
         </span>
       )}
       {error && !list && <span className="bad small"> {error}</span>}

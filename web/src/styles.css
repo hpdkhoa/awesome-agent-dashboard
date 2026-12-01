@@ -82,6 +82,8 @@ td { padding: 0.25rem 0; border-bottom: 1px solid var(--line); }
 .modal { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 0.875rem 1rem;
   width: min(560px, 100%); max-height: 80vh; overflow: auto; text-align: left; }
 .modal h3 { margin: 0 0 0.5rem; }
+.plan-name-input { width: 100%; box-sizing: border-box; }
+.plan-name { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; overflow-wrap: anywhere; }
 .del-list { padding-left: 1.125rem; margin: 0.375rem 0; overflow-wrap: anywhere; }
 .row-btns { display: flex; gap: 0.5rem; justify-content: flex-end; }
 button.danger { border-color: var(--bad); background: var(--danger-bg); color: var(--bad); }

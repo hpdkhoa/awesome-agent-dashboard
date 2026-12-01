@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CopyPlanLink, RenamePlan } from "./RenamePlan";
 import { useKept } from "./kept";
 import { chooseVersion, isClosed, reopenItem, setPlanStatus, sendApproveGenerated, sendGenerate, usePlanGenerated, sendPhaseOrder, sendPlanCheck, usePlanVersions, type InboxItem, type Plan, type PlanVersion, type Run, type Session } from "./data";
 import { approvals, approvedFiles, checkGenerate, compareBase, FORMATS, generateFolder, generatePrompt, relPath, versionFolderOf, kindName, lastOrder, ownKind, PICK, resumePrompt, type Base, type Format, type GenerateCheck, type Kind } from "./planCheck";
@@ -26,6 +27,7 @@ const when = (iso: string) => dt(iso);
 const roundName = (n: number) => (n === 0 ? "Questions before v1" : `Questions on v${n}`);
 
 export function PlanList({ plans, items, picked, onPick }: { plans: Plan[]; items: InboxItem[]; picked?: string; onPick: (id: string) => void }) {
+  const [renaming, setRenaming] = useState<string | null>(null);
   return (
     <ul className="list">
       {plans.map((p) => {
@@ -40,7 +42,8 @@ export function PlanList({ plans, items, picked, onPick }: { plans: Plan[]; item
                 {waiting > 0 && ` · ${waiting} waiting for you`}
               </div>
             </div>
-            <MoreMenu path={`plans/${p.id}`} />
+            <MoreMenu path={`plans/${p.id}`} items={[{ label: "Rename", onClick: () => setRenaming(p.id) }]} />
+            {renaming === p.id && <RenamePlan plan={p} onClose={() => setRenaming(null)} />}
           </li>
         );
       })}
@@ -298,6 +301,7 @@ export function PlanBoard({ plans, items, picked, onPick }: { plans: Plan[]; ite
 export function PlanView({ plan, items, session, runs = [], onOpenItem }: {
   plan: Plan; items: InboxItem[]; session?: Session; runs?: Run[]; onOpenItem: (id: string) => void;
 }) {
+  const [renaming, setRenaming] = useState(false);
   const versions = usePlanVersions(plan.id);
   // Settings tab, Phone: "Plan graph Off" draws no graph on a phone; plans open as the plan or the list there
   const [settings] = useSettings();
@@ -308,7 +312,12 @@ export function PlanView({ plan, items, session, runs = [], onOpenItem }: {
   const rounds = Array.from({ length: plan.current + 1 }, (_, n) => n);
   return (
     <article>
-      <h1>{plan.title}</h1>
+      <h1 className="plan-name">
+        {plan.title}
+        <button className="chip" onClick={() => setRenaming(true)}>Rename</button>
+        <CopyPlanLink id={plan.id} />
+      </h1>
+      {renaming && <RenamePlan plan={plan} onClose={() => setRenaming(false)} />}
       <p className="meta">
         Plan · v{plan.current} · {isClosed(plan) ? "closed" : "open"} · {plan.workType} · updated {when(plan.updatedAt)}
         <br />

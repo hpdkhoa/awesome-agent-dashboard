@@ -2,6 +2,8 @@ import json
 import sys
 import time
 
+import pytest
+
 from agent_bridge.inbox import approval_reply
 from agent_bridge.texts import Texts
 from agent_bridge.runs import APPROVAL_TOOL, Runs, folder_ok, message_command, start_command
@@ -430,6 +432,27 @@ def test_a_message_on_an_older_plan_brings_it_to_the_latest_format_first(tmp_pat
     assert text.endswith("resumed new-s") and ".plan_data/new/v1/tmp/" in text
     old = store.get("plans/old")
     assert old["status"] == "done" and old["upgradedTo"] == "new" and "plan new" in old["closeNote"]
+
+
+@pytest.mark.parametrize("old, new, title, first", [
+    ({"title": "My name", "firstTitle": "Old plan"}, {}, "My name", "New plan"),  # renamed: carried, the new first name kept
+    ({"title": "Old plan"}, {}, "New plan", None),  # never renamed: as before
+    ({"title": "Old plan", "firstTitle": "Old plan"}, {}, "New plan", None),  # renamed back
+    ({"title": "My name", "firstTitle": "Old plan"}, {"title": "Newer", "firstTitle": "New plan"}, "Newer", "New plan"),
+])
+def test_the_owners_name_goes_on_to_the_latest_format(tmp_path, monkeypatch, old, new, title, first):
+    store, runs, work = setup(tmp_path, monkeypatch)
+    base = {"machine": "PC", "cwd": str(work)}
+    store.put_many({"plans/old": {"id": "old", "sessionId": "old-s", "status": "open", "current": 5, **base, **old},
+                    "plans/new": {"id": "new", "title": "New plan", "kind": "parts", "sessionId": "new-s", "status": "open",
+                                  "current": 1, **base, **new},
+                    "commands/up": {"id": "up", "status": "done", "planId": "new"}})
+    get = store.get
+    store.get = lambda path: dict(get(path) or {}) or None  # as the real store: each read is a copy
+    go, _ = runs._upgrade_first({"id": "m1", "planId": "old", "upgradeId": "up"})
+    got = store.get("plans/new")
+    assert go and (got["title"], got.get("firstTitle")) == (title, first)
+    assert f"plan new ({title})" in store.get("plans/old")["closeNote"] and store.get("plans/old")["title"] == old["title"]
 
 
 def test_a_failed_upgrade_fails_the_message_with_its_reason(tmp_path, monkeypatch):

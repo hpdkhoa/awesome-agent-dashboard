@@ -1150,6 +1150,12 @@ class Runs:
             self.store.update(path, {"status": "failed", "endedAt": now_iso(), "error": redact(error, 800)})
             self._answer_back(c, {"status": "answered", "error": redact(error, 800)})
             return False, f"{c['id']}: refused, {error}"
+        # the owner's name for the plan goes on with it (the owner, 2026-12-01: "Carry my name."); a new plan the owner
+        # renamed already keeps that name
+        if plan.get("firstTitle") and plan.get("title") != plan["firstTitle"] and not new.get("firstTitle"):
+            name = {"title": plan["title"], "firstTitle": new.get("title", "")}
+            self.store.update(f"plans/{new['id']}", name)
+            new = {**new, **name}
         note = (plan.get("closeNote") or "").strip()
         link = f"Moved to the latest format: plan {new['id']} ({new.get('title', '')})."
         self.store.update(f"plans/{plan['id']}", {"status": "done", "upgradedTo": new["id"], "updatedAt": now_iso(),

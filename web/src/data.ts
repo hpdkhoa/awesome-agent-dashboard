@@ -131,6 +131,7 @@ export type Example =
 // inbox with planId and round.
 export type Plan = {
   id: string; title: string; sessionId: string; machine: string; cwd: string; workType: string;
+  firstTitle?: string; // the name the session gave, kept once the owner renames the plan (planName.ts)
   status: "open" | "done" | "closed"; current: number; createdAt: string; updatedAt: string; closeNote?: string; // "done": the old word for closed
   format?: number; // plan format number (bridge inbox.py PLAN_FORMAT); none: 1 with parts, else 0
   upgradedTo?: string; // the plan in the latest format this older plan moved to (bridge runs.py _upgrade_first)
@@ -530,6 +531,8 @@ export const reopenItem = (item: InboxItem, choice: string, text: string) =>
 // the plan stops ("make the close plan is just a status ... no blocking my action").
 export const setPlanStatus = (planId: string, status: "open" | "closed") =>
   updateDoc(doc(db, "plans", planId), { status, updatedAt: new Date().toISOString() });
+// Rename a plan: only the owner, on the page (planName.ts renameFields)
+export const renamePlan = (planId: string, fields: { title: string; firstTitle: string }) => updateDoc(doc(db, "plans", planId), fields);
 export const isClosed = (p: Pick<Plan, "status">) => p.status !== "open";
 export const chooseVersion = (planId: string, n: number) => updateDoc(doc(db, "plans", planId), { chosen: n });
 // only the runs going now; the rest behind Show more (usePager)

@@ -7,7 +7,7 @@ import { useKept } from "./kept";
 import { dt } from "./fmt";
 import { RunWithPicker } from "./Runs";
 import { sizeText } from "./PlanFolders";
-import { sendFork, useCommand, usePlanCopies, usePlanForks, type Plan, type PlanCopy, type PlanResult, type RunWith } from "./data";
+import { sendFork, useCommand, usePlan, usePlanCopies, usePlanForks, type Plan, type PlanCopy, type PlanResult, type RunWith } from "./data";
 
 export const GOAL_LIMIT = 4000;
 
@@ -58,6 +58,7 @@ export function ForkSection({ plan }: { plan: Plan }) {
   const forks = usePlanForks(plan);
   const copies = usePlanCopies(plan.forkOf ? plan.id : undefined);
   const f = plan.forkOf;
+  const parent = usePlan(f?.planId ?? null); // its name now; gone: the name it had at the fork
   const start = f && copies.find((c) => c.id === f.copyId);
   if (!f && !forks.length) return null;
   return (
@@ -67,7 +68,7 @@ export function ForkSection({ plan }: { plan: Plan }) {
           <li>Goal
             <ul><li data-fork-goal-text style={{ whiteSpace: "pre-wrap" }}>{f.goal}</li></ul>
           </li>
-          <li>Forked {dt(f.at)} from <a href={`/?plan=${f.planId}`}>{f.title}</a> v{f.version}, {f.stepId} run {f.run}; that plan is read, never changed</li>
+          <li>Forked {dt(f.at)} from <a href={`/?plan=${f.planId}`}>{parent?.title ?? f.title}</a> v{f.version}, {f.stepId} run {f.run}; that plan is read, never changed</li>
           {start && (
             <li data-fork-start={start.state}>
               {start.reported ? "Its own copies of the reported files" : "Its own starting files"}: {start.files} files, {sizeText(start.bytes ?? 0)}, {start.seconds} s{start.state === "removed" ? " · removed" : ""}
