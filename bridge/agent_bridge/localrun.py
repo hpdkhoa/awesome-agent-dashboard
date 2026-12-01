@@ -14,10 +14,12 @@ same stream-json lines `claude -p` writes (runs.STREAM), so the page's Live and 
 
 Terms (s1): the runner never reads or passes a Claude sign-in or token; it calls only the Ollama HTTP API.
 OLLAMA_URL in the bridge's .env (default http://127.0.0.1:11434) names the server, read again on every run.
+The same runner speaks to vLLM (s7) through vllmrun.py, when VLLM_URL names a server.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -327,6 +329,7 @@ class LocalRun:
     runs.py follows it and finishes it from the result line in the .out."""
 
     pid = 0
+    engine, server = "ollama", "Ollama"
 
     def __init__(self, cid: str, url: str, model: str, prompt: str, pieces: list[dict], out: Path, budgets: Budgets,
                  num_ctx: int = NUM_CTX, keep_alive: str = KEEP_ALIVE, opener=None):
@@ -344,34 +347,44 @@ class LocalRun:
     def kill(self) -> None:
         self.stopped.set()
 
+    def _events(self, ctx: int, pieces: list[dict]):
+        """The server's answer as events in Ollama's shape: {"message": {"content", "thinking"}, "done", counts}."""
+        body = {"model": self.model, "stream": True, "keep_alive": self.keep_alive,
+                "options": {"num_ctx": ctx, "num_predict": ANSWER_TOKENS},
+                "messages": messages_of(self.prompt, pieces)}
+        req = urllib.request.Request(self.url + "/api/chat", data=json.dumps(body).encode("utf-8"),
+                                     method="POST", headers={"Content-Type": "application/json"})
+        with self.opener(req, timeout=TIMEOUT) as resp:
+            for raw in resp:
+                try:
+                    yield json.loads(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
+                except ValueError:
+                    continue
+
     def _run(self) -> None:
         t0 = time.monotonic()
         text, first_ms, err, last, repeated, ctx, sent, counts = [], None, "", {}, "", None, [], 0
+        any_at = end_at = None  # the first and last token of any kind (thinking too), timed here for every server
         with open(self.out, "w", encoding="utf-8") as f:
-            _line(f, {"type": "system", "subtype": "init", "engine": "ollama", "model": self.model})
+            _line(f, {"type": "system", "subtype": "init", "engine": self.engine, "model": self.model})
             _line(f, {"type": "stream_event", "event": {"type": "message_start"}})
             try:
                 ctx, pieces, counted, counts = budget_fit(self.budgets, self.url, self.model, self.prompt, self.pieces,
                                                           self.num_ctx, self.keep_alive)
                 sent = [{"name": p["name"], "chars": p["chars"], "sent": p["sent"], "chunks": p["chunks"]} for p in pieces]
-                body = {"model": self.model, "stream": True, "keep_alive": self.keep_alive,
-                        "options": {"num_ctx": ctx, "num_predict": ANSWER_TOKENS},
-                        "messages": messages_of(self.prompt, pieces)}
-                req = urllib.request.Request(self.url + "/api/chat", data=json.dumps(body).encode("utf-8"),
-                                             method="POST", headers={"Content-Type": "application/json"})
-                with self.opener(req, timeout=TIMEOUT) as resp:
-                    for raw in resp:
+                with contextlib.closing(self._events(ctx, pieces)) as events:
+                    for ev in events:
                         if self.stopped.is_set():
                             err = "Stopped on the page."
                             break
-                        try:
-                            ev = json.loads(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
-                        except ValueError:
-                            continue
                         if ev.get("error"):
-                            err = f"Ollama said: {ev['error']}"
+                            err = f"{self.server} said: {ev['error']}"
                             break
-                        t = (ev.get("message") or {}).get("content") or ""
+                        msg = ev.get("message") or {}
+                        t = msg.get("content") or ""
+                        if t or msg.get("thinking"):
+                            end_at = time.monotonic()
+                            any_at = any_at or end_at
                         if t:
                             if first_ms is None:
                                 first_ms = round((time.monotonic() - t0) * 1000)
@@ -388,13 +401,14 @@ class LocalRun:
             except urllib.error.HTTPError as e:
                 try:
                     msg = json.loads(e.read().decode("utf-8", "replace")).get("error") or e.reason
+                    msg = (msg.get("message") or e.reason) if isinstance(msg, dict) else msg
                 except Exception:
                     msg = e.reason
-                err = f"Ollama said {e.code}: {msg}"
+                err = f"{self.server} said {e.code}: {msg}"
             except ValueError as e:  # the budget could not fit the context
                 err = f"Context too long for {self.model}: {e}"
             except Exception as e:  # no server, timeout
-                err = f"Ollama not reached at {self.url}: {e}"
+                err = f"{self.server} not reached at {self.url}: {e}"
             answer = "".join(text)
             if repeated:  # keep the block once, drop its repeats, and say so
                 m = REPEAT.search(answer[-2000:])
@@ -403,12 +417,15 @@ class LocalRun:
                 answer += "\n\n[stopped: the answer repeated itself]"
             answer = answer.strip()
             is_error = bool(err) or not answer
-            err = err or ("" if not is_error else "Ollama sent no text.")
+            err = err or ("" if not is_error else f"{self.server} sent no text.")
             ns = lambda k: last.get(k) or 0
             out_tokens, gen_ns = ns("eval_count"), ns("eval_duration")
             _line(f, {"type": "result", "subtype": "error" if is_error else "success", "is_error": is_error,
-                      "result": redact(err, 800) if is_error else answer, "engine": "ollama", "model": self.model,
+                      "result": redact(err, 800) if is_error else answer, "engine": self.engine, "model": self.model,
                       "duration_ms": round((time.monotonic() - t0) * 1000), "firstTokenMs": first_ms,
+                      "firstAnyMs": round((any_at - t0) * 1000) if any_at else None,
+                      "clientTokensPerSec": round((out_tokens - 1) / (end_at - any_at), 2)
+                      if any_at and out_tokens > 1 and end_at > any_at else None,
                       "loadMs": round(ns("load_duration") / 1e6) if last else None,
                       "promptTokens": ns("prompt_eval_count") if last else None,
                       "outputTokens": out_tokens if last else None,

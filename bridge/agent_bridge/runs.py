@@ -90,6 +90,7 @@ from .redact import redact
 from .results import root_run
 from .search import NO_KEY, SearchRun, settings as search_settings
 from .localrun import NO_SERVER, Budgets, LocalModels, LocalRun, gather, server_url, settings as local_settings
+from .vllmrun import NO_VLLM, VllmBudgets, VllmRun, list_vllm, vllm_url
 from .localtools import AgentRun, Approver, Guard, can_use_tools
 
 APPROVAL_TOOL = "mcp__agent-inbox__inbox_approve"
@@ -955,8 +956,9 @@ class Runs:
         a refused run sends nothing."""
         path, prompt = f"commands/{c['id']}", str(c.get("prompt") or "").strip()
         model, files, sid = str(c.get("model") or "").strip(), c.get("files") or [], str(c.get("sessionId") or "").strip()
-        url = server_url(self.env_path)
-        base = {"engine": "ollama", "model": model, "workType": "local"}
+        vllm = c.get("server") == "vllm"  # s7: the same runner on this machine's vLLM (VLLM_URL), prompt runs only
+        url = vllm_url(self.env_path) if vllm else server_url(self.env_path)
+        base = {"engine": "vllm" if vllm else "ollama", "model": model, "workType": "local"}
 
         def refuse(why: str) -> str:
             self.store.update(path, {"status": "failed", "endedAt": now_iso(), "error": why, **base})
@@ -966,10 +968,20 @@ class Runs:
             return refuse("Empty prompt.")
         if not isinstance(files, list):
             return refuse("files must be a list of paths.")
-        known = self.local_models.current(force=True)
-        if known["error"]:
-            return refuse(NO_SERVER.format(url=url))
-        names = [m["name"] for m in known["models"]]
+        if vllm:
+            if c.get("tools") is True:
+                return refuse("Agent runs work on Ollama only; vLLM takes prompt runs.")
+            try:
+                names = [m["name"] for m in list_vllm(url)] if url else None
+            except Exception:
+                names = None
+            if names is None:
+                return refuse(NO_VLLM.format(url=url or "VLLM_URL (not set)"))
+        else:
+            known = self.local_models.current(force=True)
+            if known["error"]:
+                return refuse(NO_SERVER.format(url=url))
+            names = [m["name"] for m in known["models"]]
         if model not in names:
             return refuse(f"{model or 'No model'} is not one of this machine's models: {', '.join(names) or 'none'}.")
         pieces, why = gather([str(f) for f in files], sid, self.roots, self.logs)
@@ -992,8 +1004,9 @@ class Runs:
                                            st["num_ctx"], st["keep_alive"], guard=Guard(list(self.roots)), approver=ask)
             return f"{c['id']}: agent run sent to {model}"
         self.store.update(path, {"status": "running", "startedAt": now_iso(), **base, "keepAlive": st["keep_alive"]})
-        self.procs[c["id"]] = LocalRun(c["id"], url, model, prompt, pieces, self.out_dir / f"{c['id']}.out", self.budgets,
-                                       st["num_ctx"], st["keep_alive"])
+        kind, budgets = (VllmRun, VllmBudgets(self.budgets.path)) if vllm else (LocalRun, self.budgets)
+        self.procs[c["id"]] = kind(c["id"], url, model, prompt, pieces, self.out_dir / f"{c['id']}.out", budgets,
+                                   st["num_ctx"], st["keep_alive"])
         return f"{c['id']}: local run sent to {model}"
 
     def _unknown(self, c: dict) -> str:
@@ -1837,7 +1850,7 @@ class Runs:
         if r.get("engine") == "gemini":  # s9: a search's first-token time and source links, from its result line
             fields.update({"firstTokenMs": r.get("firstTokenMs"), "totalMs": r.get("duration_ms"),
                            "sources": r.get("sources") or []})
-        if r.get("engine") == "ollama":  # s3: a local run's measured speed and token counts, from its result line
+        if r.get("engine") in ("ollama", "vllm"):  # s3, s7: a local run's measured speed and token counts, from its result line
             fields.update({k: r.get(k) for k in ("firstTokenMs", "loadMs", "promptTokens", "outputTokens", "tokensPerSec",
                                                  "stoppedOnRepeat", "numCtx", "context", "budgetCounts")})
             fields.update({k: r[k] for k in ("modelCalls", "toolCalls") if k in r})  # s3b: an agent run's tool calls
