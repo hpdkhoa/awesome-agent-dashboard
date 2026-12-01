@@ -1,6 +1,6 @@
 import json
 
-from agent_bridge.handoff import handoff_prompt, last_context, should_fresh
+from agent_bridge.handoff import handoff_prompt, last_call, last_context, should_fresh, should_fresh_idle
 
 
 def test_last_context_is_the_last_turns_input(tmp_path):
@@ -20,6 +20,23 @@ def test_should_fresh_rule():
     assert should_fresh("always", 10, 300000) and not should_fresh("never", 10 ** 7, 300000)
     assert should_fresh("auto", 300001, 300000) and not should_fresh("auto", 300000, 300000)
     assert not should_fresh("auto", 10 ** 7, 0)  # the rule is off
+
+
+def test_should_fresh_idle_rule():
+    # plan 5932c351 o8 (the owner, 2026-11-22): idle over 1 hour and context over 200k, both
+    now = 1_000_000.0
+    assert should_fresh_idle("auto", 200_001, now - 3601, now)
+    assert not should_fresh_idle("auto", 200_000, now - 3601, now)  # not over 200k
+    assert not should_fresh_idle("auto", 900_000, now - 3600, now)  # not over 1 hour
+    assert not should_fresh_idle("never", 900_000, now - 9999, now)
+    assert not should_fresh_idle("auto", 900_000, 0.0, now)  # a log with no time
+
+
+def test_last_call_gives_the_time_of_the_last_usage(tmp_path):
+    p = tmp_path / "s.jsonl"
+    p.write_text('{"type":"assistant","timestamp":"1970-01-01T00:01:40Z","message":{"usage":{"cache_read_input_tokens":7}}}\n'
+                 '{"type":"user","timestamp":"1970-01-01T09:00:00Z","message":{"content":"x"}}\n', encoding="utf-8")
+    assert last_call(p) == (7, 100.0) and last_call(tmp_path / "none.jsonl") == (0, 0.0)
 
 
 def test_handoff_prompt_holds_the_last_turns_the_plan_and_the_message():

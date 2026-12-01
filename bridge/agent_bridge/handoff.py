@@ -11,19 +11,22 @@ this PC), the plan it carries, and the owner's message. The old log stays; the n
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 from .redact import redact
 
 DEFAULT_FRESH_OVER = 300_000  # tokens of context; 0 turns the rule off
+IDLE_SECONDS = 3600  # the 1-hour prompt cache: a resume after it writes the whole context again
+IDLE_OVER = 200_000  # tokens of context
 HANDOFF_TURNS = 6
 HANDOFF_CHARS = 24_000
 TAIL_BYTES = 2 * 1024 * 1024
 CHOICES = ("auto", "always", "never")
 
 
-def last_context(path: Path) -> int:
-    """The context the next turn would send: input, cache read and cache write tokens of the log's last assistant
+def last_call(path: Path) -> tuple[int, float]:
+    """(context, epoch seconds of that message, 0.0 when the log gives no time). The context the next turn would send: input, cache read and cache write tokens of the log's last assistant
     message that carried usage (what the model was given on the last turn)."""
     try:
         size = path.stat().st_size
@@ -31,8 +34,8 @@ def last_context(path: Path) -> int:
             f.seek(max(0, size - TAIL_BYTES))
             data = f.read()
     except OSError:
-        return 0
-    best = 0
+        return 0, 0.0
+    best, at = 0, 0.0
     for raw in data.splitlines():
         try:
             d = json.loads(raw)
@@ -46,7 +49,16 @@ def last_context(path: Path) -> int:
         n = int(u.get("input_tokens") or 0) + int(u.get("cache_read_input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0)
         if n:
             best = n  # the last one wins
-    return best
+            try:
+                at = datetime.fromisoformat(str(d.get("timestamp") or "").replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                at = 0.0
+    return best, at
+
+
+def last_context(path: Path) -> int:
+    """The context of the log's last turn, in tokens (last_call)."""
+    return last_call(path)[0]
 
 
 def should_fresh(choice: str, context: int, over: int) -> bool:
@@ -56,6 +68,13 @@ def should_fresh(choice: str, context: int, over: int) -> bool:
     if choice == "never":
         return False
     return over > 0 and context > over
+
+
+def should_fresh_idle(choice: str, context: int, last_at: float, now: float) -> bool:
+    """Handoff on idle (plan 5932c351 o8; the owner, 2026-11-22: "Add step: handoff on idle", "but I want the session >
+    200k token will be cut"): a message that would resume a session idle over 1 hour whose context is over 200k tokens
+    starts a fresh one. "never" on the message resumes; a log with no time is never called idle."""
+    return choice != "never" and last_at > 0 and now - last_at > IDLE_SECONDS and context > IDLE_OVER
 
 
 def handoff_prompt(old_sid: str, old_log: str, turns: list[dict], message: str, plan_id: str = "", context: int = 0,
