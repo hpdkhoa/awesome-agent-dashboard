@@ -29,7 +29,12 @@ pub fn dir() -> PathBuf {
     let base = std::env::var_os("HOME")
         .map(|h| PathBuf::from(h).join("Library").join("Application Support"))
         .unwrap_or_else(std::env::temp_dir);
-    #[cfg(not(target_os = "macos"))]
+    // s14: Linux keeps it in ~/.local/share (no APPDATA there; the temp folder is emptied at a reboot)
+    #[cfg(target_os = "linux")]
+    let base = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     let d = base.join("agent-avatar").join("avatars");
     let _ = fs::create_dir_all(&d);

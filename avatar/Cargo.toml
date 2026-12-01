@@ -20,6 +20,10 @@ zip = { version = "2", default-features = false, features = ["deflate"] } # haya
 ureq = "3" # p15: the RATES box asks the dashboard Worker (rustls, blocking, small)
 whisper-rs = "0.16"
 
+# s14: on Linux the sign-in goes to the desktop's key store (Secret Service); without it keyring keeps it in memory only
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+
 [build-dependencies]
 tauri-build = "2.7.4"
 

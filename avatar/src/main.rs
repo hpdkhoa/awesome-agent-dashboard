@@ -466,7 +466,10 @@ fn main() {
     let last_save = Mutex::new(Instant::now() - Duration::from_secs(10));
     tauri::Builder::default()
         // one avatar only: a second start (sign-in task, a click on the exe) shows the one already running
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| toggle(app, Some(true))))
+        // (s14: on Linux the app's own id is not a valid D-Bus name, a part of it starts with a digit, so it gets this one)
+        .plugin(tauri_plugin_single_instance::Builder::new()
+            .callback(|app, _args, _cwd| toggle(app, Some(true)))
+            .dbus_id("co.hayaku.agent_avatar").build())
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::POSITION).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(hotkey::plugin())   // s5: the global key that opens node 3
