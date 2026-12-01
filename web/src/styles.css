@@ -270,9 +270,10 @@ td + td { padding-left: 0.75rem; }
 .hov:hover .pop { display: block; }
 .tree-wrap { overflow-x: auto; margin: 0.5rem 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 /* the Tree of runs (PlanGraph.tsx, plan 765e20f1 s6): a state's colour is the board's ([data-state], ui.css) */
-.rt-wrap { display: flex; overflow: auto; touch-action: pan-x pan-y; } .rt-wrap > .rt { flex: none; margin: auto; } [data-zoom-now] { min-width: 3.5em; text-align: center; }
+.rt-wrap { display: flex; overflow: auto; touch-action: pan-x pan-y; cursor: grab; user-select: none; -webkit-user-select: none; } .rt-wrap > .rt { flex: none; margin: auto; } [data-zoom-now] { min-width: 3.5em; text-align: center; }
 .rt { display: block; font-family: var(--font, system-ui, sans-serif); max-width: none; }
 .rt-box { cursor: pointer; outline: none; } .rt-legend .rt-box { cursor: default; }
+.rt-wrap.dragging, .rt-wrap.dragging * { cursor: grabbing; }
 .rt-shape { fill: var(--bg); stroke: var(--st); stroke-width: 3; } .rt-box.on .rt-shape { fill: var(--line); } .rt-box.goal .rt-shape { fill: var(--accent-bg); }
 .rt-shape.going { stroke-dasharray: 7 4; } .rt-shape.old { stroke-dasharray: 2 4; }
 .rt text { fill: var(--fg); text-anchor: middle; } .rt-1 { font-size: 16px; } .rt-2 { font-size: 14px; } .rt .rt-mark { fill: var(--muted); } .rt-box.on .rt-mark { fill: var(--fg); }

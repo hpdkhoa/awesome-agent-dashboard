@@ -95,7 +95,7 @@ export function Stats({ tree, lay, first = [] }: { tree: Pick<Tree, "nodes" | "m
   );
 }
 
-// The tree's zoom: buttons, Ctrl + wheel and two fingers; what is under the pointer stays under it
+// The tree's drag (the owner, 2026-12-01: "drag to view too") and its zoom: buttons, Ctrl + wheel and two fingers; what is under the pointer stays under it
 function useZoom(lay: Layout, first: 1 | "fit") {
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -110,7 +110,7 @@ function useZoom(lay: Layout, first: 1 | "fit") {
   const fit = fitZoom(lay.w, lay.h, box.w, box.h), z = zoom === "fit" ? fit : zoom;
   const now = useRef({ z, fit });
   now.current = { z, fit };
-  const touched = useRef(false); // you zoomed: new data does not move the view
+  const touched = useRef(false); // you zoomed or dragged: new data does not move the view
   const place = () => wrap!.querySelector("svg[data-tree]")!.getBoundingClientRect();
   const at = (x: number, y: number) => ({ x: (x - place().left) / now.current.z, y: (y - place().top) / now.current.z });
   // pt: the place in the tree that is to be at x, y on the screen
@@ -128,6 +128,7 @@ function useZoom(lay: Layout, first: 1 | "fit") {
     const wheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return; // a plain wheel scrolls
       e.preventDefault();
+      if (drag?.on) return;
       // one go of the wheel holds one place, also while the tree is too small to scroll
       if (!held || e.timeStamp - held.t > 600 || Math.hypot(e.clientX - held.x, e.clientY - held.y) > 3) held = { x: e.clientX, y: e.clientY, t: 0, pt: at(e.clientX, e.clientY) };
       held.t = e.timeStamp;
@@ -146,11 +147,39 @@ function useZoom(lay: Layout, first: 1 | "fit") {
       const f = read(e.touches);
       to((two.z * f.d) / two.d, f.x, f.y, two.pt);
     };
+    // the mouse drags the view, also from a box; a press that moves under 4 px is a click (a finger scrolls by itself)
+    let drag: { x: number; y: number; left: number; top: number; on: boolean } | null = null, dragged = false;
+    const pull = (e: PointerEvent) => {
+      if (!drag || e.pointerType !== "mouse") return;
+      if (!(e.buttons & 1)) return drop(); // let go outside the window
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.on && Math.hypot(dx, dy) < 4) return;
+      if (!drag.on) (drag.on = touched.current = true), wrap.classList.add("dragging");
+      wrap.scrollLeft = drag.left - dx;
+      wrap.scrollTop = drag.top - dy;
+    };
+    const drop = () => {
+      if (drag?.on) (dragged = true), setTimeout(() => (dragged = false)); // the click that ends a drag picks no box
+      drag = null;
+      wrap.classList.remove("dragging");
+      for (const t of ["pointerup", "pointercancel", "blur"]) window.removeEventListener(t, drop);
+      window.removeEventListener("pointermove", pull);
+    };
+    const press = (e: PointerEvent) => {
+      const r = wrap.getBoundingClientRect();
+      if (e.pointerType !== "mouse" || e.button !== 0 || e.clientX - r.left - wrap.clientLeft >= wrap.clientWidth || e.clientY - r.top - wrap.clientTop >= wrap.clientHeight) return; // not on a scroll bar
+      drag = { x: e.clientX, y: e.clientY, left: wrap.scrollLeft, top: wrap.scrollTop, on: false };
+      for (const t of ["pointerup", "pointercancel", "blur"]) window.addEventListener(t, drop);
+      window.addEventListener("pointermove", pull);
+    };
+    const click = (e: MouseEvent) => dragged && (e.stopPropagation(), e.preventDefault());
+    wrap.addEventListener("pointerdown", press);
+    wrap.addEventListener("click", click, true);
     wrap.addEventListener("wheel", wheel, { passive: false });
     wrap.addEventListener("touchstart", start, { passive: true });
     wrap.addEventListener("touchmove", move, { passive: false });
     wrap.addEventListener("touchend", start, { passive: true });
-    return () => (wrap.removeEventListener("wheel", wheel), wrap.removeEventListener("touchstart", start), wrap.removeEventListener("touchmove", move), wrap.removeEventListener("touchend", start));
+    return () => (drop(), wrap.removeEventListener("pointerdown", press), wrap.removeEventListener("click", click, true), wrap.removeEventListener("wheel", wheel), wrap.removeEventListener("touchstart", start), wrap.removeEventListener("touchmove", move), wrap.removeEventListener("touchend", start));
   }, [wrap]);
   const step = (dir: 1 | -1) => {
     const r = wrap!.getBoundingClientRect();
@@ -178,7 +207,7 @@ export function Drawing<N extends TreeNode>({ lay, nodes, start, picked, ready, 
         <button data-zoom="out" className="chip" aria-label="Zoom out" disabled={clampZoom(z * 0.99, fit) >= z} onClick={() => step(-1)}>−</button>
         <span data-zoom-now className="small" aria-live="polite">{Math.round(z * 100)}%</span>
         <button data-zoom="in" className="chip" aria-label="Zoom in" disabled={clampZoom(z * 1.01, fit) <= z} onClick={() => step(1)}>+</button>
-        <span className="muted small">Ctrl + wheel, or two fingers</span>
+        <span className="muted small">Drag to move. Zoom: Ctrl + wheel, or two fingers</span>
       </div>
       <div className="tree-wrap rt-wrap" ref={setWrap} style={{ height: `min(75vh, ${Math.ceil(lay.h) + 20}px)` }}>
         <svg className="rt" data-tree viewBox={`0 0 ${lay.w} ${lay.h}`} width={lay.w * z} height={lay.h * z} role="img" aria-label={label}>
