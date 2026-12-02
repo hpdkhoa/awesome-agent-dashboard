@@ -118,8 +118,20 @@ class Refused(Exception):
 class Guard:
     """The path wall: inside WORK_ROOTS, through links too, and no secret file."""
 
-    def __init__(self, roots: list[tuple[str, str]]):
-        self.roots = [r for _, r in roots if r]
+    def __init__(self, roots: list[tuple[str, str]], copy: dict | None = None):
+        """copy: the guard file of the run's folder copy (copies._guard_files: real, copy, live). A step run in a copy
+        (the owner, 2026-12-02: "local work on a copy too") reads anywhere in the walls but writes and runs only in its
+        copy, as copyguard.py holds a Claude step: a real folder is refused, a live file is free."""
+        self.roots = [r for _, r in roots if r] + ([copy["copy"]] if copy else [])
+        self.real = [os.path.realpath(x) for x in (copy or {}).get("real") or []]
+        self.live = {os.path.normcase(os.path.realpath(x)) for x in (copy or {}).get("live") or []}
+        self.copy = (copy or {}).get("copy") or ""
+
+    def writable(self, full: str, what: str = "path") -> str:
+        """A path a write or a run may touch: not inside a real folder of a run in a copy, unless a live file."""
+        if any(inside(full, r) for r in self.real) and os.path.normcase(full) not in self.live:
+            raise Refused(f"{what} {full} is in a real folder of the plan; this run works only in its copy {self.copy}")
+        return full
 
     def path(self, p, what: str = "path") -> str:
         p = str(p or "").strip()
@@ -145,9 +157,9 @@ class Guard:
             if x.startswith("~") or any(s.endswith("..") and s != ".." for s in re.split(r"[\\/]", x)):
                 raise Refused(f"{a}: outside WORK_ROOTS")
             for m in re.finditer(r"(?<![A-Za-z])[A-Za-z]:[\\/][^\"'<>|*?;,)]*", x):  # a full path inside a longer argument
-                self.path(m.group(0).rstrip(" ."), "an argument's path")
+                self.writable(self.path(m.group(0).rstrip(" ."), "an argument's path"), "an argument's path")
             if looks or os.path.lexists(full) or secret(x):
-                self.path(os.path.normpath(full), "an argument's path")
+                self.writable(self.path(os.path.normpath(full), "an argument's path"), "an argument's path")
 
 
 def list_folder(g: Guard, path: str = "") -> str:
@@ -201,7 +213,7 @@ def shown(call: dict) -> str:
 
 
 def check_write(g: Guard, path: str, content: str) -> dict:
-    full = g.path(path)
+    full = g.writable(g.path(path))
     if not isinstance(content, str):
         raise Refused("content must be text")
     if os.path.isdir(full):
@@ -229,7 +241,7 @@ def do_write(g: Guard, call: dict) -> str:
 
 
 def check_run(g: Guard, program: str, folder: str, args=None) -> dict:
-    cwd = g.path(folder, "folder")
+    cwd = g.writable(g.path(folder, "folder"), "folder")
     if not os.path.isdir(cwd):
         raise Refused(f"{folder}: no such folder")
     args = args or []

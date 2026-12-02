@@ -164,8 +164,11 @@ def test_links_streams_and_odd_names_do_not_leave_the_wall(tmp_path):
         import _winapi
 
         (tmp_path / "d").mkdir()
-        _winapi.CreateJunction(str(tmp_path / "d"), str(root / "j"))
-        bad.append(str(root / "j" / "x.txt"))
+        try:
+            _winapi.CreateJunction(str(tmp_path / "d"), str(root / "j"))
+            bad.append(str(root / "j" / "x.txt"))
+        except OSError:
+            pass  # a drive that makes no junction here (WinError 1392 on K:): there is none to walk out through
     for p in bad:
         with pytest.raises(lt.Refused):
             g.path(p)
@@ -322,3 +325,60 @@ def test_step_report_refuses_a_second_report_and_other_states():
     assert r.report({"state": "failed", "reply": "- could not"}) == "Saved step version 1 of S1 (failed)."
     with pytest.raises(lt.Refused, match="already reported failed"):
         r.report({"state": "failed", "reply": "- again"})
+
+
+from pathlib import Path  # noqa: E402
+
+from test_copies import tree, world  # noqa: E402,F401 (world: the fixture)
+
+
+def test_a_local_step_works_in_its_own_copy_and_never_writes_the_real_folder(world, monkeypatch):
+    """The owner, 2026-12-02: "local work on a copy too". Like a Claude step: its own folder copy, the copy note before
+    its words, writes and runs only in the copy (a real folder is refused with no question), the real folder byte equal."""
+    w = world
+    monkeypatch.delenv("OLLAMA_URL", raising=False)
+    (w.tmp / ".env").write_text("")
+    before = tree(w.code)
+    fake = Agent([])
+    monkeypatch.setattr(localrun.urllib.request, "urlopen", fake)
+    w.runs.env_path = w.tmp / ".env"
+    w.runs.local_models.opener = fake
+    w.store.put_many({"commands/L1": {"id": "L1", "action": "local", "machine": "PC", "status": "new", "planId": "p1",
+                                      "stepId": "S1", "model": "qwen3:4b-instruct", "tools": True, "files": [],
+                                      "prompt": "Work on step S1: one. Report it with step_update.", "createdAt": "2026-12-02T10"}})
+    copy_of = lambda: w.store.get("planCopies/p1_S1_L1")  # noqa: E731
+    real_file = str(w.code / "x.txt")
+    turns = iter(["real", "copy", "report", "say"])
+
+    def next_turn(req, timeout):
+        if req.full_url.endswith("/api/chat") and json.loads(req.data).get("stream"):
+            k = next(turns)
+            fake.turns = [call("write_file", path=real_file, content="no") if k == "real" else
+                          call("write_file", path=os.path.join(w.store.get("commands/L1")["cwd"], "x.txt"), content="yes") if k == "copy" else
+                          call("step_report", state="failed", reply="- wrote x.txt in the copy") if k == "report" else SAY]
+        return Agent.__call__(fake, req, timeout)
+
+    monkeypatch.setattr(localrun.urllib.request, "urlopen", next_turn)
+    w.runs.local_models.opener = next_turn
+    end = time.time() + 60
+    while time.time() < end:
+        w.runs.step()
+        p = w.runs.procs.get("L1")
+        if p is not None and hasattr(p, "approver"):
+            p.approver.poll = 0.02
+        for i in [d for k, d in list(w.store.docs.items()) if k.startswith("inbox/") and d["status"] == "open" and d.get("kind") == "approval"]:
+            w.store.update(f"inbox/{i['id']}", {"status": "answered", "answer": {"choice": "Allow", "text": "", "at": "x"}})
+        if w.store.get("commands/L1")["status"] not in ("new", "waiting", "running"):
+            break
+        time.sleep(0.05)
+    for t in w.runs.copies.ends:
+        t.join()
+    c, r = w.store.get("commands/L1"), copy_of()
+    assert c["status"] == "done", c
+    assert r["state"] == "ready" and c["copyId"] == r["id"] and c["cwd"] == r["cwd"]
+    assert [t["outcome"] for t in c["toolCalls"]] == ["refused", "allowed", "done"]
+    assert "real folder of the plan" in c["toolCalls"][0]["answer"]
+    assert Path(c["cwd"], "x.txt").read_text() == "yes" and tree(w.code) == before
+    first = fake.sent[0]["messages"][-1]["content"]
+    assert first.startswith("<run-copy>") and "Report it with step_report." in first and f"Work in {r['cwd']}." in first
+    assert w.store.get("planResults/p1_S1_L1")["state"] == "failed" and r["checks"][-1]["changed"] == []

@@ -947,7 +947,9 @@ class Runs:
 
         def refuse(why: str) -> str:
             self.store.update(path, {"status": "failed", "endedAt": now_iso(), "error": why, **base})
-            return f"{c['id']}: local run refused, {why}"
+            # a chain step refused before it starts ends like one that failed, so the chain goes on or stops
+            after = self.chains.after({**c, "status": "failed", "error": why}) if c.get("chain") else None
+            return f"{c['id']}: local run refused, {why}" + (f"; {after}" if after else "")
 
         if not prompt:
             return refuse("Empty prompt.")
@@ -968,7 +970,7 @@ class Runs:
             plan = self.store.get(f"plans/{c['planId']}") or {}
             if (plan.get("phase") or "explore") == "explore":
                 return refuse("the plan is in Explore: no step runs there")
-            prompt = prompt.replace(STEP_UPDATE, STEP_REPORT) + (f" The plan's folder: {plan['cwd']}." if plan.get("cwd") else "")
+            prompt = prompt.replace(STEP_UPDATE, STEP_REPORT)
         if c.get("tools") is True or step:  # s3b (stage 2): read, list, write, run; write and run ask Allow in the inbox
             try:
                 able = can_use_tools(url, model)
@@ -980,14 +982,33 @@ class Runs:
 
             cwd = next((r for _, r in self.roots if r), "")
             ask = Approver(Inbox(self.store, self.machine, self.roots, "", cwd, push=None), self.push, c["id"], model)
-            reporter = None
-            if step:  # step_report (the owner's pick, 2026-12-02: "5th tool: step_report"); the run's result opens now
-                reporter = StepReporter(Inbox(self.store, self.machine, self.roots, "", plan.get("cwd") or cwd, push=None), c)
+            reporter, copy, fields = None, None, {}
+            if step:
+                # its own folder copy, as a Claude step's (the owner, 2026-12-02: "local work on a copy too"; copies.py);
+                # a plan with no folders named works in its folder, as before
+                got, said = self.copies.prepare(c)
+                if got == "wait":
+                    if c.get("status") != "waiting" or c.get("waitReason") != "copy":
+                        self.store.update(path, {"status": "waiting", "waitReason": "copy", "waitingSince": now_iso(), **base})
+                    return said or None
+                if got == "fail":
+                    return refuse(said)
+                work = plan.get("cwd") or ""
+                if got == "ready":
+                    _, rec = self.copies.of_command(c)
+                    copy = json.loads(self.copies._file(rec["id"], "guard").read_text(encoding="utf-8"))
+                    work = said
+                    fields = {"cwd": said, "copyId": rec["id"], "copyPath": rec["path"]}
+                    c = {**c, **fields}
+                    prompt = self.copies.note(rec) + prompt
+                prompt += f" Work in {work}." if work else ""
+                # step_report (the owner's pick, 2026-12-02: "5th tool: step_report"); the run's result opens now
+                reporter = StepReporter(Inbox(self.store, self.machine, self.roots, "", work or cwd, push=None), c)
                 results.run_started(self.store, {**c, "startedAt": now_iso()}, self.machine,
                                     self.claims.next_run if self.claims is not None else None)
-            self.store.update(path, {"status": "running", "startedAt": now_iso(), **base, "keepAlive": st["keep_alive"]})
+            self.store.update(path, {"status": "running", "startedAt": now_iso(), **base, "keepAlive": st["keep_alive"], **fields})
             self.procs[c["id"]] = AgentRun(c["id"], url, model, prompt, pieces, self.out_dir / f"{c['id']}.out", self.budgets,
-                                           st["num_ctx"], st["keep_alive"], guard=Guard(list(self.roots)), approver=ask,
+                                           st["num_ctx"], st["keep_alive"], guard=Guard(list(self.roots), copy), approver=ask,
                                            step=reporter, max_turns=STEP_TURNS if step else MAX_TURNS)
             return f"{c['id']}: agent run sent to {model}"
         self.store.update(path, {"status": "running", "startedAt": now_iso(), **base, "keepAlive": st["keep_alive"]})

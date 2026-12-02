@@ -205,7 +205,7 @@ class Pulses:
                 t = now
             for o in r.open.values():
                 o.update(since=t, atLeast=True)
-        self._headlines(c, r, now, t if cold else now)
+        self._headlines(c, r, now, t if cold else now, cold)
         started = epoch(c.get("startedAt", "")) or now
         procs = self.moves(c.get("pid"), started + MCP_START)
         h = hashlib.sha1(r.digest.digest() + json.dumps(procs).encode()).hexdigest()[:8]
@@ -244,7 +244,7 @@ class Pulses:
             i.get("kind") == "approval" and i.get("status") == "open"
             for i in self.store.where("inbox", "sessionId", c["sessionId"]))
 
-    def _headlines(self, c: dict, r: OutReader, now: float, at: float) -> None:
+    def _headlines(self, c: dict, r: OutReader, now: float, at: float, cold: bool = False) -> None:
         for _, inp in r.headlines:
             try:
                 h = headline_of(inp, at)
@@ -252,8 +252,11 @@ class Pulses:
             except (ValueError, TypeError):
                 continue  # the tool itself refuses it and tells the session why
             old = (self.store.get(f"commands/{c['id']}") or {}).get("headline") or {}
-            if at < now and old.get("prints", [])[-1:] == [mark]:
-                continue  # taken before the bridge restarted: its own time stays
+            if cold and old.get("prints", [])[-1:] == [mark]:
+                # taken before the bridge restarted: its own time stays. Told by the restart itself, not by the .out's
+                # time being older than now: a .out written this second, or a test clock behind the wall clock, made a
+                # taken headline look new
+                continue
             h["prints"] = [*(old.get("prints") or []), mark][-KEEP_PRINTS:]
             self.store.update(f"commands/{c['id']}", {"headline": h})
             c["headline"] = h

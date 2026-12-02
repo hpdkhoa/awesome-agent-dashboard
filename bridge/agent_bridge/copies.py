@@ -382,11 +382,11 @@ class Copies:
         return str((self.store.get(f"plans/{rec['planId']}") or {}).get("cwd") or cwd) if rec else cwd
 
     def of_command(self, c: dict) -> tuple[str, dict | None]:
-        """("new", None): a Run step message on a plan with folders, its copy not made; ("have", the copy's record);
-        ("", None): no copy."""
+        """("new", None): a Run step (a message, or a local step run: the owner, 2026-12-02: "local work on a copy too")
+        on a plan with folders, its copy not made; ("have", the copy's record); ("", None): no copy."""
         from .endguard import is_step_run
 
-        if is_step_run(c) and c.get("action") == "message" and named(self.store.get(f"{FOLDERS}/{c['planId']}")):
+        if is_step_run(c) and named(self.store.get(f"{FOLDERS}/{c['planId']}")):
             rec = self.store.get(f"{COLL}/{results.result_id(c['planId'], str(c['stepId']), results.root_run(self.store, c['id']))}")
             return ("have", rec) if rec and rec.get("state") in ("ready", "removed") else ("new", None)
         rec = self.of_cwd(str(c.get("cwd") or ""))
