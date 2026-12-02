@@ -678,7 +678,9 @@ export const tickHarness = (planId: string, h: HarnessItem, ok: boolean, v: numb
 // so it can't send a step's done report.
 // Async (the owner's picks, 2026-11-16: "Marked steps run together, max N", "Heavy tick: runs alone"): together lets the
 // step run beside other ticked steps, each in its own fresh session; heavy makes it run alone. maxTogether: N (default 2).
-export type StepPick = RunWith & { runner?: "claude"; together?: boolean; heavy?: boolean; needs?: OwnNeeds };
+// runner local (the owner, 2026-12-02: "yes and implement it directly"): the step runs on local.model on local.machine,
+// as a local agent run that reports with step_report (bridge chain.local_command)
+export type StepPick = RunWith & { runner?: "claude" | "local"; local?: { machine: string; model: string }; together?: boolean; heavy?: boolean; needs?: OwnNeeds };
 // autoTick (C, the owner's pick 2026-11-25: "for c default is off"): the bridge ticks the check a session proposes.
 export type PlanPicks = { planId: string; steps: Record<string, StepPick>; maxTogether?: number; autoTick?: boolean };
 export const setAutoTick = (planId: string, on: boolean) =>
@@ -695,7 +697,7 @@ export function usePlanPicks(planId: string | undefined): PlanPicks | null {
   return p;
 }
 export const setStepPick = (planId: string, stepId: string, pick: StepPick) =>
-  setDoc(doc(db, "planPicks", planId), { planId, steps: { [stepId]: { ...pick, runner: "claude" } }, updatedAt: new Date().toISOString() }, { merge: true });
+  setDoc(doc(db, "planPicks", planId), { planId, steps: { [stepId]: { ...pick, runner: pick.runner ?? "claude" } }, updatedAt: new Date().toISOString() }, { merge: true });
 
 // Step check runner (step i8; the owner's picks 2026-11-12: "Session proposes, you edit + tick", "On done + a Run check
 // button", "Step turns failed, chain stops", "PowerShell, plan folder, 10 min"): one record per step (bridge stepcheck.py).
@@ -925,9 +927,14 @@ const sentence = (label: string, text?: string) => {
 };
 export const stepText = (step: Parts["steps"][number], harness = "", needs: string[] | null = null) =>
   `Work on step ${step.id}: ${step.title}.${sentence("The step", step.does)}${sentence("Its check", step.check)}${needsNote(needs)} Report it with step_update.${harness}`;
-export const runStep = (plan: Plan, step: Parts["steps"][number], harness = "", w?: RunWith, needs: string[] | null = null) => {
+export const runStep = (plan: Plan, step: Parts["steps"][number], harness = "", w?: StepPick, needs: string[] | null = null) => {
   const id = newId();
   const text = stepText(step, harness, needs);
+  if (w?.runner === "local" && w.local) // the same command as the bridge's chain.local_command
+    return setDoc(doc(db, "commands", id), {
+      id, action: "local", machine: w.local.machine, model: w.local.model, tools: true, prompt: text, ownerText: text, files: [],
+      planId: plan.id, stepId: step.id, status: "new", createdAt: new Date().toISOString(),
+    });
   return setDoc(doc(db, "commands", id), {
     id, action: "message", machine: plan.machine, sessionId: plan.sessionId, cwd: plan.cwd, prompt: text, ownerText: text,
     planId: plan.id, stepId: step.id, status: "new", createdAt: new Date().toISOString(), ...withRun(w),

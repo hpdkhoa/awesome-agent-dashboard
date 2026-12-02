@@ -263,3 +263,62 @@ def test_a_local_run_without_tools_is_as_before(go):
     start, _, _ = go
     c, _, fake, _ = start([SAY], tools=False)
     assert c["status"] == "done" and "tools" not in fake.sent[0] and "toolCalls" not in c
+
+
+def step_plan(store, root):
+    store.put_many({
+        "plans/p1": {"id": "p1", "title": "T", "machine": "PC", "sessionId": "s1", "cwd": str(root), "current": 1,
+                     "phase": "build", "kind": "parts"},
+        "planVersions/p1_v1": {"parts": {"steps": [{"id": "S1", "title": "write the note", "does": "", "check": ""}]}}})
+
+
+def test_a_local_step_reports_itself_with_step_report(go, monkeypatch):
+    """The owner's picks, 2026-12-02: "5th tool: step_report", "30 for step runs". The step's report goes to the run's own
+    result, as a Claude step's step_update does; done waits for its receipt (checking)."""
+    start, root, _ = go
+    real = Runs.step
+
+    def with_plan(self, cmds):
+        if not self.store.get("plans/p1"):
+            step_plan(self.store, root)
+        return real(self, cmds)
+
+    monkeypatch.setattr(Runs, "step", with_plan)
+    done = call("step_report", state="done", reply="- wrote the note", built=["n.md"],
+                numbers=[{"metric": "files", "before": "0", "after": "1", "how": "listed"}],
+                tests=[{"method": "read_file n.md", "result": "pass"}])
+    c, items, fake, out = start([done, SAY], planId="p1", stepId="S1",
+                                prompt="Work on step S1: write the note. Report it with step_update.")
+    assert c["status"] == "done" and [t["outcome"] for t in c["toolCalls"]] == ["done"] and "endGuard" not in c
+    assert "step_report" in {t["function"]["name"] for t in fake.sent[0]["tools"]}
+    first = fake.sent[0]["messages"]
+    assert "Report it with step_report." in first[-1]["content"] and str(root) in first[-1]["content"]
+    assert "call step_report once" in first[0]["content"]
+    tool = [m["content"] for m in fake.sent[-1]["messages"] if m["role"] == "tool"]
+    assert tool == ["Saved step version 1 of S1 (done)."]
+
+
+def test_a_local_step_with_no_report_is_flagged_and_gets_30_calls(go, monkeypatch):
+    start, root, _ = go
+    real = Runs.step
+
+    def with_plan(self, cmds):
+        if not self.store.get("plans/p1"):
+            step_plan(self.store, root)
+        return real(self, cmds)
+
+    monkeypatch.setattr(Runs, "step", with_plan)
+    c, _, fake, _ = start([SAY], planId="p1", stepId="S1", prompt="Work on step S1. Report it with step_update.")
+    assert c["status"] == "done" and c["endGuard"]["openStep"] == "S1"
+    assert lt.STEP_TURNS == 30 and lt.MAX_TURNS == 12
+
+
+def test_step_report_refuses_a_second_report_and_other_states():
+    store = FakeStore()
+    step_plan(store, "K:/w")
+    r = lt.StepReporter(Inbox(store, "PC", [], "", "K:/w"), {"id": "a1", "action": "local", "planId": "p1", "stepId": "S1"})
+    with pytest.raises(lt.Refused):
+        r.report({"state": "now", "reply": "x"})
+    assert r.report({"state": "failed", "reply": "- could not"}) == "Saved step version 1 of S1 (failed)."
+    with pytest.raises(lt.Refused, match="already reported failed"):
+        r.report({"state": "failed", "reply": "- again"})

@@ -32,8 +32,11 @@ def promises(text: str) -> list[str]:
 
 
 def is_step_run(c: dict) -> bool:
-    """A Run step message: on a plan step, not a plan kind (Ask, Change, Quote on a step carry a kind)."""
-    return c.get("action") == "message" and bool(c.get("planId")) and bool(c.get("stepId")) and not c.get("kind")
+    """A Run step message: on a plan step, not a plan kind (Ask, Change, Quote on a step carry a kind). A local step run
+    (action "local" on a step, the Runner pick of Per-step picks; the owner, 2026-12-02: "yes and implement it
+    directly") is one too: its result opens, its end guard and Stop work as for a Claude step."""
+    return (c.get("action") in ("message", "local") and bool(c.get("planId")) and bool(c.get("stepId"))
+            and not c.get("kind"))
 
 
 def reported(store, c: dict, ended: str) -> bool:

@@ -59,7 +59,7 @@ export function RunWithPicker({ value, onChange, compact = false, fresh = false 
 }
 
 // plan 1c08f4c2 s5: every machine's local models, as "machine / model" with the model's score (the gate task set, s6)
-const localChoices = (machines: Machine[]) =>
+export const localChoices = (machines: Machine[]) =>
   machines.flatMap((m) => (m.avatar?.localModels?.models ?? []).map((x) => ({ machine: m.name, model: x })));
 export const scoreText = (x: LocalModel) =>
   x.score ? `score ${x.score.pass}/${x.score.runs}${x.score.tokensPerSec != null ? `, ${x.score.tokensPerSec} tok/s` : ""}` : "no score yet";

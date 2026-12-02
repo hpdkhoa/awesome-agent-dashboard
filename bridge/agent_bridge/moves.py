@@ -107,7 +107,7 @@ def choose(store, pid: str, rid: str, kind: str, nxt: str = "") -> dict:
 def run_command(store, pid: str, sid: str, start: list[str], frm: dict, machine: str, move: dict | None, kind: str) -> dict:
     """The Run step message of a move: the step's own words, its picks, the results it starts from; in a fresh session with
     a handoff from the result's session, so the other branch's session goes on untouched."""
-    from .chain import harness_note, step_text
+    from .chain import harness_note, local_command, local_pick, step_text
 
     plan = store.get(f"plans/{pid}") or {}
     v = store.get(f"planVersions/{pid}_v{plan.get('current', 0)}") or {}
@@ -120,6 +120,10 @@ def run_command(store, pid: str, sid: str, start: list[str], frm: dict, machine:
     text += (f" This run starts from {said}" + (", chosen by the owner." if kind == "continue" else
              f", as {frm['stepId']} run {frm.get('run')} did; that run's work is not in it.")
              + " Work of other branches is not part of it.")
+    loc = local_pick(own)  # the step's Runner pick; a local one runs on its model (the owner, 2026-12-02)
+    if loc is not None:
+        return {**local_command(uuid.uuid4().hex[:20], loc, text, pid, sid), "fromResults": start,
+                **({"moveId": move["id"]} if move else {}), **({"side": True} if kind == "again" else {})}
     return {"id": uuid.uuid4().hex[:20], "action": "message", "machine": plan.get("machine") or machine,
             "sessionId": frm.get("sessionId") or plan.get("sessionId", ""), "cwd": plan.get("cwd", ""), "prompt": text,
             "ownerText": text, "planId": pid, "stepId": sid, "status": "new", "createdAt": now_iso(), "fromResults": start,
@@ -147,6 +151,9 @@ def act(store, c: dict, machine: str) -> str:
                 "next": r["stepId"], "shown": {}, "cleared": [], "backward": False, "runId": cmd["id"], "at": now_iso(), "by": "owner"}
         store.put_many({f"{COLL}/{move['id']}": move, f"commands/{cmd['id']}": {**cmd, "moveId": move["id"]}})
         return f"{r['stepId']} run {r.get('run')}: run again as {cmd['id']}"
+    if kind == "continue":  # a bad Runner pick refuses before the move is saved
+        from .chain import local_pick
+        local_pick(((store.get(f"planPicks/{pid}") or {}).get("steps") or {}).get(nxt) or {})
     move = choose(store, pid, rid, kind, nxt if kind == "continue" else "")
     if kind == "back":
         return f"went back to {r['stepId']} run {r.get('run')}; waiting for a run: {', '.join(move['cleared']) or 'none'}"

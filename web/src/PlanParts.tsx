@@ -4,10 +4,11 @@ import {
   PLAN_KINDS, runAllSteps, runStep, sendPlanMessage, updateBoard, setMaxTogether, setStepPick, stopChain, useHarness, usePlanChain, usePlanPicks, usePlanSteps,
   EFFORTS, exactEffort, exactModel, MODELS, useRunPrefs, type Fresh, type PlanPicks, type StepPick,
   checkTicked, runCheck, saveCheckCommand, setPlanRound, tickCheck, useClaims, usePlanRound, useStepChecks, type StepCheck,
-  setAutoTick, usePlanRevises, type PlanRevise,
+  setAutoTick, usePlanRevises, type PlanRevise, useMachines,
   type InboxItem, type Parts, type Plan, type PlanGenerated, type PlanKind, type PlanStep, type PlanVersion, type Run,
 } from "./data";
 import { isWaiting } from "./Inbox";
+import { localChoices } from "./Runs";
 import { boardGaps } from "./boardFormat";
 import { LocalImg, openFile, PcText } from "./FileView";
 import { askAbout, forPlan, QUOTE_EVENT, quotePart, quoteStep, takeQuote } from "./quote";
@@ -738,12 +739,13 @@ function KeptExample({ q, o, cwd }: { q: InboxItem; o: InboxItem["options"][numb
 // "which can provide me the feature of choosing what runner and model and effort for each step when run?"). One bar on
 // top: the step, Run step, Run all (the bridge runs the steps not done in order and stops on a fail, chain.py). Each
 // step's runner, model, effort and handoff live in the folded table below, saved per plan (planPicks); Run step and
-// Run all both use the step's own row. Runner: Claude only now (the owner's pick: "Claude only now, local later").
+// Run all both use the step's own row. Runner: Claude, or a machine's local model (the owner, 2026-12-02: "yes and
+// implement it directly"); a local step reports with step_report (picks "5th tool: step_report", "30 for step runs").
 type StepRow = Parts["steps"][number];
 const pickOf = (picks: PlanPicks | null, id: string, prefs: { model?: string; effort?: string } | null) => {
   const p = picks?.steps?.[id] ?? {};
   return { model: p.model || exactModel(prefs?.model), effort: p.effort || exactEffort(prefs?.effort), fresh: (p.fresh ?? "auto") as Fresh,
-    together: !!p.together, heavy: !!p.heavy, needs: p.needs ?? null };
+    together: !!p.together, heavy: !!p.heavy, needs: p.needs ?? null, runner: p.runner ?? "claude", local: p.local };
 };
 
 function StepBar({ plan, rows, steps, runs, harness, picks }: {
@@ -797,7 +799,7 @@ function StepBar({ plan, rows, steps, runs, harness, picks }: {
       <label className="small" title="On: the bridge ticks the check command each session proposes, so a done report runs it with no question. Off (default): you tick each one, or answer the inbox question">
         <input type="checkbox" checked={!!picks?.autoTick} onChange={(e) => setAutoTick(plan.id, e.target.checked).catch(fail)} /> Auto-tick checks
       </label>
-      {w && <span className="small muted">{id}: Claude · {w.model} · {w.effort} · handoff {w.fresh}</span>}
+      {w && <span className="small muted">{id}: {w.runner === "local" && w.local ? `local · ${w.local.machine} / ${w.local.model} · step_report` : `Claude · ${w.model} · ${w.effort} · handoff ${w.fresh}`}</span>}
       {chain && (
         <span className={"status " + (on ? "running" : chain.state === "done" ? "done" : "failed")}>
           {on ? `${chain.failing ? `a step failed${chain.held?.length ? `, held: ${chain.held.join(", ")}` : ""}; running` : "running"} ${Object.keys(chain.running ?? {}).join(", ") || chain.stepId || "…"}${chain.left ? ` · ${chain.left} left` : ""}` : chain.state === "done" ? `all done · ${chain.reason ?? ""}` : `stopped · ${chain.reason ?? ""}`}
@@ -867,6 +869,7 @@ function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks:
     setStepPick(plan.id, id, { ...pickOf(picks, id, prefs), ...change }).catch((e) => setError(String(e?.code ?? e)));
   const saved = rows.filter((r) => picks?.steps?.[r.id]).length;
   const needs = needsOf(rows, picks?.steps);
+  const locals = localChoices(useMachines() ?? []); // each machine's published Ollama models (as the Runs tab lists them)
   return (
     <Section id="plan.steps.picks" title="Per-step picks" extra={`runner, model, effort, handoff, together, heavy, needs · ${saved} of ${rows.length} set, the rest follow the Runs tab`} open={false}>
       <table className="picks">
@@ -878,27 +881,36 @@ function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks:
           {rows.map((r) => {
             const w = pickOf(picks, r.id, prefs);
             const own = !!picks?.steps?.[r.id];
+            const local = w.runner === "local" ? w.local : undefined; // model, effort and handoff are Claude's only
             return (
               <tr key={r.id} data-step={r.id}>
                 <td title={r.title}><b>{r.id}</b> <span className="small">{r.title.slice(0, 36)}</span>{own ? "" : <span className="small muted"> · Runs tab</span>}</td>
                 <td>
-                  <select value="claude" aria-label={`${r.id} runner`} onChange={() => undefined}>
+                  <select value={local ? `${local.machine}|${local.model}` : "claude"} aria-label={`${r.id} runner`}
+                    onChange={(e) => {
+                      const [machine, model] = e.target.value.split("|");
+                      set(r.id, e.target.value === "claude" ? { runner: "claude" } : { runner: "local", local: { machine, model } });
+                    }}>
                     <option value="claude">Claude</option>
-                    <option value="local" disabled>local model (needs agent stage)</option>
+                    {local && !locals.some((l) => l.machine === local.machine && l.model.name === local.model) &&
+                      <option value={`${local.machine}|${local.model}`}>{local.machine} / {local.model} (not published now)</option>}
+                    {locals.map((l) => <option key={`${l.machine}|${l.model.name}`} value={`${l.machine}|${l.model.name}`}>
+                      {l.machine} / {l.model.name}{l.model.params ? ` · ${l.model.params}` : ""}</option>)}
+                    {!locals.length && <option value="none" disabled>no local model published by a bridge</option>}
                   </select>
                 </td>
                 <td>
-                  <select value={w.model} aria-label={`${r.id} model`} onChange={(e) => set(r.id, { model: e.target.value })}>
+                  <select value={w.model} disabled={!!local} aria-label={`${r.id} model`} onChange={(e) => set(r.id, { model: e.target.value })}>
                     {MODELS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
                   </select>
                 </td>
                 <td>
-                  <select value={w.effort} aria-label={`${r.id} effort`} onChange={(e) => set(r.id, { effort: e.target.value })}>
+                  <select value={w.effort} disabled={!!local} aria-label={`${r.id} effort`} onChange={(e) => set(r.id, { effort: e.target.value })}>
                     {EFFORTS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
                   </select>
                 </td>
                 <td>
-                  <select value={w.fresh} aria-label={`${r.id} handoff`} onChange={(e) => set(r.id, { fresh: e.target.value as Fresh })}>
+                  <select value={w.fresh} disabled={!!local} aria-label={`${r.id} handoff`} onChange={(e) => set(r.id, { fresh: e.target.value as Fresh })}>
                     <option value="auto">auto</option>
                     <option value="always">fresh with a handoff</option>
                     <option value="never">resume as is</option>

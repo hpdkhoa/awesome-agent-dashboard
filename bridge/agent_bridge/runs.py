@@ -88,7 +88,7 @@ from .redact import redact
 from .results import root_run
 from .search import NO_KEY, SearchRun, settings as search_settings
 from .localrun import NO_SERVER, Budgets, LocalModels, LocalRun, gather, server_url, settings as local_settings
-from .localtools import AgentRun, Approver, Guard, can_use_tools
+from .localtools import MAX_TURNS, STEP_REPORT, STEP_TURNS, STEP_UPDATE, AgentRun, Approver, Guard, StepReporter, can_use_tools
 
 APPROVAL_TOOL = "mcp__agent-inbox__inbox_approve"
 STREAM = ["--output-format", "stream-json", "--verbose", "--include-partial-messages"]
@@ -963,7 +963,13 @@ class Runs:
         if why:
             return refuse(why)
         st = local_settings(self.env_path)
-        if c.get("tools") is True:  # s3b (stage 2): read, list, write, run; write and run ask Allow in the inbox
+        step = is_step_run(c)  # a plan step on a local model (Per-step picks Runner; the owner, 2026-12-02)
+        if step:
+            plan = self.store.get(f"plans/{c['planId']}") or {}
+            if (plan.get("phase") or "explore") == "explore":
+                return refuse("the plan is in Explore: no step runs there")
+            prompt = prompt.replace(STEP_UPDATE, STEP_REPORT) + (f" The plan's folder: {plan['cwd']}." if plan.get("cwd") else "")
+        if c.get("tools") is True or step:  # s3b (stage 2): read, list, write, run; write and run ask Allow in the inbox
             try:
                 able = can_use_tools(url, model)
             except Exception as e:
@@ -974,9 +980,15 @@ class Runs:
 
             cwd = next((r for _, r in self.roots if r), "")
             ask = Approver(Inbox(self.store, self.machine, self.roots, "", cwd, push=None), self.push, c["id"], model)
+            reporter = None
+            if step:  # step_report (the owner's pick, 2026-12-02: "5th tool: step_report"); the run's result opens now
+                reporter = StepReporter(Inbox(self.store, self.machine, self.roots, "", plan.get("cwd") or cwd, push=None), c)
+                results.run_started(self.store, {**c, "startedAt": now_iso()}, self.machine,
+                                    self.claims.next_run if self.claims is not None else None)
             self.store.update(path, {"status": "running", "startedAt": now_iso(), **base, "keepAlive": st["keep_alive"]})
             self.procs[c["id"]] = AgentRun(c["id"], url, model, prompt, pieces, self.out_dir / f"{c['id']}.out", self.budgets,
-                                           st["num_ctx"], st["keep_alive"], guard=Guard(list(self.roots)), approver=ask)
+                                           st["num_ctx"], st["keep_alive"], guard=Guard(list(self.roots)), approver=ask,
+                                           step=reporter, max_turns=STEP_TURNS if step else MAX_TURNS)
             return f"{c['id']}: agent run sent to {model}"
         self.store.update(path, {"status": "running", "startedAt": now_iso(), **base, "keepAlive": st["keep_alive"]})
         self.procs[c["id"]] = LocalRun(c["id"], url, model, prompt, pieces, self.out_dir / f"{c['id']}.out", self.budgets,

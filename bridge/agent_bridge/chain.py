@@ -72,6 +72,27 @@ def step_text(step: dict, harness: str = "", needs: list | None = None) -> str:
             f"{_sentence('Its check', step.get('check'))}{needs_note(needs)} Report it with step_update.{harness}")
 
 
+def local_pick(own: dict) -> dict | None:
+    """The step's local model pick ({machine, model}) when its Runner is local; None for Claude. Raises ValueError for a
+    runner that cannot build a step, or a local pick with no model."""
+    runner = own.get("runner") or "claude"
+    if runner == "claude":
+        return None
+    if runner != "local":
+        raise ValueError(f"runner {runner} can't build a step")
+    loc = own.get("local") or {}
+    if not loc.get("machine") or not loc.get("model"):
+        raise ValueError("runner local has no model picked")
+    return {"machine": str(loc["machine"]), "model": str(loc["model"])}
+
+
+def local_command(nid: str, loc: dict, text: str, pid: str, sid: str) -> dict:
+    """A plan step sent to a local model (the owner, 2026-12-02: "yes and implement it directly"): the local agent run
+    (runs._local, stage 2 tools) on the picked machine, which reports the step with step_report."""
+    return {"id": nid, "action": "local", "machine": loc["machine"], "model": loc["model"], "tools": True, "prompt": text,
+            "ownerText": text, "files": [], "planId": pid, "stepId": sid, "status": "new", "createdAt": now_iso()}
+
+
 class Chains:
     """Moves only on events, so it adds no store query to the bridge's loop: the page's Run all steps command, the end
     of a chain run, and the bridge's start (a chain left on goes on)."""
@@ -221,8 +242,10 @@ class Chains:
                 if len(live) >= n or (live and (heavy(sid) or any(heavy(s) for s in live))):
                     break
             own = rows.get(sid) or {}
-            if own.get("runner") not in (None, "", "claude"):
-                fails[sid] = f"step {sid}: runner {own['runner']} can't build a step yet (Claude only)"
+            try:
+                loc = local_pick(own)
+            except ValueError as e:
+                fails[sid] = f"step {sid}: {e}"
                 continue
             by_hand = self._going_run(pid, sid) if only is not None else ""
             if by_hand:  # its Run step, or a run an earlier Run selected left going: followed, never started twice
@@ -238,6 +261,14 @@ class Chains:
                 w.pop("fresh")
             nid = uuid.uuid4().hex[:20]
             text = step_text(st, note, needs[sid])
+            if loc is not None:  # no session: a local run is its own, so it holds a place like a side run
+                self.store.put_many({f"commands/{nid}": {**local_command(nid, loc, text, pid, sid), "chain": True}})
+                running[sid] = nid
+                live.append(sid)
+                sent.append(f"{sid} as {nid} ({loc['model']})")
+                if not side:
+                    break
+                continue
             self.store.put_many({f"commands/{nid}": {
                 "id": nid, "action": "message", "machine": plan.get("machine") or self.machine, "sessionId": plan.get("sessionId", ""),
                 "cwd": plan.get("cwd", ""), "prompt": text, "ownerText": text, "planId": pid, "stepId": sid,

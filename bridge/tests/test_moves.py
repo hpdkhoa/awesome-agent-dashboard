@@ -618,3 +618,21 @@ def test_a_join_gives_what_git_merge_gives(seed, two, tmp_path):
         n = os.path.basename(x["file"])
         strip = lambda t: [ln for ln in t.splitlines() if not ln.startswith(("<<<<<<<", "|||||||", "=======", ">>>>>>>"))]
         assert strip((d / n).read_text()) == strip((g / n).read_text())
+
+
+def test_a_step_picked_local_runs_on_its_local_model():
+    """Runner local (the owner, 2026-12-02: "yes and implement it directly"): Run again and Continue send the step to the
+    picked local model, starting from the same results; a pick with no model refuses before any move is saved."""
+    from test_inbox import FakeStore
+
+    store = FakeStore()
+    store.put_many({"plans/p1": {"id": "p1", "current": 1, "phase": "build", "machine": "PC", "sessionId": "s1", "cwd": "K:/w"},
+                    "planVersions/p1_v1": {"parts": {"steps": [{"id": "S1", "title": "one", "does": "d", "check": "c"}]}},
+                    "planPicks/p1": {"steps": {"S1": {"runner": "local", "local": {"machine": "LINUX", "model": "qwen3:14b"}}}}})
+    c = moves.run_command(store, "p1", "S1", ["p1_S0_x"], {"stepId": "S1", "run": 1, "sessionId": "s9"}, "PC", None, "again")
+    assert (c["action"], c["machine"], c["model"], c["tools"], c["stepId"], c["fromResults"], c["side"]) == (
+        "local", "LINUX", "qwen3:14b", True, "S1", ["p1_S0_x"], True)
+    assert "sessionId" not in c and c["prompt"].startswith("Work on step S1: one.")
+    store.put_many({"planPicks/p1": {"steps": {"S1": {"runner": "local", "local": {"machine": "LINUX"}}}}})
+    with pytest.raises(ValueError, match="no model picked"):
+        moves.run_command(store, "p1", "S1", [], {"stepId": "S1"}, "PC", None, "again")

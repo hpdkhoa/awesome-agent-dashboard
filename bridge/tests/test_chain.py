@@ -181,14 +181,33 @@ def test_each_step_runs_with_its_own_pick():
     assert run["stepId"] == "S3" and run["model"] == "opus" and "effort" not in run
 
 
-def test_a_non_claude_runner_stops_the_chain():
+def test_a_local_runner_sends_the_step_to_its_model():
+    """Runner local (the owner, 2026-12-02: "yes and implement it directly"; picks "5th tool: step_report"): the step goes
+    to the picked machine's local agent run, with the step's own words; it has no session and no Claude picks."""
     store, push = FakeStore(), Push()
     plan(store)
-    store.put_many({"planPicks/p1": {"planId": "p1", "steps": {"S1": {"runner": "local", "model": "qwen3:14b"}}}})
+    store.put_many({"planPicks/p1": {"planId": "p1", "steps": {
+        "S1": {"runner": "local", "local": {"machine": "LINUX", "model": "qwen3:14b"}, "model": "claude-opus-5-5"}}}})
     Chains(store, "PC", push).resume()
     c = store.get("planChains/p1")
-    assert c["state"] == "stopped" and "Claude only" in c["reason"] and not c.get("runId")
+    run = store.get(f"commands/{c['runId']}")
+    assert c["state"] == "on" and c["stepId"] == "S1"
+    assert (run["action"], run["machine"], run["model"], run["tools"], run["planId"], run["stepId"], run["chain"]) == (
+        "local", "LINUX", "qwen3:14b", True, "p1", "S1", True)
+    assert run["prompt"].startswith("Work on step S1: step 1.") and "sessionId" not in run and "effort" not in run
+    report(store, "S1", "done")
+    end(store, None, "done")
 
+
+def test_a_runner_that_cannot_build_a_step_stops_the_chain():
+    for pick, why in (({"runner": "vllm"}, "runner vllm can't build a step"),
+                      ({"runner": "local", "local": {"machine": "PC"}}, "runner local has no model picked")):
+        store, push = FakeStore(), Push()
+        plan(store)
+        store.put_many({"planPicks/p1": {"planId": "p1", "steps": {"S1": pick}}})
+        Chains(store, "PC", push).resume()
+        c = store.get("planChains/p1")
+        assert c["state"] == "stopped" and why in c["reason"] and not c.get("runId")
 
 
 def test_ticked_steps_run_together_up_to_max_then_in_order():

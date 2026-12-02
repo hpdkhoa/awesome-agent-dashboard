@@ -34,6 +34,7 @@ from .files import inside, secret
 from .redact import redact
 
 MAX_TURNS = 12  # model calls in one run
+STEP_TURNS = 30  # model calls in one plan step run (the owner's pick, 2026-12-02: "30 for step runs")
 MAX_SAME = 3  # the same call this many times in a row ends the run
 READ_CHARS = 4000  # what one tool answer gives the model; read_file goes on from start_line
 LIST_MAX = 200
@@ -66,6 +67,48 @@ TOOLS = [
           {"program": S, "args": {"type": "array", "items": S}, "folder": S}, ["program", "folder"]),
 ]
 ASKS = ("write_file", "run_command")
+
+# A local plan step reports itself (the owner's pick, 2026-12-02: "5th tool: step_report"): the same report a Claude step
+# gives with step_update (Inbox.step_update: done waits for its receipt; done needs numbers and tests). Only done and
+# failed: the step is "now" while the run works. No call: the run ends with no report, the end guard flags it and the
+# chain fails the step, as for a Claude step.
+ROW = {"type": "array", "items": {"type": "object"}}
+STEP_TOOL = _tool(
+    "step_report", "Report this plan step once, when its work ends: state done or failed, and your reply. On done give "
+    "at least one measured number {metric, before, after, how} and one test {method, result} you ran.",
+    {"state": {"type": "string", "enum": ["done", "failed"]}, "reply": S, "built": {"type": "array", "items": S},
+     "numbers": ROW, "tests": ROW, "not_done": ROW, "check_command": S}, ["state", "reply"])
+STEP_NOTE = (" This run works on one plan step. When the step is done, or cannot be done, call step_report once, then "
+             "answer in text.")
+STEP_UPDATE = "Report it with step_update."  # the step text's last line (chain.step_text, data.ts stepText)
+STEP_REPORT = "Report it with step_report."
+
+
+class StepReporter:
+    """step_report for a local step run: the run's own command stands for the session's running command, so the report
+    goes to the run's own result (results.for_report), as a Claude step's does."""
+
+    def __init__(self, inbox, command: dict):
+        self.inbox, self.plan_id, self.step_id = inbox, str(command["planId"]), str(command["stepId"])
+        cid = command["id"]
+        inbox.running_command = lambda: inbox.store.get(f"commands/{cid}") or command
+        self.reported = ""
+
+    def report(self, args: dict) -> str:
+        state = str(args.get("state") or "")
+        if state not in ("done", "failed"):
+            raise Refused("state is done or failed")
+        if self.reported:
+            raise Refused(f"the step is already reported {self.reported}")
+        rows = {k: [r for r in (args.get(k) or []) if isinstance(r, dict)] for k in ("numbers", "tests", "not_done")}
+        report = {"built": [str(x) for x in args.get("built") or []], **rows}
+        try:
+            n = self.inbox.step_update(self.plan_id, self.step_id, state, str(args.get("reply") or ""),
+                                       str(args.get("check_command") or ""), None, report)
+        except ValueError as e:
+            raise Refused(str(e)) from e
+        self.reported = state
+        return f"Saved step version {n} of {self.step_id} ({state})."
 
 
 class Refused(Exception):
@@ -291,8 +334,10 @@ class AgentRun(lr.LocalRun):
     """A local run whose model may call the four tools. Its .out has the same lines as a local run's, plus a tool_use
     block per call; the result line carries toolCalls (tool, what, outcome)."""
 
-    def __init__(self, *a, guard: Guard, approver: Approver, **k):
-        self.guard, self.approver, self.calls = guard, approver, []
+    def __init__(self, *a, guard: Guard, approver: Approver, step: StepReporter | None = None,
+                 max_turns: int = MAX_TURNS, **k):
+        self.guard, self.approver, self.calls, self.step, self.max_turns = guard, approver, [], step, max_turns
+        self.tools = [*TOOLS, STEP_TOOL] if step is not None else TOOLS
         super().__init__(*a, **k)
 
     def _do(self, name: str, args: dict) -> tuple[str, str]:
@@ -302,6 +347,8 @@ class AgentRun(lr.LocalRun):
                 return "done", list_folder(self.guard, args.get("path", ""))
             if name == "read_file":
                 return "done", read_file(self.guard, args.get("path", ""), args.get("start_line") or 1)
+            if name == "step_report" and self.step is not None:
+                return "done", self.step.report(args)
             if name not in ASKS:
                 raise Refused(f"no tool {name}")
             call = (check_write(self.guard, args.get("path", ""), args.get("content")) if name == "write_file"
@@ -317,7 +364,7 @@ class AgentRun(lr.LocalRun):
 
     def _chat(self, f, messages: list[dict], ctx: int, t0: float, first: list) -> tuple[str, list, dict, str, bool]:
         """One streamed model call: (text, tool calls, the done event, error, repeated)."""
-        body = {"model": self.model, "stream": True, "keep_alive": self.keep_alive, "messages": messages, "tools": TOOLS,
+        body = {"model": self.model, "stream": True, "keep_alive": self.keep_alive, "messages": messages, "tools": self.tools,
                 "options": {"num_ctx": ctx, "num_predict": lr.ANSWER_TOKENS}}
         req = urllib.request.Request(self.url + "/api/chat", data=json.dumps(body).encode("utf-8"), method="POST",
                                      headers={"Content-Type": "application/json"})
@@ -359,16 +406,16 @@ class AgentRun(lr.LocalRun):
                                                        self.num_ctx, self.keep_alive, RESERVE)
                 sent = [{"name": p["name"], "chars": p["chars"], "sent": p["sent"], "chunks": p["chunks"]} for p in pieces]
                 messages = lr.messages_of(self.prompt, pieces)
-                messages[0]["content"] += AGENT
+                messages[0]["content"] += AGENT + (STEP_NOTE if self.step is not None else "")
                 while True:
                     if self.stopped.is_set():
                         err = "Stopped on the page."
                         break
-                    if turns >= MAX_TURNS:
-                        err = f"Stopped after {MAX_TURNS} model calls with no answer."
+                    if turns >= self.max_turns:
+                        err = f"Stopped after {self.max_turns} model calls with no answer."
                         break
                     if turns:  # the window: the model counts; the oldest tool answers go first
-                        while (n := self.budgets.count(self.url, self.model, messages, ctx, self.keep_alive, TOOLS)) > ctx - lr.ANSWER_TOKENS:
+                        while (n := self.budgets.count(self.url, self.model, messages, ctx, self.keep_alive, self.tools)) > ctx - lr.ANSWER_TOKENS:
                             old = next((m for m in messages if m["role"] == "tool" and m["content"] != "[left out to fit]"), None)
                             if old is None:
                                 raise ValueError(f"{n} tokens, over {ctx - lr.ANSWER_TOKENS}")
@@ -401,7 +448,7 @@ class AgentRun(lr.LocalRun):
                             err = f"Stopped: the model asked for the same {name} call {MAX_SAME} times."
                             break
                         outcome, result = ("refused", "stopped") if self.stopped.is_set() else self._do(name, args)
-                        what = str(args.get("path") or " ".join([str(args.get("program") or ""), *map(str, args.get("args") or [])])).strip()
+                        what = str(args.get("path") or args.get("state") or " ".join([str(args.get("program") or ""), *map(str, args.get("args") or [])])).strip()
                         self.calls.append({"tool": name, "what": redact(what, 200), "outcome": outcome,
                                            "answer": redact(result, 300)})
                         messages.append({"role": "tool", "tool_name": name, "content": result})
