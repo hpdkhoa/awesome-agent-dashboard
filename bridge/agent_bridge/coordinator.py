@@ -40,6 +40,25 @@ def route_of(route: str) -> str:
     return r
 
 
+def turn_cards(inbox) -> list[str]:
+    """The open result cards of the dashboard run working now (the owner, 2026-12-02: "có làm luôn cách đã đề xuất"):
+    the cards this session posted or edited during this turn, then, in a step's run, that run's own card. Newest first;
+    cards the owner already judged (a verdict) are left out."""
+    c = inbox.running_command() or {}
+    if not c:
+        return []
+    mine = [i for i in inbox.store.where("inbox", "sessionId", inbox.session_id)
+            if i.get("kind") == "result" and not i.get("verdict")
+            and (i.get("editedAt") or i.get("createdAt") or "") >= str(c.get("startedAt") or "~")]
+    if not mine and c.get("stepId") and c.get("planId"):
+        from . import results
+        rid = results.current(inbox.store, c["planId"], c["stepId"], inbox.session_id, c).get("id")
+        mine = [i for i in inbox.store.where("inbox", "planId", c["planId"])
+                if rid and i.get("kind") == "result" and i.get("resultId") == rid and not i.get("verdict")][-1:]
+    mine.sort(key=lambda i: i.get("editedAt") or i.get("createdAt") or "", reverse=True)
+    return [i["id"] for i in mine]
+
+
 def ask(inbox, question: str, title: str = "", options: list[dict] | None = None, recommended: int | None = None,
         context: str = "", more_questions: list[dict] | None = None, route: str = "",
         files: list[str] | None = None, review: str = "") -> tuple[str, list[str]]:
@@ -65,6 +84,14 @@ def ask(inbox, question: str, title: str = "", options: list[dict] | None = None
         if len(parents) > 1:
             raise ValueError("The owner answered several reviews: name the one this question belongs to with review= ("
                              + ", ".join(parents) + '), or review="none" for a separate question.')
+        if not parents:
+            # the owner, 2026-12-02: "có làm luôn cách đã đề xuất" (a question asked in a step's run, or in a turn
+            # that posted a card, sits inside that card, not as its own message; review="none" keeps it apart)
+            parents = turn_cards(inbox)
+            if len(parents) > 1:
+                raise ValueError("This run has several open result cards: name the one this question belongs to "
+                                 "with review= (" + ", ".join(parents) + '), or review="none" for a separate '
+                                 "question.")
         review = parents[0] if parents else ""
     if review and review != "none":
         # listed inside the review card (the owner, 2026-11-28): only a result this session can see

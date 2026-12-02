@@ -268,3 +268,50 @@ def test_the_loop_settles_a_cancel_at_once_and_only_once():
     assert len(settle_cancels(store, "PC", rows)) == 2 and settle_cancels(store, "PC", rows) == []  # stale rows: once
     assert store.get(f"inbox/{rid}")["verdict"] == "failed" and len(store.where("commands", "action", "step_gate")) == 1
     assert store.get(f"inbox/{other}")["status"] == "answered" and runs(store) == []
+
+
+def run_now(store, sid="s1", started="2026-11-29T00:00:00+00:00", **step):
+    store.put_many({"commands/c1": {"id": "c1", "action": "message", "status": "running", "sessionId": sid,
+                                    "startedAt": started, **step}})
+
+
+def test_a_question_in_the_turn_that_posted_a_card_sits_inside_it():
+    # the owner, 2026-12-02: "có làm luôn cách đã đề xuất" (s107: a step failed card, then its question apart)
+    store = FakeStore()
+    ib = make(store)
+    run_now(store)
+    rid, _ = ib.result("Step failed: s107", "1/3")
+    _, (q,) = co.ask(ib, "Q?", "s107: 1/3", OPTS, 0, route="scope")
+    assert store.get(f"inbox/{q}")["reviewId"] == rid
+    _, (own,) = co.ask(ib, "Q?", "Apart", OPTS, 0, route="scope", review="none")
+    assert "reviewId" not in store.get(f"inbox/{own}")
+    store.update(f"inbox/{rid}", {"verdict": "done", "status": "closed"})
+    _, (late,) = co.ask(ib, "Q?", "After the verdict", OPTS, 0, route="scope")
+    assert "reviewId" not in store.get(f"inbox/{late}")
+
+
+def test_a_later_turn_of_a_step_run_finds_its_own_card():
+    import test_revise_gate as g
+    store, ib, pid = g.make()
+    run_now(store, planId=pid, stepId="s1")
+    ib.step_update(pid, "s1", "now", "working")
+    rid, _ = ib.result("part", "half of it", plan_id=pid, step_id="s1")
+    store.update("commands/c1", {"startedAt": "2999-01-01T00:00:00+00:00"})  # a later turn of the same run
+    shown = [{**o, "example": {"type": "text", "draft": "d"}} for o in OPTS]
+    _, (q,) = co.ask(ib, "Q?", "Which", shown, 0, route="scope")
+    assert store.get(f"inbox/{q}")["reviewId"] == rid
+
+
+def test_two_cards_in_one_turn_need_a_name_and_no_run_leaves_it_alone():
+    store = FakeStore()
+    ib = make(store)
+    a, _ = ib.result("a", "x", new=True)
+    _, (q,) = co.ask(ib, "Q?", "No run", OPTS, 0, route="scope")
+    assert "reviewId" not in store.get(f"inbox/{q}")
+    run_now(store)
+    b, _ = ib.result("b", "x", new=True)
+    c, _ = ib.result("c", "x", new=True)
+    with pytest.raises(ValueError, match="several open result cards"):
+        co.ask(ib, "Q?", "Which", OPTS, 0, route="scope")
+    _, (q2,) = co.ask(ib, "Q?", "Named", OPTS, 0, route="scope", review=c)
+    assert store.get(f"inbox/{q2}")["reviewId"] == c

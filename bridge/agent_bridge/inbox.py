@@ -2022,7 +2022,9 @@ def server(slog=None):
         the review/report if it is belong to this review, not like current 2 messages and send two times when I
         answered each"). Ask on a review only for what that result needs; never repeat the question in its report.
         Left out after the owner answered a review: the question joins that review (its parent) by itself; after answers
-        on several reviews, name the one. review="none": a separate question, its own inbox message.
+        on several reviews, name the one. Left out with no parent: it joins the open card this run posted (this turn,
+        or the step run's own card; the owner, 2026-12-02), several such cards: name the one. review="none": a
+        separate question, its own inbox message.
         """
         from . import coordinator as co
         try:
