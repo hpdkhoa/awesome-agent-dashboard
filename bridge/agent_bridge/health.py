@@ -98,8 +98,16 @@ class Health:
             "newCode": bool(repo and self.commit and repo != self.commit), "lastSync": self.last_sync,
             "runsGoing": going, "errors": log_errors(self.data / "bridge.log", now),
             "lastRestart": last_restart(self.data / "restarts.log"), "at": _iso(now),
-            "resources": self.resources(),
+            "resources": self.resources(), "temps": self.temps(),
         }
+
+    def temps(self) -> dict:
+        """Every temperature the box gives (temps.py); shown only, never a limit."""
+        from .temps import read
+        try:
+            return read()
+        except Exception as e:
+            return {"sensors": [], "missing": [], "error": str(e)[:200]}
 
     def resources(self) -> dict:
         """F10: free disk (each work folder's drive, the data folder, the user folder), RAM and GPU, with the limits
