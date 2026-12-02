@@ -724,3 +724,22 @@ export function JobList({ jobs }: { jobs: Job[] }) {
     </Section>
   );
 }
+
+// Box chips on the Runs tab (the owner, 2026-12-02: "the dashboard need to have a way to check or filter which box is
+// running"; picked "Box chips + count"): All plus one chip per box (registered bridges, machines and the boxes runs name),
+// each with its running count; a tap shows only that box's runs.
+export function BoxChips({ boxes, runs, picked, onPick }: { boxes: string[]; runs: Run[]; picked: string; onPick: (b: string) => void }) {
+  const names = [...new Set([...boxes, ...runs.map((r) => r.machine).filter(Boolean)])].sort();
+  const going = (b?: string) => runs.filter((r) => LIVE.has(r.status) && (!b || r.machine === b)).length;
+  return (
+    <div className="chips" data-box-chips>
+      <button className={"chip" + (picked ? "" : " on")} onClick={() => onPick("")} title="Every box">All · {going()} running</button>
+      {names.map((b) => (
+        <button key={b} className={"chip" + (picked === b ? " on" : "")} onClick={() => onPick(picked === b ? "" : b)}
+          title={`Only the runs of ${b}; ${going(b)} running now`}>
+          {b} · {going(b)}
+        </button>
+      ))}
+    </div>
+  );
+}

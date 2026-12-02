@@ -7,7 +7,7 @@ import { useSettings, type TabId } from "./prefs";
 import { signOut } from "firebase/auth";
 import { auth } from "./firebase";
 import { RECENT_DAYS, isRead, newestFirst, useInbox, useJobs, useLeft, useMachines, usePager, usePlanInbox, usePlan, usePlanRuns, usePlans, planToShow, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
-import { JobList, MessageBox, ModeSwitch, PlanFromSession, RunList, SearchBox, StartForm } from "./Runs";
+import { BoxChips, JobList, MessageBox, ModeSwitch, PlanFromSession, RunList, SearchBox, StartForm } from "./Runs";
 import { PlanBoard, PlanList, PlanView } from "./Plans";
 import { usePush, type PushState } from "./notify";
 import { FileViewer, PcText } from "./FileView";
@@ -147,6 +147,9 @@ export function Dashboard() {
   const pickItem = (id: string) => (setPickedItem(id), setPhoneOpen(true), window.scrollTo(0, 0));
   const [push, turnOnPush] = usePush();
   const bridges = useBridges();
+  // Runs tab box filter (the owner, 2026-12-02, "Box chips + count"); "" is every box
+  const [runBox, setRunBox] = useState("");
+  const onBox = (r: Run) => !runBox || r.machine === runBox;
   const bridgeSum = summary(bridges.list ?? [], bridges.states);
   // Money data loads only while the Money or Rates tab is open.
   const entries = useEntries(tab === "money");
@@ -360,9 +363,11 @@ export function Dashboard() {
           <>
             <SearchBox machines={machines ?? []} runs={runs ?? []} />
             <ModeSwitch />
-            <RunList runs={liveRuns ?? []} title="Runs going now" />
+            <BoxChips boxes={[...(bridges.list ?? []).map((b) => b.name), ...(machines ?? []).map((m) => m.name)]}
+              runs={dedupeRuns([...(liveRuns ?? []), ...moreRuns.rows])} picked={runBox} onPick={setRunBox} />
+            <RunList runs={(liveRuns ?? []).filter(onBox)} title={runBox ? `Runs going now on ${runBox}` : "Runs going now"} />
             <JobList jobs={jobs ?? []} />
-            {moreRuns.rows.length > 0 && <RunList runs={moreRuns.rows.filter((r) => !(liveRuns ?? []).some((x) => x.id === r.id))} title="Older runs" />}
+            {moreRuns.rows.length > 0 && <RunList runs={moreRuns.rows.filter((r) => onBox(r) && !(liveRuns ?? []).some((x) => x.id === r.id))} title={runBox ? `Older runs on ${runBox}` : "Older runs"} />}
             <ul className="list"><MoreRow pager={moreRuns} what="runs" /></ul>
           </>
         ) : tab === "plans" ? (
@@ -484,3 +489,4 @@ function SessionView({ s, runs }: { s: Session; runs: Run[] }) {
   );
 }
 
+const dedupeRuns = (rs: Run[]) => [...new Map(rs.map((r) => [r.id, r] as const)).values()];
