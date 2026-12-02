@@ -46,6 +46,7 @@ import { gloss, SrcLine, type SrcCtx } from "./SourceChip";
 import { CoverageBar } from "./Coverage";
 import { Chunks, GlanceTest, RulesBox } from "./BoardRules";
 import { saveBoardSeen, useBoardSeen } from "./data";
+import { liveResult, onceEach, runningNow } from "./cardLive";
 
 // A plan with six parts (plan from a session; the owner's words, 2026-11-03, in cc/dashboard/SESSION_PLAN.md).
 // Plan versions change only with the plan's data; each step shows its own versions, the last reply like a message.
@@ -263,11 +264,12 @@ function UpdateBoardBar({ plan, gaps }: { plan: Plan; gaps: string[] }) {
   );
 }
 
-export function ReportBoard({ plan, v, steps, evidence, asked, results, copies, onOpenItem, stale }: {
-  plan: Plan; v: PlanVersion; steps: PlanStep[]; evidence: StepEvidence[]; asked: InboxItem[]; results: PlanResult[]; copies: PlanCopy[]; onOpenItem: (id: string) => void; stale?: string;
+export function ReportBoard({ plan, v, steps, evidence, asked, results, copies, runs = [], onOpenItem, stale }: {
+  plan: Plan; v: PlanVersion; steps: PlanStep[]; evidence: StepEvidence[]; asked: InboxItem[]; results: PlanResult[]; copies: PlanCopy[]; runs?: Run[]; onOpenItem: (id: string) => void; stale?: string;
 }) {
   const b = v.parts?.board;
-  const rows = v.parts?.steps ?? [];
+  const rows = onceEach(v.parts?.steps ?? []); // each step once (cardLive.ts)
+  const running = runningNow(runs, plan.id);
   const feats = (b?.product ?? []).map((f) => ({ ...f, ...featureOf(f.steps, steps) }));
   const count = (s: FeatureState) => feats.filter((f) => f.state === s).length;
   const order: FeatureState[] = ["built", "open", "doing", "failed", "next"];
@@ -317,12 +319,8 @@ export function ReportBoard({ plan, v, steps, evidence, asked, results, copies, 
   // number with meaningless": Result = Done (what was done, in words, from the card) + Missed (the card's words, else
   // the step report's open items); the numbers stay behind the step chip
   const openOf = (id: string) => { const l = lastOf(steps.find((x) => x.stepId === id)); return l ? openItems(l.reply, l.report).map((t) => t.split(" → ")[0]) : []; };
-  const resultOf = (id: string, c?: { done?: string; missed?: string }) => {
-    const sv = steps.find((x) => x.stepId === id);
-    const done = c?.done || (!sv || sv.state === "next" ? "nothing yet" : "not written yet");
-    const missed = c?.missed || openOf(id).join(" · ") || "nothing";
-    return { done, missed };
-  };
+  // the card's text while it is as new as the step; a step done or failed after the card shows its own report (cardLive.ts)
+  const resultOf = (id: string, c?: { done?: string; missed?: string }) => liveResult(c, steps.find((x) => x.stepId === id), v.createdAt);
   const cards = rows.map((st) => { const c = cardOf(st.id); return { st, c, state: CARD_STATE[stOf(st.id)] ?? "next", result: resultOf(st.id, c) }; });
   const cardKey = (x: (typeof cards)[number]) => `card|${x.st.id}|${x.state}|${x.c?.for ?? ""}|${x.c?.action ?? ""}|${x.c?.how ?? ""}|${x.result.done}|${x.result.missed}`;
   // s7 rule B7, the owner's pick "Bridge, all devices": each line as a key; a key the last look did not hold is changed.
@@ -355,7 +353,7 @@ export function ReportBoard({ plan, v, steps, evidence, asked, results, copies, 
   // the owner's words 2026-11-21: "i don't need what done answer me the count, i want the summarized what has been done":
   // Done lists what each done step did (its card's Done), Next names the running step and the one after, Waits names
   // each item (failed steps, questions, open items by step)
-  const doneLines = cards.filter((x) => x.state === "done").map((x) => ({ id: x.st.id, text: x.c?.done || x.st.title }));
+  const doneLines = cards.filter((x) => x.state === "done").map((x) => ({ id: x.st.id, text: x.result.from === "step" ? x.result.done : x.c?.done || x.st.title }));
   const afterRows = rows.filter((st) => stOf(st.id) === "next" && !nextRows.some((n) => n.id === st.id)).slice(0, 1);
   const waitLines = [...failed.map((st) => ({ id: st.id, text: `${st.title} failed` })),
     ...waiting.map((q) => ({ id: q.stepId ?? "", text: `question: ${q.title}` })),
@@ -397,6 +395,11 @@ export function ReportBoard({ plan, v, steps, evidence, asked, results, copies, 
                     ...afterRows.map((st) => `then ${st.id} ${st.title}`)].join(" · ")}</>
                 : <><b data-state="done">Next</b> nothing: every step is done or failed</>}</p>
             </SrcLine>
+            {/* who runs what now (the owner, 2026-12-03: "nothing now check what session or thread running what?") */}
+            <div data-strip-line="running">{running.length
+              ? <Chunks head="Running now" state="doing" items={running.map((r) => (
+                  <p key={r.runId} className="src-bullet" data-running={r.runId}><b>{r.stepId || "message"}</b> {r.status} on {r.box} · session {r.session || "not started"} · run {r.runId.slice(0, 8)}{r.since ? ` · since ${when(r.since)}` : ""}</p>))} />
+              : <p><b data-state="next">Running now</b> nothing</p>}</div>
             <SrcLine ids={waitN ? [...failed.map((st) => st.id), ...(openTotal ? ["leftover"] : [])] : ["leftover"]} ctx={ctx}
               own={waiting[0] ? { label: "inbox", open: () => onOpenItem(waiting[0].id) } : undefined}>
               <div data-strip-line="waits">{waitLines.length
@@ -416,7 +419,7 @@ export function ReportBoard({ plan, v, steps, evidence, asked, results, copies, 
                     {/* the owner, 2026-11-26: "add action which show what step does"; pick "A: one short line, written per step" */}
                     <p data-card-line="action"><b><Term parts={v.parts} name="Action">Action</Term></b> {x.c?.action || <span className="muted">not written yet</span>}</p>
                     <p data-card-line="how"><b><Term parts={v.parts} name="How">How</Term></b> {x.c?.how || <span className="muted">not written yet</span>}</p>
-                    <p data-card-line="result"><b><Term parts={v.parts} name="Done (list)">Done</Term></b> {x.result.done}</p>
+                    <p data-card-line="result" data-from={x.result.from}><b><Term parts={v.parts} name="Done (list)">Done</Term></b> {x.result.done}{x.result.from === "step" && <span className="muted small"> · from the step report, newer than the card</span>}</p>
                     <p data-card-line="missed"><b><Term parts={v.parts} name="Missed">Missed</Term></b> <span data-state={x.result.missed === "nothing" ? undefined : "need"}>{x.result.missed}</span></p>
                   </SrcLine>
                 </div>
@@ -1089,7 +1092,7 @@ export function PartsView({ plan, versions, items, runs, runsRead, itemsRead, on
         {v.change ? `: ${v.change.message}` : v.note} <MoreMenu path={`planVersions/${plan.id}_v${v.n}`} />
       </p>
 
-      <ReportBoard plan={plan} v={v} steps={steps} evidence={evidence} asked={asked} results={runResults} copies={copies} onOpenItem={onOpenItem} stale={v.n === plan.current ? staleMark(stale, "board") : undefined} />
+      <ReportBoard plan={plan} v={v} steps={steps} evidence={evidence} asked={asked} results={runResults} copies={copies} runs={msgs} onOpenItem={onOpenItem} stale={v.n === plan.current ? staleMark(stale, "board") : undefined} />
 
       <RoundBudget plan={plan} />
 
