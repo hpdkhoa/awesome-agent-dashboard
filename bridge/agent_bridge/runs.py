@@ -60,6 +60,13 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from .liveturn import LIVE_FLAGS, Live, LiveRow
+
+# B (the owner's picks, 2026-12-02: "Fork only when cache is warm", "Used < 50%", capacity "Both": "a for claude and b
+# for local tasks"): the window gate for a Claude fork; local runs keep their resources gate (_resources_wait)
+FORK_WINDOW_PCT = 50
+FORK_WARM_S = 3600  # Claude Code writes its cache with a 1-hour life (run 5bc21d47: ephemeral_1h_input_tokens)
+FORK_RECHECK_S = 60  # a waiting message reads the gate (the window is a web read) at most once a minute
+
 import signal
 import subprocess
 import threading
@@ -526,6 +533,9 @@ class Runs:
         # turns it on (cli.py); off, each run is one process with one prompt, as before
         self.live: dict[str, Live] = {}
         self.live_input = False
+        # B: a message to a session in a working turn runs in a fork of it when the cache is warm (fork_turn)
+        self.fork_turns = False
+        self.fork_checked: dict[str, float] = {}  # run -> when its fork gate was last read (FORK_RECHECK_S)
         # p16 (the owner's pick, 2026-11-12: "Add step: read once, then listen"): while a message waits for its
         # session's turn, the 5 s step asked Firestore each time for the running run's session and for meta/runs
         # (406 reads in 21 min, measured). Each running run's session is now read once and kept here; meta/runs comes
@@ -1049,8 +1059,11 @@ class Runs:
         env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
         extra = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == "nt"
                  else {"start_new_session": True})
+        row = self.store.get(f"commands/{cid}") or {}
         try:
-            cmd = [*cmd, *self.copies.guard_args(cwd, str((self.store.get(f"commands/{cid}") or {}).get("copyId") or ""))]
+            cmd = [*cmd, *self.copies.guard_args(cwd, str(row.get("copyId") or ""))]
+            if row.get("besideSettings") and not row.get("copyId"):  # beside.py: the write guard on its file tools
+                cmd = [*cmd, "--settings", str(row["besideSettings"])]
         except OSError as e:
             self.store.update(f"commands/{cid}", {"status": "failed", "error": f"The run could not start: {e}"[:300], "finishedAt": now_iso()})
             raise SpawnFailed(f"{cid}: could not start: {e}") from e
@@ -1066,6 +1079,7 @@ class Runs:
             raise SpawnFailed(f"{cid}: could not start: {e}") from e
         live = Live(p, sid, stream, self.out_dir, cid, setting)
         live.cwd = cwd
+        live.guarded = bool(row.get("besideSettings"))  # a guarded process (beside or fork) takes no other message
         live.first(prompt or "")
         self.live[sid] = live
         self.procs[cid] = LiveRow(live, cid)
@@ -1082,7 +1096,7 @@ class Runs:
         """A: the message goes into the session's live idle process when it runs with the same setting. None when it
         can't (no live process, busy, another setting, stdin gone): the message goes on as before."""
         live = self.live.get(sid)
-        if live is None or not live.idle() or not live.can_feed:
+        if live is None or not live.idle() or not live.can_feed or getattr(live, "guarded", False):
             return None
         mode, kind = self.mode(c), c.get("kind") if c.get("kind") in KINDS else ""
         model, effort = self.run_with(c)
@@ -1108,6 +1122,125 @@ class Runs:
                                                   "liveIn": live.stream.stem, "streamFrom": start, "waitReason": None, **kb, **bu})
         self._answer_back(c, {"waitReason": None})
         return f"{c['id']}: sent into the live process of session {sid} (pid {live.pid})"
+
+    def _fork_check(self, c: dict, sid: str) -> dict:
+        """B's gate, every number on the row (forkCheck): the 5-hour window used under FORK_WINDOW_PCT, the session's
+        last call under FORK_WARM_S ago (its cache still warm: the fork's first call reads the history from it), the
+        same model, effort, mode and kind as the working turn (another system prompt or model is a cold cache)."""
+        from .handoff import last_call
+
+        busy = next((self.store.get(f"commands/{k}") or {} for k, p in list(self.procs.items())
+                     if p.poll() is None and self._session_of(k) == sid), {})
+        mode, kind = self.mode(c), c.get("kind") if c.get("kind") in KINDS else ""
+        model, effort = self.run_with(c)
+        same = (busy.get("model"), busy.get("effort"), busy.get("permissionMode"), busy.get("kind") if busy.get("kind") in KINDS else "") \
+            == (model, effort, mode, kind)
+        path = self._log_of(sid)
+        context, at = last_call(path) if path else (0, 0.0)
+        age = round(time.time() - at) if at else None
+        w = self.budget.window() if self.budget is not None else None
+        pct = w["percent"] if w else None
+        out = {"at": now_iso(), "windowPct": pct, "cacheAgeS": age, "contextTokens": context, "sameSetting": same,
+               "busyRun": busy.get("id")}
+        why = ("the window can't be read" if pct is None else f"the window is {pct:.0f}% used, fork under {FORK_WINDOW_PCT}%"
+               if pct >= FORK_WINDOW_PCT else "the session's last call has no time" if age is None
+               else f"the cache is cold: last call {age // 60} min ago, fork under {FORK_WARM_S // 60} min" if age >= FORK_WARM_S
+               else "the working turn runs with another model, effort, mode or kind (a cold cache)" if not same else "")
+        return {**out, "ok": not why, "why": why or "warm cache, window has room"}
+
+    def _fork_turn(self, c: dict, sid: str, cwd: str, text: str, wt: str) -> str | None:
+        """B: a message to a session in a working turn runs now in a fork of it (--resume <sid> --fork-session) when
+        _fork_check passes; its result joins back to the session at its end (_join_back). Never for a Run step (its
+        claim and chain stay with the plan's session), a join-back, a session's own turn, a forced send, or a message
+        sent again after BESIDE-WAIT. The Beside guards go with it (the owner's pick "Build A + B, with Beside guards"):
+        the session check in its prompt names the working turn (and the plan's running steps), and the write guard
+        refuses its file tools on a file they wrote."""
+        if (not self.fork_turns or c.get("joinOf") or c.get("auto") or c.get("force") or c.get("besideOf")
+                or is_step_run(c)):
+            return None
+        last = self.fork_checked.get(c["id"], 0.0)
+        if time.time() - last < FORK_RECHECK_S:
+            return None
+        self.fork_checked[c["id"]] = time.time()
+        check = self._fork_check(c, sid)
+        self.store.update(f"commands/{c['id']}", {"forkCheck": check})
+        if not check["ok"]:
+            return None
+        new_sid = str(uuid.uuid4())
+        mode, kind = self.mode(c), c.get("kind") if c.get("kind") in KINDS else ""
+        model, effort = self.run_with(c)
+        step = str(c.get("stepId") or "")[:20]
+        busy = self.store.get(f"commands/{check['busyRun']}") or {}
+        plan_id = str(c.get("planId") or "")
+        steps = bs.running_steps(self.store, plan_id, c["id"]) if plan_id else []
+        plan = self.store.get(f"plans/{plan_id}") if plan_id else None
+        parts = (self.store.get(f"planVersions/{plan_id}_v{plan.get('current', 0)}") or {}).get("parts") if plan else None
+        settings = self.beside.write_guard(c["id"], [busy, *steps])
+        if plan_id:
+            self.beside.live[c["id"]] = plan_id  # each round adds the plan's step runs going then
+        self.store.update(f"commands/{c['id']}", {"besideSettings": settings, "forkTurn": busy.get("id"),
+                                                  "besideSteps": [str(r.get("stepId")) for r in steps]})
+        text = bs.fork_note(busy, steps, parts) + text  # the session check: BESIDE-WAIT when it touches their work
+        text, kb = self.kb_first(c, text)
+        text, bu = self.board_first(c, text)
+        cmd = message_command(self.claude, text, sid, mode, kind, step, model, effort) + ["--fork-session", "--session-id", new_sid]
+        p = self._spawn_for(c["id"], cmd, cwd, new_sid, (model, effort, mode, kind, step))
+        self.store.update(f"commands/{c['id']}", {"status": "running", "workType": wt, "pid": p.pid, "startedAt": now_iso(),
+                                                  "permissionMode": mode, "model": model, "effort": effort, "sessionId": new_sid,
+                                                  "forkOf": sid, "waitReason": None, **kb, **bu})
+        self._answer_back(c, {"waitReason": None})
+        self.fork_checked.pop(c["id"], None)
+        return f"{c['id']}: session {sid} is in a turn; runs now in its fork {new_sid} ({check['why']})"
+
+    def _join_back(self, c: dict) -> str | None:
+        """B: a fork's end goes back to its session as one message. While other forks of the same session still run,
+        it is held; the last one to end sends one message with every held result, so a next step gets all its inputs
+        at once. A failed fork is named, and the session is told to ask the owner before building on it."""
+        parent = c.get("forkOf")
+        if not parent or c.get("status") not in ("done", "failed", "stopped"):
+            return None
+        self.store.update(f"commands/{c['id']}", {"joinHeld": True})
+        forks = self.store.where("commands", "forkOf", parent)
+        if any(o["id"] != c["id"] and o.get("status") in ("new", "running", "waiting", "stopping") for o in forks):
+            return f"{c['id']}: fork result held until the other forks of {parent} end"
+        rows = [o for o in forks if (o.get("joinHeld") or o["id"] == c["id"]) and not o.get("joinedBy")]
+        if not rows:
+            return None
+        if all(o.get("besideAgain") or (o["id"] == c["id"] and c.get("besideAgain")) for o in rows):
+            return f"{c['id']}: said BESIDE-WAIT, its message goes to session {parent} again; nothing to join"
+        parts, failed = [], []
+        for o in sorted(rows, key=lambda o: o.get("startedAt") or ""):
+            out = self.out_dir / f"{o['id']}.out"
+            raw = out.read_text(encoding="utf-8", errors="replace") if out.is_file() else ""
+            r = parse_result(raw)
+            files = sorted(set(re.findall(r'"name":\s*"(?:Edit|Write|MultiEdit|NotebookEdit)",\s*"input":\s*\{[^{}]*?"(?:file_path|notebook_path)":\s*"([^"]+)"', raw)))
+            if o.get("besideAgain"):  # it said BESIDE-WAIT: no work done, sent again to this session after the turn
+                parts.append(f"## Fork run {o['id']}: said BESIDE-WAIT ({o.get('besideWait')}); its message comes to this "
+                             f"session again after your turn as run {o['besideAgain']}")
+                continue
+            if o.get("status") != "done":
+                failed.append(o["id"])
+            overlap = ", ".join(x["file"] for x in o.get("besideOverlap") or [])
+            parts.append("\n".join([
+                f"## Fork run {o['id']} ({o.get('status')}), fork session {o.get('sessionId')}",
+                f"Message: {str(o.get('ownerText') or o.get('prompt') or '')}",
+                "Files it changed: " + (", ".join(f.replace('\\\\', '\\') for f in files) if files else "none")
+                + (f"; also written by your turn or a running step: {overlap}" if overlap else ""),
+                "Its reply:", str(r.get("result") or o.get("error") or "(no reply)")]))
+        head = ("While your turn worked, these messages ran in forks of this session (the owner's B rule). Their results "
+                "join back here, whole. Read them, take them into your work and the plan, and report.")
+        if failed:
+            head += (f"\nFork(s) {', '.join(failed)} did not finish: do not build on their results; ask the owner with "
+                     "inbox_ask what to do.")
+        jid = uuid.uuid4().hex[:20]
+        self.store.put_many({f"commands/{jid}": {
+            "id": jid, "action": "message", "machine": self.machine, "sessionId": parent, "cwd": c.get("cwd") or "",
+            "prompt": head + "\n\n" + "\n\n".join(parts), "joinOf": [o["id"] for o in rows], "status": "new",
+            "createdAt": now_iso(), **{k: c[k] for k in ("model", "effort", "planId") if c.get(k)},
+            **({"mode": c["permissionMode"]} if c.get("permissionMode") in ("auto", "manual") else {})}})
+        for o in rows:
+            self.store.update(f"commands/{o['id']}", {"joinedBy": jid})
+        return f"{c['id']}: fork results of {len(rows)} run(s) join back to session {parent} as {jid}"
 
     def _live_scan(self) -> list[str]:
         """A: rows for turns a live process started by itself, stdin closed on idle processes with no background job,
@@ -1373,6 +1506,10 @@ class Runs:
         if fed:
             return fed
         why = self.wait_reason(sid, bool(c.get("force")))
+        if why == "turn":
+            forked = self._fork_turn(c, sid, cwd, text, wt)  # B: a warm fork when the window has room
+            if forked:
+                return forked
         if why:
             if c.get("status") != "waiting" or c.get("waitReason") != why:
                 self.store.update(path, {"status": "waiting", "waitReason": why, "workType": wt, "waitingSince": now_iso()})
@@ -2137,6 +2274,12 @@ class Runs:
             self.coordinator.finished(c, fields["status"], str(r.get("result") or ""),
                                       "Stopped on the page." if stopped else fields.get("error") or "")
         after = self.chains.after(c) if c.get("chain") else None
+        if c.get("forkOf"):
+            try:
+                joined = self._join_back(c)
+                after = f"{after}; {joined}" if after and joined else after or joined
+            except Exception as e:  # noqa: BLE001: the join never stops a run's end from being written
+                self.store.update(f"commands/{cid}", {"joinError": redact(str(e), 300)})
         return (f"{cid}: {fields['status']}" + (f"; inbox server missing, sent again as {retry}" if retry else "")
                 + (f"; orphan session, closed {orphans + 1} answer(s), no retry"
                                                  if orphans is not None else "") + (f"; {after}" if after else ""))

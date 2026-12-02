@@ -119,6 +119,23 @@ def note(runs: list[dict], parts: dict | None) -> str:
             "a file a running step wrote is refused: then stop the same way.\n</beside-steps>\n\n")
 
 
+def fork_note(turn: dict, runs: list[dict], parts: dict | None) -> str:
+    """What a fork (runs.py B, the owner's pick 2026-12-02 "Build A + B, with Beside guards") is told before the message:
+    the turn its session is working on, the plan's running steps, and the same session check as a beside run."""
+    steps = {s.get("id"): s for s in ((parts or {}).get("steps") or [])}
+    lines = [f"- turn {turn.get('id')}: " + " ".join(str(turn.get("ownerText") or turn.get("prompt") or "").split())[:400]]
+    for r in runs:
+        s = steps.get(r.get("stepId")) or {}
+        lines.append(f"- {r.get('stepId')}: {s.get('title') or ''}" + (f" (does: {s.get('does')})" if s.get("does") else ""))
+    return ("<beside-turn>\nThis message runs in a fork of its session while the session's own turn still works (the "
+            "owner, 2026-12-02: \"Fork only when cache is warm\", \"Build A + B, with Beside guards\"). Working now:\n"
+            + "\n".join(lines) + "\nIf this message's work touches what that turn or a running step does (its feature, or "
+            "files it changes), do not do the work: reply with one line `BESIDE-WAIT: turn` (or the step ids) and why, and "
+            "stop; the bridge sends the message to the session again after its turn. Otherwise do it; your result goes back "
+            "to the session when you end. An Edit or Write on a file that turn or a running step wrote is refused: then stop "
+            "the same way.\n</beside-turn>\n\n")
+
+
 class Beside:
     """The guard files of the beside runs, refreshed each round; the end check; the send again."""
 
@@ -190,13 +207,16 @@ class Beside:
 
     def again(self, c: dict, said: str) -> str:
         """The message sent again, held until the step runs it named end (all running ones when it named none known)."""
-        runs = running_steps(self.store, str(c["planId"]), c["id"])
+        runs = running_steps(self.store, str(c["planId"]), c["id"]) if c.get("planId") else []
         named = {s.strip(" .,;:`") for s in re.split(r"[\s,;]+", said) if s.strip(" .,;:`")}
         wait = [r["id"] for r in runs if str(r.get("stepId")) in named] or [r["id"] for r in runs]
-        plan = self.store.get(f"plans/{c['planId']}") or {}
+        if c.get("forkTurn"):  # a fork (runs.py B): back to its own session, after the turn it ran beside
+            wait = [c["forkTurn"], *wait]
+        plan = (self.store.get(f"plans/{c['planId']}") or {}) if c.get("planId") else {}
         nid = uuid.uuid4().hex[:20]
         self.store.put_many({f"commands/{nid}": {
-            **{k: c[k] for k in COPY_KEYS if k in c}, "id": nid, "sessionId": plan.get("sessionId") or c.get("freshFrom") or "",
-            "cwd": plan.get("cwd") or c.get("cwd") or "", "besideOf": c["id"], "besideAfter": wait,
+            **{k: c[k] for k in COPY_KEYS if k in c}, "id": nid,
+            "sessionId": c.get("forkOf") or plan.get("sessionId") or c.get("freshFrom") or "",
+            "cwd": (c.get("cwd") if c.get("forkOf") else plan.get("cwd")) or c.get("cwd") or "", "besideOf": c["id"], "besideAfter": wait,
             "status": "new", "createdAt": now_iso()}})
         return nid

@@ -14,7 +14,7 @@ from test_inbox import FakeStore
 # A stand-in for claude in stream-json input mode: one turn per stdin line. "bg" starts a background job that ends
 # after BG seconds and then runs the process's own notice turn; the process ends at stdin EOF once no job is left.
 FAKE = r'''
-import json, sys, threading, time, os
+import json, re, sys, threading, time, os
 lock = threading.Lock()
 jobs = [0]
 sid = sys.argv[sys.argv.index("--session-id") + 1] if "--session-id" in sys.argv else (
@@ -25,9 +25,9 @@ def out(d):
 def turn(text, origin=None):
     out({"type": "system", "subtype": "init", "session_id": sid})
     out({"type": "assistant", "message": {"content": [{"type": "text", "text": "did: " + text}]}})
-    if text.startswith("edit "):
-        out({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": text[5:]}}]}})
-    r = {"type": "result", "subtype": "success", "is_error": text == "fail", "result": "did: " + text + " pid " + str(os.getpid()),
+    if "edit " in text:
+        out({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": text.split("edit ", 1)[1]}}]}})
+    r = {"type": "result", "subtype": "success", "is_error": text.endswith("fail"), "result": "did: " + text + " pid " + str(os.getpid()),
          "total_cost_usd": 0.01}
     if origin: r["origin"] = origin
     out(r)
@@ -39,7 +39,14 @@ def job():
     turn("notice", "task")
 threads = []
 for line in sys.stdin:
-    text = json.loads(line)["message"]["content"].replace("[beside check]\n", "")
+    text = json.loads(line)["message"]["content"]
+    guarded = "<beside-turn>" in text and "--settings" in sys.argv
+    text = re.sub(r"(?s)<beside-turn>.*?</beside-turn>\n\n", "", text)
+    if text.startswith("touch"):
+        out({"type": "result", "subtype": "success", "is_error": False, "result": "BESIDE-WAIT: turn (same file)"})
+        continue
+    if guarded:
+        text = "guarded " + text
     if text.startswith("bg"):
         with lock: jobs[0] += 1
         out({"type": "system", "subtype": "background_tasks_changed", "tasks": [{}] * jobs[0]})
@@ -138,3 +145,81 @@ def test_a_failed_turn_in_a_live_process_fails_only_its_row(tmp_path, monkeypatc
     cmd(store, "m2", action="message", sessionId=sid, cwd=str(work), prompt="fail")
     until(runs, lambda: store.get("commands/m2")["status"] == "failed")
     assert store.get("commands/c1")["status"] == "done"
+
+
+class Window:
+    def __init__(self, pct):
+        self.pct = pct
+
+    def window(self):
+        return None if self.pct is None else {"percent": self.pct, "resetsAt": None}
+
+
+def busy_session(tmp_path, store, runs, work, monkeypatch, age=60):
+    """A session with a turn that works (a fake log whose last call was `age` s ago)."""
+    sid = "11111111-1111-1111-1111-111111111111"
+    log = tmp_path / "logs" / "proj" / f"{sid}.jsonl"
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - age))
+    log.write_text(json.dumps({"type": "assistant", "timestamp": ts, "message": {"usage": {"input_tokens": 5, "cache_read_input_tokens": 172000}}}) + "\n")
+    store.put_many({"commands/busy": {"id": "busy", "machine": "PC", "status": "running", "sessionId": sid, "action": "message",
+                                      "model": "claude-opus-5-5", "effort": "medium", "permissionMode": "manual"}})
+
+    class Busy:
+        pid = 1
+        returncode = None
+
+        def poll(self):
+            return None
+    runs.procs["busy"] = Busy()
+    return sid
+
+
+@pytest.mark.parametrize("pct,age,ok", [(30, 60, True), (60, 60, False), (30, 4000, False), (None, 60, False)])
+def test_b_fork_only_when_the_window_has_room_and_the_cache_is_warm(tmp_path, monkeypatch, pct, age, ok):
+    store, runs, work = setup(tmp_path, monkeypatch)
+    runs.fork_turns, runs.budget = True, Window(pct)
+    sid = busy_session(tmp_path, store, runs, work, monkeypatch, age)
+    cmd(store, "m1", action="message", sessionId=sid, cwd=str(work), prompt="side work")
+    runs.step()
+    m = store.get("commands/m1")
+    assert m["forkCheck"]["ok"] is ok and m["forkCheck"]["contextTokens"] == 172005
+    if ok:
+        assert m["status"] in ("running", "done") and m["forkOf"] == sid and m["sessionId"] != sid
+    else:
+        assert m["status"] == "waiting" and m["waitReason"] == "turn" and m["forkCheck"]["why"]
+
+
+def test_b_two_forks_join_back_as_one_message_with_both_results(tmp_path, monkeypatch):
+    store, runs, work = setup(tmp_path, monkeypatch)
+    runs.fork_turns, runs.budget = True, Window(10)
+    sid = busy_session(tmp_path, store, runs, work, monkeypatch)
+    cmd(store, "f1", action="message", sessionId=sid, cwd=str(work), prompt="edit a.py")
+    cmd(store, "f2", action="message", sessionId=sid, cwd=str(work), prompt="fail")
+    until(runs, lambda: all(store.get(f"commands/{f}")["status"] in ("done", "failed") for f in ("f1", "f2")))
+    joins = [c for c in [d for p, d in store.docs.items() if p.startswith("commands/")] if c.get("joinOf")]
+    assert len(joins) == 1
+    j = joins[0]
+    assert sorted(j["joinOf"]) == ["f1", "f2"] and j["sessionId"] == sid
+    assert "did: guarded edit a.py" in j["prompt"] and "Files it changed: a.py" in j["prompt"]
+    assert "f2 did not finish" in j["prompt"] and "inbox_ask" in j["prompt"]
+    assert "<beside-turn>" not in j["prompt"]  # the session check went to the fork, not the join
+    f1 = store.get("commands/f1")
+    assert f1["forkTurn"] == "busy" and f1["besideSettings"].endswith("f1.settings.json")
+    assert store.get("commands/f1")["joinedBy"] == j["id"]
+    # the join waits for the parent's turn and never forks itself
+    runs.step()
+    assert store.get(f"commands/{j['id']}")["status"] == "waiting"
+
+
+def test_b_a_fork_that_touches_the_turn_says_beside_wait_and_goes_back_after_it(tmp_path, monkeypatch):
+    store, runs, work = setup(tmp_path, monkeypatch)
+    runs.fork_turns, runs.budget = True, Window(10)
+    sid = busy_session(tmp_path, store, runs, work, monkeypatch)
+    cmd(store, "f1", action="message", sessionId=sid, cwd=str(work), prompt="touch the same file")
+    until(runs, lambda: store.get("commands/f1")["status"] == "done")
+    f1 = store.get("commands/f1")
+    again = store.get(f"commands/{f1['besideAgain']}")
+    assert again["sessionId"] == sid and again["besideAfter"] == ["busy"] and again["prompt"] == "touch the same file"
+    assert not [c for c in [d for p, d in store.docs.items() if p.startswith("commands/")] if c.get("joinOf")]
+    runs.step()  # the turn still works: it waits, and never forks again
+    assert store.get(f"commands/{again['id']}")["status"] == "waiting" and not store.get(f"commands/{again['id']}").get("forkOf")
