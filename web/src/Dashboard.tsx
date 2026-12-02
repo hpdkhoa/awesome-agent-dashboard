@@ -364,9 +364,9 @@ export function Dashboard() {
             <SearchBox machines={machines ?? []} runs={runs ?? []} />
             <ModeSwitch />
             <BoxChips boxes={[...(bridges.list ?? []).map((b) => b.name), ...(machines ?? []).map((m) => m.name)]}
-              runs={dedupeRuns([...(liveRuns ?? []), ...moreRuns.rows])} picked={runBox} onPick={setRunBox} />
+              runs={dedupeRuns([...(liveRuns ?? []), ...moreRuns.rows])} jobs={jobs ?? []} picked={runBox} onPick={setRunBox} />
             <RunList runs={(liveRuns ?? []).filter(onBox)} title={runBox ? `Runs going now on ${runBox}` : "Runs going now"} />
-            <JobList jobs={jobs ?? []} />
+            <JobList jobs={(jobs ?? []).filter((j) => !runBox || j.machine === runBox || j.targetBox === runBox)} />
             {moreRuns.rows.length > 0 && <RunList runs={moreRuns.rows.filter((r) => onBox(r) && !(liveRuns ?? []).some((x) => x.id === r.id))} title={runBox ? `Older runs on ${runBox}` : "Older runs"} />}
             <ul className="list"><MoreRow pager={moreRuns} what="runs" /></ul>
           </>
@@ -405,7 +405,7 @@ export function Dashboard() {
 
       <section className="usage" hidden={layout.rightHidden}>
         <Section id="usage.health" title="Bridge health" extra={`${bridgeSum.on.length} of ${bridgeSum.total} on · each pinged every 20 s`}>
-          <HealthPanel b={bridges} />
+          <HealthPanel b={bridges} jobs={jobs ?? []} />
         </Section>
         <Section id="usage.days" title="Spend by day" extra={spendDays === 1 ? "today" : spendDays ? `last ${spendDays} days` : `${usage.length} days, whole history`}>
           <SpendChart usage={usage} range={spendDays} onRange={setSpendDays} />

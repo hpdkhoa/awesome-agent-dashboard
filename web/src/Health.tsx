@@ -4,6 +4,7 @@ import { registry, setPlugged, type Box } from "./bridge";
 import { dataOf, otherName, pickOf, pinged, summary, wordOf, type States } from "./bridgeHealth";
 import { reloadBoxes, useSource } from "./fs";
 import { dt, tm } from "./fmt";
+import type { Job } from "./data";
 
 // The health panel (plan 4672cf3d step i10). The owner's choices, 2026-11-12: "Ping through the tunnel" (this page asks
 // the bridge's signed POST /health every 20 s while it is open: no answer is red, 0 Firestore writes); "Task watchdog"
@@ -26,7 +27,13 @@ export type HealthAnswer = {
     low: string[]; error?: string };
   // bridge temps.py (the owner, 2026-12-02: "for the bridge health, I want to see the temperature too"): shown only
   temps?: { platform: string; sensors: { name: string; kind: string; c: number; highC?: number }[]; missing: string[]; error?: string };
+  // bridge ollamaload.py (the owner, 2026-12-03, "A + C"): this box's Ollama, its loaded models and its model calls
+  ollama?: { url: string; error?: string; models: { name: string; sizeGB: number; gpuPct: number; until: string }[];
+    requests?: { minutes: number; count: number; byPath: Record<string, number>; failed: number; lastAt: string; error?: string } };
 };
+const goingJob = (j: Job) => j.state === "running" || j.state === "starting";
+// the jobs of other boxes whose work runs on this box (job_start target_box), going now
+export const workOn = (box: string, jobs: Job[]) => jobs.filter((j) => goingJob(j) && j.targetBox === box);
 const gb = (x: number) => `${Math.round(x * 10) / 10} GB`;
 const lim = (x: number) => (x ? ` (runs need ${x} GB)` : " (not gated)");
 export type HealthState =
@@ -183,7 +190,7 @@ const kept = () => {
   }
 };
 
-export function HealthPanel({ b }: { b: Bridges }) {
+export function HealthPanel({ b, jobs = [] }: { b: Bridges; jobs?: Job[] }) {
   const [picked, setPicked] = useState<string | null>(kept);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -221,7 +228,7 @@ export function HealthPanel({ b }: { b: Bridges }) {
       )}
       {box && (
         <BridgeDetail key={box.name} box={box} list={b.list ?? []} st={box.plugged === false ? undefined : b.states[box.name]}
-          restart={b.restart} busy={busy} plug={(on) => act(b.plug(box, on))} />
+          restart={b.restart} busy={busy} plug={(on) => act(b.plug(box, on))} work={workOn(box.name, jobs)} />
       )}
       {error && <p className="bad-text small">{error}</p>}
       <p className="small muted">
@@ -236,8 +243,8 @@ export function HealthPanel({ b }: { b: Bridges }) {
   );
 }
 
-function BridgeDetail({ box, list, st, restart, busy, plug }: {
-  box: Box; list: Box[]; st?: HealthState; restart: Bridges["restart"]; busy: boolean; plug: (on: boolean) => void;
+function BridgeDetail({ box, list, st, restart, busy, plug, work = [] }: {
+  box: Box; list: Box[]; st?: HealthState; restart: Bridges["restart"]; busy: boolean; plug: (on: boolean) => void; work?: Job[];
 }) {
   const [ask, setAsk] = useState<"restart" | "update" | null>(null);
   const [msg, setMsg] = useState("");
@@ -309,6 +316,7 @@ function BridgeDetail({ box, list, st, restart, busy, plug }: {
           )}
         </tbody>
       </table>
+      <OllamaWork box={box.name} o={h?.ollama} work={work} />
       {h?.resources && (h.resources.low?.length || h.resources.error) ? (
         <p className="small bad-text" data-resources-low>
           {h.resources.error ? `Resource check failed: ${h.resources.error}` : `New runs wait: ${h.resources.low.join("; ")}`}
@@ -351,6 +359,57 @@ function BridgeDetail({ box, list, st, restart, busy, plug }: {
           {box.plugged === false ? `Plug in ${box.name}` : `Unplug ${box.name}`}
         </button>
       </p>
+    </div>
+  );
+}
+
+// Work in progress on a box (the owner, 2026-12-03: "can we log a call ref like in window call to linux box to do what and
+// show it as linux box work in progress?"; picked "A + C"). A: the jobs of other boxes tagged with this box (job_start
+// target_box): who calls, for what, how far. C: this box's own Ollama (bridge ollamaload.py): loaded models and the model
+// calls of the last minutes. Calls while no tagged job runs are "not tagged": the log cannot name the caller.
+function OllamaWork({ box, o, work }: { box: string; o?: HealthAnswer["ollama"]; work: Job[] }) {
+  const req = o?.requests;
+  const calls = req?.count ?? 0;
+  const untagged = calls > 0 && work.length === 0;
+  if (!o && work.length === 0) return null;
+  return (
+    <div className="small" data-box-work={box}>
+      <p><b>Work in progress on {box}</b>{work.length ? ` · ${work.length} tagged` : ""}{untagged ? " · not tagged" : ""}</p>
+      {work.length > 0 && (
+        <ul className="list">
+          {work.map((j) => (
+            <li key={j.id} data-work-job={j.id}>
+              <span className="status running">from {j.machine ?? "?"}</span> {j.targetWhat || j.name}
+              {j.report?.done != null ? ` · ${j.report.done}/${j.report.total}` : j.report?.pct != null ? ` · ${j.report.pct}%` : ""}
+              {j.stepId ? ` · step ${j.stepId}` : ""}{j.runId ? ` · run ${j.runId.slice(0, 8)}` : ""}
+              {j.beatAt ? ` · beat ${tm(j.beatAt)}` : ""}
+            </li>
+          ))}
+        </ul>
+      )}
+      {o && (
+        <table className="small">
+          <tbody>
+            {o.error && <tr><td>Ollama</td><td className="num muted">{o.error}</td></tr>}
+            {!o.error && o.models.length === 0 && <tr><td>Ollama models loaded</td><td className="num">none</td></tr>}
+            {o.models.map((m) => (
+              <tr key={m.name} data-ollama-model={m.name}>
+                <td>Ollama {m.name}</td>
+                <td className="num">{m.sizeGB} GB · {m.gpuPct}% on GPU{m.until ? ` · unloads ${tm(m.until)}` : ""}</td>
+              </tr>
+            ))}
+            {req && (
+              <tr data-ollama-calls>
+                <td>Model calls, last {req.minutes} min</td>
+                <td className={"num" + (untagged ? " warn-text" : "")}>
+                  {req.error ? `not read: ${req.error}` : `${calls}${calls ? ` (${Object.entries(req.byPath).map(([p, n]) => `${p} ${n}`).join(", ")})` : ""}${req.failed ? ` · ${req.failed} failed` : ""}${req.lastAt ? ` · last ${tm(req.lastAt)}` : ""}`}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      )}
+      {untagged && <p className="warn-text" data-untagged>Calls with no tagged job: started outside job_start, so the caller is not known.</p>}
     </div>
   );
 }

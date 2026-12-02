@@ -216,7 +216,8 @@ def read_job(d: Path, now: float | None = None, alive=pid_alive) -> dict | None:
     done = _read(d / "done.json")
     now = time.time() if now is None else now
     row = {k: job.get(k) for k in ("id", "name", "command", "cwd", "startedAt", "expectMinutes", "dir", "out",
-                                   "progress", "doneMarker", "sessionId", "runId", "planId", "stepId", "machine")}
+                                   "progress", "doneMarker", "sessionId", "runId", "planId", "stepId", "machine",
+                                   "targetBox", "targetWhat")}
     row.update({"beatAt": prog.get("beatAt"), "lastLine": prog.get("lastLine", ""), "lines": prog.get("lines", 0),
                 "seconds": prog.get("seconds", 0), "report": prog.get("report"), "runnerPid": prog.get("runnerPid")})
     if done:

@@ -558,6 +558,8 @@ export type Job = {
   report?: { done?: number; total?: number; pct?: number; note?: string } | null;
   out?: string; progress?: string; doneMarker?: string; sessionId?: string; runId?: string | null;
   planId?: string | null; stepId?: string | null; machine?: string; runnerPid?: number;
+  // the box the job's work really runs on, when another (job_start target_box; the owner, 2026-12-03, "A + C")
+  targetBox?: string; targetWhat?: string;
 };
 export const useJobs = () => useCollection<Job>("jobs", orderBy("startedAt", "desc"), limit(PAGE));
 
