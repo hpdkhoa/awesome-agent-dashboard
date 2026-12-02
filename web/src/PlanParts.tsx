@@ -29,7 +29,7 @@ import { HarnessSection } from "./HarnessView";
 import { GeneratedSection } from "./GeneratedView";
 import { buildNote } from "./harness";
 import { directNeeds, needsLabel, needsOf, selectedState, type OwnNeeds } from "./needs";
-import { runSelected } from "./data";
+import { BESIDE_KINDS, runSelected } from "./data";
 import { RunList, RunWithPicker } from "./Runs";
 import type { RunWith } from "./data";
 import { FoldAll, Section } from "./Section";
@@ -72,6 +72,7 @@ function PlanMessage({ plan }: { plan: Plan }) {
   const [on, setOn] = useState<On | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [beside, setBeside] = useState(true); // the owner, 2026-12-02: "On by default, untick waits"
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     // Ask, Change or Quote on a step or a part, or "Ask about this" on selected words (quote.ts): the quote lands here
@@ -98,7 +99,7 @@ function PlanMessage({ plan }: { plan: Plan }) {
     if (!text.trim()) return setError("Write a message first.");
     setBusy(true);
     try {
-      await sendPlanMessage(plan, kind, text.trim(), on ?? undefined, w);
+      await sendPlanMessage(plan, kind, text.trim(), on ?? undefined, w, beside);
       setText("");
       setOn(null);
     } catch (e) {
@@ -121,7 +122,16 @@ function PlanMessage({ plan }: { plan: Plan }) {
         </p>
       )}
       {error && <p className="bad small">{error}</p>}
-      <p className="muted small">It goes to the plan's session with the same wait rule as any message.</p>
+      {BESIDE_KINDS.includes(kind) ? (
+        <label className="small" data-beside-tick>
+          <input type="checkbox" checked={beside} onChange={(e) => setBeside(e.target.checked)} /> Run beside the steps{" "}
+          <span className="muted">{beside
+            ? "while a step runs: its own session; waits only if it touches a running step's work or files"
+            : "waits for the plan's session, as any message"}</span>
+        </label>
+      ) : (
+        <p className="muted small">It goes to the plan's session with the same wait rule as any message.</p>
+      )}
       <RunWithPicker value={w} onChange={setW} fresh />{" "}
       <button className="primary" disabled={busy} onClick={send}>Send as {KIND_NAME[kind]}</button>
     </Section>
