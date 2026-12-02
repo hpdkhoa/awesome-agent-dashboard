@@ -318,6 +318,8 @@ const WAIT_LABEL: Record<string, string> = {
   round: "waiting: this plan's round is over, open the next round on its page",
   resources: "waiting for free disk / RAM / GPU",
   copy: "its folder copy is being made",
+  steps: "waiting: it touches a running step's work, it goes when that step ends",
+  heavy: "waiting: a heavy step runs alone",
 };
 
 // What the wait rule saw on the last "Check now" (the owner's choice, 2026-11-02: "do both").
@@ -537,6 +539,11 @@ export function RunList({ runs, title = "Runs from the dashboard", paged = false
               <span>{(r.prompt ?? "").split("\n")[0].slice(0, 90)}</span>
               {(r.headline || r.status === "running") && <Headline r={r} />}
               {r.endGuard && <EndGuard g={r.endGuard} />}
+              {(r.besideOverlap?.length ?? 0) > 0 && (
+                <span className="end-guard" data-beside-overlap title={r.besideOverlap!.map((x) => ` (step )`).join("\n")}>
+                  ⚠ {r.besideOverlap!.length} file{r.besideOverlap!.length > 1 ? "s" : ""} also written by a running step
+                </span>
+              )}
               {r.status === "waiting" && r.waitReason === "resources" && (r.resources?.low?.length ?? 0) > 0 && (
                 <span className="end-guard" data-resources-wait>⚠ {r.resources!.low!.join("; ")}</span>
               )}
@@ -555,6 +562,8 @@ export function RunList({ runs, title = "Runs from the dashboard", paged = false
               {r.permissionMode === "auto" && <>auto · </>}
               {r.noSession && <>one-off · </>}
               {r.freshFrom && <>fresh with a handoff from {r.freshFrom.slice(0, 8)} ({num(r.contextTokens ?? 0)} tok) · </>}
+              {r.besideSteps && <>beside step {r.besideSteps.join(", ")} · </>}
+              {r.besideWait && <>said BESIDE-WAIT ({r.besideWait}){r.besideAgain ? `, sent again as ` : ""} · </>}
               {r.model && <>{r.model} · </>}
               {r.effort && <>{r.effort} · </>}
               {ago(r.startedAt ?? r.createdAt)}

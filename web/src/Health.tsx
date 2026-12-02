@@ -24,6 +24,8 @@ export type HealthAnswer = {
   resources?: { disks: { drive: string; freeGB: number; totalGB: number }[]; ramGB: number; ramTotalGB: number;
     gpus: { name: string; freeGB: number; totalGB: number }[]; limits: { diskGB: number; ramGB: number; gpuGB: number };
     low: string[]; error?: string };
+  // bridge temps.py (the owner, 2026-12-02: "for the bridge health, I want to see the temperature too"): shown only
+  temps?: { platform: string; sensors: { name: string; kind: string; c: number; highC?: number }[]; missing: string[]; error?: string };
 };
 const gb = (x: number) => `${Math.round(x * 10) / 10} GB`;
 const lim = (x: number) => (x ? ` (runs need ${x} GB)` : " (not gated)");
@@ -297,6 +299,12 @@ function BridgeDetail({ box, list, st, restart, busy, plug }: {
                 <td className={"num" + (h.resources!.limits.gpuGB && g.freeGB < h.resources!.limits.gpuGB ? " bad-text" : "")}>{gb(g.freeGB)} of {gb(g.totalGB)}</td>
               </tr>
             ))}
+            {h.temps?.sensors?.map((t) => (
+              <tr key={t.name} data-temp={t.kind}>
+                <td>Temp {t.kind.toUpperCase()} {t.name}{t.highC ? ` (high ${t.highC} °C)` : ""}</td>
+                <td className={"num" + (t.highC && t.c >= t.highC ? " bad-text" : t.highC && t.c >= t.highC - 10 ? " warn-text" : "")}>{t.c} °C</td>
+              </tr>
+            ))}
             </>
           )}
         </tbody>
@@ -304,6 +312,11 @@ function BridgeDetail({ box, list, st, restart, busy, plug }: {
       {h?.resources && (h.resources.low?.length || h.resources.error) ? (
         <p className="small bad-text" data-resources-low>
           {h.resources.error ? `Resource check failed: ${h.resources.error}` : `New runs wait: ${h.resources.low.join("; ")}`}
+        </p>
+      ) : null}
+      {h?.temps && (h.temps.missing?.length || h.temps.error) ? (
+        <p className="small muted" data-temps-missing>
+          Temps not read: {h.temps.error ? `check failed: ${h.temps.error}` : h.temps.missing.join("; ")}
         </p>
       ) : null}
       {h && h.errors.last.length > 0 && (

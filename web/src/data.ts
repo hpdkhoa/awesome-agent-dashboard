@@ -86,7 +86,7 @@ export type InboxItem = {
   answer: { choice: string; text: string; at: string; note?: string } | null; // note: what the owner had written before Cancel
   deliveredAt?: string;
   deliveredVia?: "live" | "resume";
-  waitReason?: "turn" | "app" | "upgrade" | "resources" | "round" | "copy" | null; // why an answer has not reached the session yet (bridge runs.py)
+  waitReason?: "turn" | "app" | "upgrade" | "resources" | "round" | "copy" | "steps" | "heavy" | null; // why an answer has not reached the session yet (bridge runs.py)
   commandId?: string; // the message run that carries the answer to the session
   force?: boolean;
   error?: string | null;
@@ -293,7 +293,10 @@ export type Run = {
   generate?: { kinds: Kind[]; formats?: Format[]; base?: Base; note?: string }; // the owner's Generate order (planCheck.ts)
   phaseOrder?: boolean; // the owner's order to move the plan's phase (phases.ts)
   quotes?: { checked: number; marked: number }; // plan from a session: quotes in the notes not found on their page
-  waitReason?: "turn" | "app" | "upgrade" | "resources" | "round" | "copy";
+  waitReason?: "turn" | "app" | "upgrade" | "resources" | "round" | "copy" | "steps" | "heavy";
+  // beside steps (bridge beside.py): the tick, the steps it ran beside, the files both wrote, its BESIDE-WAIT and send again
+  beside?: boolean; besideSteps?: string[]; besideOverlap?: { file: string; stepId?: string }[]; besideWrote?: number;
+  besideWait?: string; besideAgain?: string; besideOf?: string; besideAfter?: string[];
   // F10: the readings under their limits when the run waits (bridge runs.py _resources_wait), each with its number
   resources?: { low?: string[]; at?: string; startedAfter?: string; error?: string };
   upgradeId?: string; upgradedFrom?: string; // a message on an older plan waits while the plan moves to the latest format
@@ -973,11 +976,14 @@ export const planFromSession = (s: Session, goal = "") => {
 };
 // A message on a plan, with its kind; the owner's text is the prompt, the kind goes as a system prompt.
 // on: the step or part the message was asked on (quote.ts); its reply shows there (the owner's pick, 2026-11-09: "Both").
-export const sendPlanMessage = (plan: Plan, kind: PlanKind, text: string, on?: { stepId?: string; part?: string }, w?: RunWith) => {
+// beside: Action and Q&A run beside running steps (the owner, 2026-12-02: "On by default, untick waits"; bridge beside.py)
+export const BESIDE_KINDS: PlanKind[] = ["action", "qa"];
+export const sendPlanMessage = (plan: Plan, kind: PlanKind, text: string, on?: { stepId?: string; part?: string }, w?: RunWith, beside = true) => {
   const id = newId();
   return setDoc(doc(db, "commands", id), {
     id, action: "message", machine: plan.machine, sessionId: plan.sessionId, cwd: plan.cwd, prompt: text, ownerText: text,
     kind, planId: plan.id, status: "new", createdAt: new Date().toISOString(), ...withRun(w),
+    ...(beside && BESIDE_KINDS.includes(kind) ? { beside: true } : {}),
     ...(on?.stepId ? { stepId: on.stepId } : {}), ...(on?.part ? { part: on.part } : {}),
   });
 };

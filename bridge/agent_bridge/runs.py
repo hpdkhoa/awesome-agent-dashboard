@@ -83,6 +83,7 @@ from .boardformat import board_gaps, update_block
 from .planfrom import NO_EDITS, mark_quotes, note_command, plan_prompt, scoped, system_args
 from . import results
 from .copies import Copies, CopyError
+from . import beside as bs
 from .puts import PutError, Puts
 from .forks import ForkError, Forks
 from .livefiles import LiveFiles
@@ -556,6 +557,7 @@ class Runs:
         # read); on_roots tells the others that keep their own copy (the file viewer); env_path is where WORK_ROOTS lives
         self.on_roots: list = []
         self.copies = Copies(self)  # a folder copy per run (copies.py, plan 765e20f1 s2)
+        self.beside = bs.Beside(store, out_dir / "beside", self._log_of)  # Action and Q&A beside running steps (beside.py)
         self.puts = Puts(self.copies)  # Put in real folder, only by the owner's button (puts.py, s3)
         self.forks = Forks(self.copies)  # Fork to a new goal, only by the owner's button (forks.py, s5)
         self.sends = Sends(self)  # a copy sent to another box (sends.py, s9); cli.py gives it this box's address
@@ -729,6 +731,10 @@ class Runs:
     def step(self, todo: list[dict] | None = None) -> list[str]:
         """Acts on the commands still to do. `todo` comes from the listener (listen.py); without it, ask Firestore."""
         log = self._archiver_reports()
+        try:
+            self.beside.refresh()  # beside.py: each beside run's guard lists the step runs going now
+        except Exception as e:  # noqa: BLE001: a guard not refreshed keeps its last list
+            log.append(f"beside guards not refreshed: {redact(str(e), 200)}")
         if todo is None:
             todo = self.store.where("commands", "status", "new") + self.store.where("commands", "status", "waiting")
         # oldest first: Firestore returns them by document id, so two messages to one session could flip (the owner's
@@ -1140,7 +1146,10 @@ class Runs:
         extra = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == "nt"
                  else {"start_new_session": True})
         try:
-            cmd = [*cmd, *self.copies.guard_args(cwd, str((self.store.get(f"commands/{cid}") or {}).get("copyId") or ""))]
+            row = self.store.get(f"commands/{cid}") or {}
+            cmd = [*cmd, *self.copies.guard_args(cwd, str(row.get("copyId") or ""))]
+            if row.get("besideSettings") and not row.get("copyId"):  # beside.py: the write guard on its file tools
+                cmd = [*cmd, "--settings", str(row["besideSettings"])]
         except OSError as e:  # a copy with no write block starts no session
             self.store.update(f"commands/{cid}", {"status": "failed", "error": f"The run could not start: {e}"[:300], "finishedAt": now_iso()})
             raise SpawnFailed(f"{cid}: could not start: {e}") from e
@@ -1353,6 +1362,10 @@ class Runs:
             cwd = said
             if is_step_run(c) and not text.startswith("<run-copy>"):
                 text = self.copies.note(rec) + text
+        if bs.wants(c) and not c.get("copyId"):
+            side = self._beside(c, sid, cwd, text, wt)
+            if side is not False:
+                return side
         fresh, context = self._fresh_choice(c, sid)
         if fresh:
             return self._fresh_message(c, sid, cwd, text, wt, context)
@@ -1400,6 +1413,38 @@ class Runs:
             self.archiver.ask_unarchive(c["id"])
             self.store.update(path, {"archive": "unarchiving"})
         return f"{c['id']}: sent to session {sid}"
+
+    def _beside(self, c: dict, sid: str, cwd: str, text: str, wt: str):
+        """beside.py: an Action or Q&A with its tick on. Held while the step runs it waited for go (waitReason "steps");
+        beside a heavy step it waits ("heavy"); with a step run going, its own fresh session with a handoff, the session
+        check in its prompt and the write guard on its file tools. False: no step run going, it goes on as before."""
+        path = f"commands/{c['id']}"
+
+        def wait(why: str, line: str):
+            if c.get("status") != "waiting" or c.get("waitReason") != why:
+                self.store.update(path, {"status": "waiting", "waitReason": why, "workType": wt, "waitingSince": now_iso()})
+                self._answer_back(c, {"waitReason": why})
+                return line
+            return None
+        held = bs.held_by(self.store, c)
+        if held:
+            return wait("steps", f"{c['id']}: waits for step {', '.join(held)} to end (it said BESIDE-WAIT)")
+        runs = bs.running_steps(self.store, str(c["planId"]), c["id"])
+        if not runs:
+            return False
+        heavy = bs.heavy_of(self.store, str(c["planId"]), runs)
+        if heavy:
+            return wait("heavy", f"{c['id']}: heavy step {', '.join(heavy)} runs alone, the message waits")
+        plan = self.store.get(f"plans/{c['planId']}") or {}
+        parts = (self.store.get(f"planVersions/{c['planId']}_v{plan.get('current', 0)}") or {}).get("parts")
+        settings = self.beside.write_guard(c["id"], runs)
+        self.beside.live[c["id"]] = str(c["planId"])
+        steps = [str(r.get("stepId")) for r in runs]
+        self.store.update(path, {"side": True, "besideSettings": settings, "besideSteps": steps})
+        c = {**c, "side": True, "besideSettings": settings}
+        _, context = self._fresh_choice(c, sid)
+        line = self._fresh_message(c, sid, cwd, bs.note(runs, parts) + text, wt, context)
+        return line + f", beside step {', '.join(steps)}"
 
     def _resources_wait(self, c: dict, folder: str) -> str | None:
         """F10: free disk, RAM and GPU before a run starts (resources.py). Under a limit the run waits (waitReason
@@ -2028,6 +2073,12 @@ class Runs:
                     fields["endGuard"] = g
             except Exception as e:  # the guard never stops a run's end from being written
                 fields["endGuard"] = {"error": redact(str(e), 200), "at": fields["endedAt"]}
+        if (self.store.get(f"commands/{cid}") or {}).get("besideSettings") and fields["status"] in ("done", "failed", "stopped"):
+            try:  # beside.py: its files a running step also wrote, and its send again after BESIDE-WAIT
+                fields.update(self.beside.ended({**(self.store.get(f"commands/{cid}") or {}), **fields},
+                                                str(r.get("result") or "") if fields["status"] == "done" else ""))
+            except Exception as e:  # noqa: BLE001: the check never stops a run's end from being written
+                fields["besideError"] = redact(str(e), 200)
         self.store.update(f"commands/{cid}", fields)
         self.procs.pop(cid, None)
         self.sid_of.pop(cid, None)
