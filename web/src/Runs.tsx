@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useKept } from "./kept";
 import { forSession, QUOTE_EVENT, takeQuote } from "./quote";
 import {
-  addRoot, localRun, newestFirst, PAGE, cancelMessage, checkSession, continueRun, forceMessage, setAutoContinue, planFromSession, PLAN_KINDS, searchRun, sendMessage, setRunMode, startRun, stopRun, useRunMode,
+  addRoot, localRun, newestFirst, PAGE, cancelMessage, checkSession, continueRun, forceMessage, setAutoContinue, planFromSession, PLAN_KINDS, searchRun, sendMessage, setRunMode, startRun, stopRun, clearJob, useRunMode,
   EFFORTS, exactEffort, exactModel, FRESH_OVER, MODELS, setRunPrefs, useRunPrefs, type Fresh, type RunWith,
   type LocalModel, type Machine, type Run, type Session, type Job } from "./data";
 import { postTo, registry } from "./bridge";
@@ -718,6 +718,9 @@ export function JobList({ jobs }: { jobs: Job[] }) {
               <li>Command: <code>{j.command}</code></li>
               <li>Files: <code>{j.out}</code> · <code>{j.progress}</code> · <code>{j.doneMarker}</code></li>
             </ul>
+            {j.state !== "running" && j.state !== "starting" && j.machine &&
+              <button data-job-clear title="Take this finished job off the board; its files stay on the PC"
+                onClick={() => clearJob(j.machine!, j.id)}>Clear</button>}
           </Section>
         );
       })}

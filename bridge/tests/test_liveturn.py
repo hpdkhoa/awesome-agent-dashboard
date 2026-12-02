@@ -1,6 +1,7 @@
 """A (live process takes the next message) and B (warm fork, join back): the owner, 2026-12-02: "Build A + B, with
 Beside guards"."""
 import json
+import os
 import sys
 import time
 
@@ -223,3 +224,60 @@ def test_b_a_fork_that_touches_the_turn_says_beside_wait_and_goes_back_after_it(
     assert not [c for c in [d for p, d in store.docs.items() if p.startswith("commands/")] if c.get("joinOf")]
     runs.step()  # the turn still works: it waits, and never forks again
     assert store.get(f"commands/{again['id']}")["status"] == "waiting" and not store.get(f"commands/{again['id']}").get("forkOf")
+
+
+def test_a_message_for_another_step_starts_a_fresh_session_while_the_live_process_only_holds_jobs(tmp_path, monkeypatch):
+    """The owner, 2026-12-02: "Let a message for a different step go into a new process when the live process has no
+    turn going. do this"; "Fresh session + handoff". Run s116 waited 8 min behind s114's background checks."""
+    store, runs, work = setup(tmp_path, monkeypatch, bg="4")
+    store.put_many({"plans/p1": {"id": "p1", "sessionId": "", "cwd": str(work), "kind": "parts", "format": runs_mod.PLAN_FORMAT}})
+    cmd(store, "c1", action="start", folder=str(work), prompt="bg s114 checks")
+    runs.step()
+    sid = store.get("commands/c1")["sessionId"]
+    store.update("plans/p1", {"sessionId": sid})
+    until(runs, lambda: store.get("commands/c1")["status"] == "done")  # turn ended, the job still runs
+    assert runs.live[sid].alive() and runs.live[sid].idle()
+    cmd(store, "m2", action="message", sessionId=sid, cwd=str(work), prompt="step two", stepId="s116", planId="p1")
+    until(runs, lambda: store.get("commands/m2")["status"] == "done", 3.5)  # before the 4 s job ends
+    m2 = store.get("commands/m2")
+    assert m2["sessionId"] != sid and m2["freshFrom"] == sid and m2["freshWhy"] == "other step"
+    assert m2["pid"] != store.get("commands/c1")["pid"]
+    assert store.get("plans/p1")["sessionId"] == m2["sessionId"]  # the plan follows the step's session
+    assert runs.live[sid].alive()  # the old process still finishes its job in the old session
+
+
+def test_a_message_for_another_step_waits_while_the_live_process_is_in_a_turn(tmp_path, monkeypatch):
+    store, runs, work = setup(tmp_path, monkeypatch)
+    cmd(store, "c1", action="start", folder=str(work), prompt="hello")
+    runs.step()
+    sid = store.get("commands/c1")["sessionId"]
+    live = runs.live[sid]
+    live.cur = "c1"  # a turn going
+    assert runs._step_off_live({"id": "m2", "stepId": "s2"}, sid, str(work), "x", "labs") is None
+    live.cur = None
+    assert runs._step_off_live({"id": "m2"}, sid, str(work), "x", "labs") is None  # no step: as before
+
+
+def test_clear_takes_a_finished_job_off_the_board_and_keeps_its_folder(tmp_path, monkeypatch):
+    from agent_bridge import jobs
+    store, runs, work = setup(tmp_path, monkeypatch)
+    root = tmp_path / "jobs"
+    for jid, done in (("j1", True), ("j2", False)):
+        d = root / jid
+        d.mkdir(parents=True)
+        jobs._write(d / "job.json", {"id": jid, "name": jid, "command": "x", "cwd": str(work), "startedAt": jobs.now_iso()})
+        jobs._write(d / "progress.json", {"beatAt": jobs.now_iso(), "runnerPid": os.getpid()})  # alive
+        if done:
+            jobs._write(d / "done.json", {"id": jid, "exit": 0, "endedAt": jobs.now_iso(), "seconds": 1})
+    runs.jobs = jobs.Jobs(store, "PC", root=root)
+    runs.jobs.scan(force=True)
+    assert store.get("jobs/j1")["state"] == "done" and store.get("jobs/j2")["state"] != "done"
+    cmd(store, "k1", action="job_clear", target="j1")
+    cmd(store, "k2", action="job_clear", target="j2")
+    runs.step()
+    assert store.get("jobs/j1") is None and store.get("commands/k1") is None
+    assert (root / "j1" / "job.json").exists() and (root / "j1" / "cleared.json").exists()
+    assert store.get("commands/k2")["status"] == "failed" and store.get("jobs/j2") is not None  # still going: refused
+    fresh = jobs.Jobs(store, "PC", root=root)  # a bridge restart never brings it back
+    fresh.scan(force=True)
+    assert store.get("jobs/j1") is None

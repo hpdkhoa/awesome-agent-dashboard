@@ -772,7 +772,7 @@ class Runs:
     def _act(self, c: dict, action) -> str | None:
         """One command, by its action."""
         return (self._start(c) if action == "start" else self._message(c) if action == "message"
-                    else self._stop(c) if action == "stop" else self._check(c) if action == "check"
+                    else self._stop(c) if action == "stop" else self._job_clear(c) if action == "job_clear" else self._check(c) if action == "check"
                     else self._plan(c) if action == "plan" else self._approve_generated(c) if action == "approve_generated"
                     else self._delete_plan_files(c) if action == "delete_plan_files"
                     else self._phase(c) if action == "phase"
@@ -1091,6 +1091,24 @@ class Runs:
         if self.live_input:
             return self._spawn_live(cid, cmd, cwd, sid, setting)
         return self._spawn(cid, cmd, cwd)
+
+    def _step_off_live(self, c: dict, sid: str, cwd: str, text: str, wt: str) -> str | None:
+        """A step message whose step differs from the session's live process, while that process has no turn going
+        (only its background jobs keep it): a new process in a fresh session with a handoff, at once (the owner,
+        2026-12-02: "Let a message for a different step go into a new process when the live process has no turn
+        going. do this"; "Fresh session + handoff"). The old process ends its jobs in the old session, so the two
+        never write one log. None: no step, no live process, a turn going, or the same step (it waits as before)."""
+        step = str(c.get("stepId") or "")[:20]
+        live = self.live.get(sid)
+        if not step or live is None or not live.idle():
+            return None
+        if step == (live.setting[4] if live.setting and len(live.setting) > 4 else ""):
+            return None
+        path = self._log_of(sid)
+        context = last_context(path) if path else 0
+        line = self._fresh_message(c, sid, cwd, text, wt, context)
+        self.store.update(f"commands/{c['id']}", {"freshWhy": "other step"})
+        return line + f" (session's live process held step {live.setting[4] if len(live.setting) > 4 else ''} between turns)"
 
     def _feed_live(self, c: dict, sid: str, cwd: str, text: str, wt: str) -> str | None:
         """A: the message goes into the session's live idle process when it runs with the same setting. None when it
@@ -1505,6 +1523,9 @@ class Runs:
         fed = self._feed_live(c, sid, cwd, text, wt)  # A: the session's live idle process takes it
         if fed:
             return fed
+        moved = self._step_off_live(c, sid, cwd, text, wt)  # another step: its own fresh session, no wait
+        if moved:
+            return moved
         why = self.wait_reason(sid, bool(c.get("force")))
         if why == "turn":
             forked = self._fork_turn(c, sid, cwd, text, wt)  # B: a warm fork when the window has room
@@ -1816,6 +1837,20 @@ class Runs:
             gone = True
         self.store.delete(path)
         return f"{c['id']}: plan {pid} deleted, its folder {'removed' if gone else 'was not there'}"
+
+    def _job_clear(self, c: dict) -> str:
+        """The owner's Clear on a finished detached job (jobs.clear): bridge work only, no Claude run. Done, the job's
+        row and the command go; refused (unknown, still going), the command stays failed with why, for the page."""
+        from . import jobs as jobs_mod
+        path, jid = f"commands/{c['id']}", str(c.get("target") or "")
+        try:
+            state = jobs_mod.clear(jid, getattr(self.jobs, "root", None))
+        except ValueError as e:
+            self.store.update(path, {"status": "failed", "endedAt": now_iso(), "error": str(e)})
+            return f"{c['id']}: clear refused, {e}"
+        self.store.delete(f"jobs/{jid}")
+        self.store.delete(path)
+        return f"{c['id']}: job {jid} ({state}) cleared from the board, its folder kept"
 
     def _phase(self, c: dict) -> str:
         """The owner's phase button (the owner, 2026-11-20: "build so the phase change only bridge work, no touch LLM"):

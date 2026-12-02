@@ -33,6 +33,7 @@ from pathlib import Path
 BEAT = 15  # seconds between the runner's beats in progress.json
 STALE = 90  # a beat older than this, with the runner pid gone: the job is lost
 PROGRESS = re.compile(r"^\s*PROGRESS\s+(?:(\d+)\s*/\s*(\d+)|(\d+(?:\.\d+)?)\s*%)\s*(.*)$", re.I)
+CLEARED = "cleared.json"  # the owner cleared it from the board
 KEEP_DAYS = 14  # finished job folders older than this are left out of the scan (the folders stay on disk)
 
 
@@ -264,6 +265,9 @@ class Jobs:
         for d in dirs:
             if d.name in self.sent and self.sent[d.name][0].startswith("final:"):
                 continue
+            if (d / CLEARED).exists():  # the owner's Clear: off the board for good, the folder stays
+                self.sent[d.name] = ("final:", now)
+                continue
             row = read_job(d, now, self.alive)
             if not row:
                 continue
@@ -285,6 +289,21 @@ class Jobs:
         if writes:
             self.store.put_many(writes)
         return log
+
+
+def clear(job_id: str, root: Path | None = None, alive=pid_alive) -> str:
+    """The owner's Clear button on a finished job (the owner, 2026-12-02: "Add a "Clear" button on done jobs. do
+    this."): writes cleared.json in its folder so no scan shows it again. The folder and its files stay. Raises
+    ValueError for an unknown id or a job still going."""
+    root = root or jobs_dir()
+    d = (root / str(job_id)).resolve()
+    if d.parent != root.resolve() or not d.is_dir():
+        raise ValueError(f"no job {job_id}")
+    row = read_job(d, None, alive)
+    if not row or row["state"] not in ("done", "failed", "lost"):
+        raise ValueError(f"job {job_id} is {row['state'] if row else 'unreadable'}: only a finished job clears")
+    _write(d / CLEARED, {"clearedAt": now_iso()})
+    return row["state"]
 
 
 def main(argv: list[str]) -> int:
