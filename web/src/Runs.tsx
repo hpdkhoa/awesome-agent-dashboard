@@ -705,6 +705,7 @@ export function JobList({ jobs }: { jobs: Job[] }) {
               <span className="run-head">
                 <span className={"status " + (j.state === "starting" ? "new" : j.state)}>{JOB_STATE[j.state] ?? j.state}</span>
                 <span>{j.name}</span>
+                {j.targetBox && <span className="chip second" data-job-target title={`Its work runs on ${j.targetBox}`}>on {j.targetBox}{j.targetWhat ? `: ${j.targetWhat}` : ""}</span>}
                 {pct != null && <span className="headline" data-job-progress>{r?.done != null ? `${r.done}/${r.total} ` : ""}{pct}%{r?.note ? ` ${r.note}` : ""}</span>}
               </span>
             }
@@ -731,15 +732,18 @@ export function JobList({ jobs }: { jobs: Job[] }) {
 // Box chips on the Runs tab (the owner, 2026-12-02: "the dashboard need to have a way to check or filter which box is
 // running"; picked "Box chips + count"): All plus one chip per box (registered bridges, machines and the boxes runs name),
 // each with its running count; a tap shows only that box's runs.
-export function BoxChips({ boxes, runs, picked, onPick }: { boxes: string[]; runs: Run[]; picked: string; onPick: (b: string) => void }) {
-  const names = [...new Set([...boxes, ...runs.map((r) => r.machine).filter(Boolean)])].sort();
-  const going = (b?: string) => runs.filter((r) => LIVE.has(r.status) && (!b || r.machine === b)).length;
+// A job whose work runs on another box (job_start target_box) counts on that box too (the owner, 2026-12-03, "A + C").
+export function BoxChips({ boxes, runs, jobs = [], picked, onPick }: { boxes: string[]; runs: Run[]; jobs?: Job[]; picked: string; onPick: (b: string) => void }) {
+  const names = [...new Set([...boxes, ...runs.map((r) => r.machine), ...jobs.map((j) => j.targetBox ?? "")].filter(Boolean))].sort();
+  const live = jobs.filter((j) => j.state === "running" || j.state === "starting");
+  const going = (b?: string) => runs.filter((r) => LIVE.has(r.status) && (!b || r.machine === b)).length
+    + live.filter((j) => (b ? j.machine === b || j.targetBox === b : true)).length;
   return (
     <div className="chips" data-box-chips>
       <button className={"chip" + (picked ? "" : " on")} onClick={() => onPick("")} title="Every box">All · {going()} running</button>
       {names.map((b) => (
         <button key={b} className={"chip" + (picked === b ? " on" : "")} onClick={() => onPick(picked === b ? "" : b)}
-          title={`Only the runs of ${b}; ${going(b)} running now`}>
+          title={`Only the runs and jobs of ${b}; ${going(b)} going now, with the jobs of other boxes whose work runs on ${b}`}>
           {b} · {going(b)}
         </button>
       ))}

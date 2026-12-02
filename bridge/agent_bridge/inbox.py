@@ -2312,20 +2312,27 @@ def server(slog=None):
         return f"Headline set on run {h['run']}."
 
     @mcp.tool()
-    async def job_start(command: str, name: str = "", cwd: str = "", expect_minutes: float = 0) -> str:
+    async def job_start(command: str, name: str = "", cwd: str = "", expect_minutes: float = 0,
+                        target_box: str = "", target_what: str = "") -> str:
         """Start a long job detached (F9): any job you expect to run over about 20 minutes (a render, a build, a
         benchmark, a training run). It runs outside this session, so a stopped, killed or handed-off session leaves
         it going, and the owner's Runs tab shows it under Detached jobs. command: one PowerShell command line (sh on
         Linux); cwd: its folder (this session's folder when empty); expect_minutes: your estimate.
         The job writes out.log (all output), progress.json (a beat every 15 s, the last line) and, when it ends, the
         done marker done.json (exit code). To show done / total, print lines like "PROGRESS 12/40 rendering" or
-        "PROGRESS 30% note". Returns the job id and the three file paths: read them to follow the job."""
+        "PROGRESS 30% note". Returns the job id and the three file paths: read them to follow the job.
+        target_box: the box the job's work really runs on when that is another box (a script here that calls the
+        Ollama of "linux" through a tunnel: target_box="linux"); target_what: what it does there, one line ("qwen3:14b,
+        1100 s116 items"). The page then shows the job as work in progress on that box (its Runs chip and Bridge
+        health); untagged calls show there only as "not tagged" load (the owner, 2026-12-03, "A + C")."""
         from . import jobs
 
         def go():
             run = inbox.running_command() or {}
             meta = {"sessionId": inbox.session_id, "machine": inbox.machine, "runId": run.get("id"),
                     "planId": run.get("planId") or (inbox.open_plan() or {}).get("id"), "stepId": run.get("stepId")}
+            if str(target_box or "").strip():
+                meta.update(targetBox=str(target_box).strip()[:60], targetWhat=" ".join(str(target_what or "").split())[:200])
             job = jobs.start(command, cwd or inbox.cwd, name, expect_minutes, meta)
             row = {k: job.get(k) for k in ("id", "name", "command", "cwd", "startedAt", "expectMinutes", "dir", "out",
                                            "progress", "doneMarker")}
