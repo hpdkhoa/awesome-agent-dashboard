@@ -1,0 +1,181 @@
+"""A: the next message goes into the session's live process (the owner, 2026-12-02: "if the capacity is free too much
+then I want the run can do async without waiting for previous session turn"; picks "A, then fork + join back",
+"Fork only when cache is warm", "Build A + B, with Beside guards").
+
+A run's claude process used to take one prompt on stdin and close it. A turn that started a background job sent its
+result and still held the process until the job ended (run 5bc21d47, 2026-12-02: result at 14:55, process alive for the
+ta_kho job), so every message to that session waited ("turn") though nothing was working.
+
+Now a start or message run reads stream-json on stdin, and stdin stays open. Measured (K:\\tmp\\atest, 2026-12-02): a
+second message written into the same process while a 90 s background job ran was answered 1.5 s later; the job's end
+then ran its own notice turn in the same process, which exited 0 when stdin was closed.
+
+One process, many run rows:
+- the process writes to <first run>.stream; a copier thread appends each line to the .out of the row whose turn is
+  going, so every reader of <run>.out (texts.py, parse_result, the page) is unchanged;
+- a "result" line ends that row's turn: the row finishes (done or failed) while the process stays (live idle);
+- a waiting message for the session with the same model, effort, mode and kind is written into the live process: a
+  new row, no second process, so the conversation never splits;
+- a turn the process starts by itself (a background job's notice) gets its own row (auto "background");
+- stdin closes once the process is idle with no background job for IDLE_CLOSE seconds, so the process ends.
+A bridge restart loses stdin: the adopted process can't take messages; they wait for it as before.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+import uuid
+from pathlib import Path
+
+IDLE_CLOSE = 10.0  # seconds a live process idles with no background job before its stdin closes
+LIVE_FLAGS = ["--input-format", "stream-json"]
+
+
+def user_line(text: str) -> bytes:
+    """One stream-json user message."""
+    return (json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n").encode("utf-8")
+
+
+class Live:
+    """One claude process that takes messages on stdin; its stream is copied line by line to the rows' .out files."""
+
+    def __init__(self, proc, sid: str, stream: Path, out_dir: Path, first: str, setting: tuple, pos: int = 0,
+                 can_feed: bool = True):
+        self.proc, self.sid, self.stream, self.out_dir = proc, sid, stream, out_dir
+        self.setting = setting  # (model, effort, mode, kind, step): a message with another setting is never fed
+        self.cur: str | None = first  # the row whose turn is going
+        self.last = first  # the row that got the last line
+        self.ended: dict[str, int] = {}  # row -> 0 or 1, once its result line passed
+        self.autos: list[tuple[str, str]] = []  # (row id, why) turns the process started by itself, for the bridge to add
+        self.tasks = 0  # background jobs going (background_tasks_changed)
+        self.pos = pos
+        self.can_feed = can_feed and getattr(proc, "stdin", None) is not None
+        self.idle_since: float | None = None
+        self.lock = threading.Lock()
+        self.stop = False
+        self.thread = threading.Thread(target=self._copy, daemon=True)
+        self.thread.start()
+
+    @property
+    def pid(self):
+        return self.proc.pid
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+    def idle(self) -> bool:
+        with self.lock:
+            return self.cur is None and self.alive()
+
+    def feed(self, cid: str, text: str) -> bool:
+        """Writes the message into the process for row cid. False when it can't (stdin gone, busy, ended)."""
+        with self.lock:
+            if not self.can_feed or self.cur is not None or not self.alive():
+                return False
+            try:
+                self.proc.stdin.write(user_line(text))
+                self.proc.stdin.flush()
+            except (OSError, ValueError, AttributeError):
+                self.can_feed = False
+                return False
+            self.cur, self.idle_since = cid, None
+            return True
+
+    def first(self, text: str) -> None:
+        """The first prompt of the process (its row is cur already)."""
+        try:
+            self.proc.stdin.write(user_line(text))
+            self.proc.stdin.flush()
+        except (OSError, ValueError, AttributeError):
+            self.can_feed = False
+
+    def close_input(self) -> None:
+        with self.lock:
+            self.can_feed = False
+            try:
+                self.proc.stdin.close()
+            except (OSError, ValueError, AttributeError):
+                pass
+
+    def should_close(self, now: float) -> bool:
+        """Idle, no background job, for IDLE_CLOSE seconds: stdin closes so the process ends."""
+        with self.lock:
+            return (self.can_feed and self.cur is None and self.tasks == 0 and self.idle_since is not None
+                    and now - self.idle_since >= IDLE_CLOSE)
+
+    def take_autos(self) -> list[tuple[str, str]]:
+        with self.lock:
+            out, self.autos = self.autos, []
+            return out
+
+    def _route(self, raw: bytes) -> None:
+        try:
+            d = json.loads(raw)
+        except (ValueError, UnicodeDecodeError):
+            d = {}
+        kind, sub = d.get("type"), d.get("subtype")
+        with self.lock:
+            if self.cur is None and kind != "system" or self.cur is None and sub == "task_notification":
+                # a turn the process starts by itself: its own row
+                self.cur = uuid.uuid4().hex[:20]
+                self.autos.append((self.cur, str(d.get("summary") or "a background job ended")[:300]))
+            target = self.cur or self.last
+            if sub == "background_tasks_changed":
+                self.tasks = len(d.get("tasks") or [])
+        with open(self.out_dir / f"{target}.out", "ab") as f:
+            f.write(raw if raw.endswith(b"\n") else raw + b"\n")
+        if kind == "result":
+            with self.lock:
+                self.ended[target] = 1 if d.get("is_error") else 0
+                self.last, self.cur, self.idle_since = target, None, time.time()
+        else:
+            self.last = target
+
+    def _copy(self) -> None:
+        buf = b""
+        while not self.stop:
+            try:
+                with open(self.stream, "rb") as f:
+                    f.seek(self.pos)
+                    data = f.read()
+            except OSError:
+                data = b""
+            if data:
+                self.pos += len(data)
+                buf += data
+                *lines, buf = buf.split(b"\n")
+                for line in lines:
+                    if line.strip():
+                        self._route(line + b"\n")
+            elif not self.alive():
+                if buf.strip():
+                    self._route(buf)
+                break
+            else:
+                time.sleep(0.2)
+
+    def drained(self) -> bool:
+        """The process ended and every line it wrote is copied."""
+        return not self.alive() and not self.thread.is_alive()
+
+
+class LiveRow:
+    """Stands in for a row's process in Runs.procs: running until its result line passed, then its code; a row whose
+    process ended before its result takes the exit code."""
+
+    def __init__(self, live: Live, cid: str):
+        self.live, self.cid = live, cid
+        self.returncode = None
+
+    @property
+    def pid(self):
+        return self.live.pid
+
+    def poll(self):
+        if self.returncode is None:
+            if self.cid in self.live.ended:
+                self.returncode = self.live.ended[self.cid]
+            elif self.live.drained():  # the process ended with no result for this row: failed, its .err says why
+                self.returncode = self.live.ended.get(self.cid, self.live.proc.poll() or 1)
+        return self.returncode

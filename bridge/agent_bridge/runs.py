@@ -58,6 +58,8 @@ import shutil
 import re
 import time
 from datetime import datetime, timedelta, timezone
+
+from .liveturn import LIVE_FLAGS, Live, LiveRow
 import signal
 import subprocess
 import threading
@@ -519,6 +521,10 @@ class Runs:
         # folder as the archiver tools in inbox.py (data_dir()/runs/archiver)
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self.procs: dict[str, subprocess.Popen] = {}
+        # A (liveturn.py): a session's claude process that takes the next message on stdin, by session id. live_input
+        # turns it on (cli.py); off, each run is one process with one prompt, as before
+        self.live: dict[str, Live] = {}
+        self.live_input = False
         # p16 (the owner's pick, 2026-11-12: "Add step: read once, then listen"): while a message waits for its
         # session's turn, the 5 s step asked Firestore each time for the running run's session and for meta/runs
         # (406 reads in 21 min, measured). Each running run's session is now read once and kept here; meta/runs comes
@@ -578,6 +584,20 @@ class Runs:
                 log.append(self._finish(c["id"], self.procs[c["id"]]) + " (finished from its .out after a bridge restart)")
                 continue
             live = live_claude(c.get("pid"), c.get("startedAt", "")) if c.get("action") in ("start", "message") else None
+            if live is None and c.get("liveIn") and c.get("pid"):  # A: a fed or own-turn row: its process began earlier
+                first = self.store.get(f"commands/{c['liveIn']}") or {}
+                live = live_claude(c.get("pid"), first.get("startedAt", ""))
+            if live is not None and c.get("liveIn") and c.get("sessionId"):
+                # A: follow the stream again from where this row's .out ends; stdin is gone, so no message is fed
+                stream = self.out_dir / f"{c['liveIn']}.stream"
+                pos = int(c.get("streamFrom") or 0) + (out.stat().st_size if out.is_file() else 0)
+                lv = Live(_Adopted(live), c["sessionId"], stream, self.out_dir, c["id"], (), pos, can_feed=False)
+                lv.cwd = c.get("cwd") or c.get("folder") or ""
+                self.live[c["sessionId"]] = lv
+                self.procs[c["id"]] = LiveRow(lv, c["id"])
+                self.sid_of[c["id"]] = c["sessionId"]
+                log.append(f"{c['id']}: live process still running after a bridge restart (pid {live.pid}), followed again")
+                continue
             if live is not None:  # i10: keep following it; it ends through _finish like a run this bridge started
                 self.procs[c["id"]] = _Adopted(live)
                 if c.get("sessionId"):
@@ -764,6 +784,7 @@ class Runs:
             log += self.rounds.scan()
         except Exception as e:  # noqa: BLE001: the round count never stops the runs
             log.append(f"round budget failed: {type(e).__name__}: {str(e)[:200]}")
+        log += self._live_scan()
         for cid, p in list(self.procs.items()):
             if p.poll() is not None:
                 log.append(self._finish(cid, p))
@@ -1008,16 +1029,111 @@ class Runs:
         self.store.update(f"commands/{c['id']}", {"status": "failed", "error": "Unknown action."})
         return f"{c['id']}: refused, unknown action"
 
-    def _spawn(self, cid: str, cmd: list[str], cwd: str) -> subprocess.Popen:
-        """The prompt goes on stdin, never on the command line (the owner's pick, 2026-11-25: "Prompt via stdin"): a
-        fresh-session handoff of ~31,000 chars passed the Windows command-line limit of 32,767 (WinError 206) and the
-        run never started. A spawn that still fails marks its row failed and raises SpawnFailed, which step() catches
-        for that one command, so one bad run never stalls the watch loop (it retried every 6 s, every other run waited)."""
+    def _run_opened(self, cid: str) -> None:
         try:  # plan 765e20f1 s1: a Run step message opens its run's own result
             results.run_started(self.store, self.store.get(f"commands/{cid}") or {}, self.machine,
                                 self.claims.next_run if self.claims is not None else None)
         except (Exception, SystemExit) as e:  # a result that is not opened never stops a run; its first report opens it
             print(f"result not opened for run {cid}: {redact(str(e), 200)}", flush=True)
+
+    def _spawn_live(self, cid: str, cmd: list[str], cwd: str, sid: str, setting: tuple) -> Live:
+        """A (liveturn.py): the run's process reads stream-json on stdin, which stays open; its output goes to
+        <cid>.stream and is copied to each row's .out. Same env, window flags and guard args as _spawn."""
+        self._run_opened(cid)
+        env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+        extra = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == "nt"
+                 else {"start_new_session": True})
+        try:
+            cmd = [*cmd, *self.copies.guard_args(cwd, str((self.store.get(f"commands/{cid}") or {}).get("copyId") or ""))]
+        except OSError as e:
+            self.store.update(f"commands/{cid}", {"status": "failed", "error": f"The run could not start: {e}"[:300], "finishedAt": now_iso()})
+            raise SpawnFailed(f"{cid}: could not start: {e}") from e
+        cmd, prompt = stdin_prompt(cmd)
+        stream = self.out_dir / f"{cid}.stream"
+        try:
+            (self.out_dir / f"{cid}.out").write_bytes(b"")
+            with open(stream, "wb") as out, open(self.out_dir / f"{cid}.err", "w", encoding="utf-8") as err:
+                p = self.popen([*cmd, *LIVE_FLAGS], cwd=cwd, env=env, stdout=out, stderr=err, stdin=subprocess.PIPE, **extra)
+        except OSError as e:
+            self.store.update(f"commands/{cid}", {"status": "failed", "error": f"The run could not start: {e}"[:300],
+                                                  "finishedAt": now_iso()})
+            raise SpawnFailed(f"{cid}: could not start: {e}") from e
+        live = Live(p, sid, stream, self.out_dir, cid, setting)
+        live.cwd = cwd
+        live.first(prompt or "")
+        self.live[sid] = live
+        self.procs[cid] = LiveRow(live, cid)
+        self.sid_of[cid] = sid
+        return live
+
+    def _spawn_for(self, cid: str, cmd: list[str], cwd: str, sid: str, setting: tuple):
+        """_spawn_live when live input is on, else _spawn. Returns what has the pid."""
+        if self.live_input:
+            return self._spawn_live(cid, cmd, cwd, sid, setting)
+        return self._spawn(cid, cmd, cwd)
+
+    def _feed_live(self, c: dict, sid: str, cwd: str, text: str, wt: str) -> str | None:
+        """A: the message goes into the session's live idle process when it runs with the same setting. None when it
+        can't (no live process, busy, another setting, stdin gone): the message goes on as before."""
+        live = self.live.get(sid)
+        if live is None or not live.idle() or not live.can_feed:
+            return None
+        mode, kind = self.mode(c), c.get("kind") if c.get("kind") in KINDS else ""
+        model, effort = self.run_with(c)
+        step = str(c.get("stepId") or "")[:20]
+        if (model, effort, mode, kind, step) != live.setting or getattr(live, "cwd", None) != cwd:
+            return None
+        if c.get("generate"):
+            try:
+                ensure_plan_data_ignored(cwd)
+            except OSError:
+                pass  # a read-only .gitignore never stops the order
+        text, kb = self.kb_first(c, text)
+        text, bu = self.board_first(c, text)
+        self._run_opened(c["id"])
+        start = live.pos
+        if not live.feed(c["id"], text):
+            return None
+        self.procs[c["id"]] = LiveRow(live, c["id"])
+        self.sid_of[c["id"]] = sid
+        (self.out_dir / f"{c['id']}.out").touch()
+        self.store.update(f"commands/{c['id']}", {"status": "running", "workType": wt, "pid": live.pid, "startedAt": now_iso(),
+                                                  "permissionMode": mode, "model": model, "effort": effort,
+                                                  "liveIn": live.stream.stem, "streamFrom": start, "waitReason": None, **kb, **bu})
+        self._answer_back(c, {"waitReason": None})
+        return f"{c['id']}: sent into the live process of session {sid} (pid {live.pid})"
+
+    def _live_scan(self) -> list[str]:
+        """A: rows for turns a live process started by itself, stdin closed on idle processes with no background job,
+        ended processes dropped once their rows finished."""
+        log, now = [], time.time()
+        for sid, live in list(self.live.items()):
+            for rid, why in live.take_autos():
+                first = self.store.get(f"commands/{live.stream.stem}") or {}
+                self.store.put_many({f"commands/{rid}": {
+                    "id": rid, "action": "message", "machine": self.machine, "sessionId": sid,
+                    "cwd": getattr(live, "cwd", first.get("cwd") or first.get("folder") or ""),
+                    "prompt": f"(the session's own turn) {why}", "auto": "background", "status": "running",
+                    "createdAt": now_iso(), "startedAt": now_iso(), "pid": live.pid, "workType": first.get("workType"),
+                    "model": live.setting[0] if live.setting else first.get("model"),
+                    "effort": live.setting[1] if live.setting else first.get("effort"),
+                    "permissionMode": first.get("permissionMode"), "liveIn": live.stream.stem}})
+                self.procs[rid] = LiveRow(live, rid)
+                self.sid_of[rid] = sid
+                log.append(f"{rid}: session {sid} started a turn by itself ({why[:80]})")
+            if live.should_close(now):
+                live.close_input()
+                log.append(f"session {sid}: live process idle with no background job, input closed")
+            if live.drained() and not any(isinstance(p, LiveRow) and p.live is live for p in self.procs.values()):
+                self.live.pop(sid, None)
+        return log
+
+    def _spawn(self, cid: str, cmd: list[str], cwd: str) -> subprocess.Popen:
+        """The prompt goes on stdin, never on the command line (the owner's pick, 2026-11-25: "Prompt via stdin"): a
+        fresh-session handoff of ~31,000 chars passed the Windows command-line limit of 32,767 (WinError 206) and the
+        run never started. A spawn that still fails marks its row failed and raises SpawnFailed, which step() catches
+        for that one command, so one bad run never stalls the watch loop (it retried every 6 s, every other run waited)."""
+        self._run_opened(cid)
         env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
         # CREATE_NO_WINDOW: the bridge runs as pythonw, so without it every claude run opened a console window on the
         # owner's screen (the owner, 2026-11-26: "the Claude CLI pop up and close directly"; pick "Fallback + no window")
@@ -1109,7 +1225,7 @@ class Runs:
         if c.get("forkPlan"):  # the fork's session: it drafts the plan and changes no file (forks.py)
             cmd += ["--disallowedTools", NO_EDITS]
             self.store.update(f"plans/{c['planId']}", {"sessionId": sid, "updatedAt": now_iso()})
-        p = self._spawn(c["id"], cmd, c["folder"])
+        p = self._spawn_for(c["id"], cmd, c["folder"], sid, (model, effort, mode, "", ""))
         self.store.update(path, {"status": "running", "sessionId": sid, "workType": wt, "pid": p.pid,
                                  "startedAt": now_iso(), "permissionMode": mode, "model": model, "effort": effort, **kb})
         return f"{c['id']}: started {'one-off (not kept) ' if not keep else ''}session {sid} in {c['folder']}"
@@ -1119,6 +1235,9 @@ class Runs:
         for k, p in list(self.procs.items()):
             if p.poll() is None and self._session_of(k) == session_id:
                 return "turn"  # a run of this bridge is working in it
+        live = self.live.get(session_id)
+        if live is not None and live.alive():
+            return "turn"  # A: its live process, busy, set up otherwise, or no longer taking input
         return log_wait_reason(self.logs, session_id, force, self.procs_seen)
 
     def _session_of(self, cid: str) -> str:
@@ -1237,6 +1356,9 @@ class Runs:
         fresh, context = self._fresh_choice(c, sid)
         if fresh:
             return self._fresh_message(c, sid, cwd, text, wt, context)
+        fed = self._feed_live(c, sid, cwd, text, wt)  # A: the session's live idle process takes it
+        if fed:
+            return fed
         why = self.wait_reason(sid, bool(c.get("force")))
         if why:
             if c.get("status") != "waiting" or c.get("waitReason") != why:
@@ -1268,7 +1390,9 @@ class Runs:
         text, kb = self.kb_first(c, text)
         text, bu = self.board_first(c, text)
         kb = {**kb, **bu}
-        p = self._spawn(c["id"], message_command(self.claude, text, sid, mode, kind, str(c.get("stepId") or "")[:20], model, effort), cwd)
+        step = str(c.get("stepId") or "")[:20]
+        p = self._spawn_for(c["id"], message_command(self.claude, text, sid, mode, kind, step, model, effort), cwd, sid,
+                            (model, effort, mode, kind, step))
         self.store.update(path, {"status": "running", "workType": wt, "pid": p.pid, "startedAt": now_iso(),
                                  "permissionMode": mode, "model": model, "effort": effort, **kb})
         self._answer_back(c, {"waitReason": None})
@@ -1363,8 +1487,9 @@ class Runs:
         prompt = handoff_prompt(sid, str(path or ""), turns, text, plan_id, context, parts)
         mode, kind = self.mode(c), c.get("kind") if c.get("kind") in KINDS else ""
         model, effort = self.run_with(c)
-        cmd = start_command(self.claude, prompt, new_sid, mode, model, effort, kind=kind, step=str(c.get("stepId") or "")[:20])
-        p = self._spawn(c["id"], cmd, cwd)
+        step = str(c.get("stepId") or "")[:20]
+        cmd = start_command(self.claude, prompt, new_sid, mode, model, effort, kind=kind, step=step)
+        p = self._spawn_for(c["id"], cmd, cwd, new_sid, (model, effort, mode, kind, step))
         self.store.update(f"commands/{c['id']}", {"status": "running", "workType": wt, "pid": p.pid, "startedAt": now_iso(),
                                                   "permissionMode": mode, "model": model, "effort": effort,
                                                   "sessionId": new_sid, "freshFrom": sid, "contextTokens": context, "waitReason": None, **kb})
