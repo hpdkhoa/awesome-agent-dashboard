@@ -266,7 +266,7 @@ export type Run = {
   target?: string;
   cwd?: string;
   status: "new" | "waiting" | "running" | "stopping" | "done" | "stopped" | "failed" | "lost" | "cancelled" | "paused";
-  action: "start" | "stop" | "message" | "check" | "plan" | "approve_generated" | "continue" | "auto_continue" | "add_root" | "search" | "local" | "phase";
+  action: "start" | "stop" | "job_clear" | "message" | "check" | "plan" | "approve_generated" | "continue" | "auto_continue" | "add_root" | "search" | "local" | "phase";
   // plan 1c08f4c2 s3/s4 local run (bridge localrun.py): this machine's Ollama; tokens, never dollars (s5: "$0")
   files?: string[]; promptTokens?: number | null; outputTokens?: number | null; tokensPerSec?: number | null; loadMs?: number | null;
   numCtx?: number | null; stoppedOnRepeat?: boolean; context?: { name: string; chars: number; sent: number; chunks: string | null }[];
@@ -1113,6 +1113,13 @@ export const continueRun = (machine: string, target: string) => {
 export const setAutoContinue = (machine: string, target: string, on: boolean) => {
   const id = newId();
   return setDoc(doc(db, "commands", id), { id, action: "auto_continue", machine, target, on, status: "new", createdAt: new Date().toISOString() });
+};
+
+// The owner's Clear on a finished detached job (2026-12-02: "Add a "Clear" button on done jobs. do this."): the job's
+// bridge marks its folder cleared and drops its row; the files stay on that PC.
+export const clearJob = (machine: string, target: string) => {
+  const id = newId();
+  return setDoc(doc(db, "commands", id), { id, action: "job_clear", machine, target, status: "new", createdAt: new Date().toISOString() });
 };
 
 export const stopRun = (machine: string, target: string) => {
