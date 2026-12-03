@@ -1497,6 +1497,10 @@ class Runs:
             self.store.update(path, {"status": "failed", "error": "A message needs a session and some text."})
             self._answer_back(c, {"status": "answered", "error": "A message needs a session and some text."})
             return f"{c['id']}: refused, empty"
+        to = self._handed_to(sid) if c.get("fresh") != "never" else sid
+        if to != sid:  # o8 route (the owner, 2026-12-03: "Route to the new session"): no second handoff of one session
+            self.store.update(path, {"sessionId": to, "routedFrom": sid})
+            c, sid = {**c, "sessionId": to, "routedFrom": sid}, to
         cwd = self.copies.standing(cwd)  # a copy that is gone: its plan's folder
         wt = work_type_of(cwd, self.roots)
         if wt == "other" or not os.path.isdir(cwd):
@@ -1696,6 +1700,19 @@ class Runs:
         if choice == "auto" and path is None:
             return False, 0  # nothing to measure: resume as before
         return should_fresh(choice, context, over), context
+
+    def _handed_to(self, sid: str) -> str:
+        """The newest session an idle handoff (o8) moved this session to, followed down the chain; sid when none. A
+        message for a handed-off session goes there, so one session is handed off once (the owner, 2026-12-03, plan
+        5932c351: "Route to the new session"). "Resume as is" (fresh "never") keeps the old session."""
+        seen = {sid}
+        while True:
+            rows = [r for r in self.store.where("commands", "freshFrom", sid)
+                    if r.get("freshWhy") == "idle" and r.get("sessionId") and r["sessionId"] not in seen]
+            if not rows:
+                return sid
+            sid = max(rows, key=lambda r: str(r.get("startedAt") or ""))["sessionId"]
+            seen.add(sid)
 
     def _idle_choice(self, c: dict, sid: str) -> tuple[bool, int]:
         """(hand off because the session is idle over 1 hour with over 200k tokens?, its context): should_fresh_idle."""

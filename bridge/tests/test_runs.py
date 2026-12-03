@@ -550,10 +550,10 @@ def test_a_message_to_an_idle_big_session_goes_to_a_fresh_session(tmp_path, monk
     from datetime import datetime, timedelta, timezone
 
     store, runs, work = setup(tmp_path, monkeypatch)
-    log = tmp_path / "logs" / "proj" / "old-session.jsonl"
     store.put_many({"meta/runs": {"freshOver": 500000}})
 
-    def case(cid, minutes, context, **f):
+    def case(cid, minutes, context, sid="old-session", **f):
+        log = tmp_path / "logs" / "proj" / f"{sid}.jsonl"
         at = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
         log.write_text("\n".join(json.dumps(x) for x in [
             {"type": "user", "timestamp": at, "origin": {"kind": "human"}, "message": {"content": "first ask"}},
@@ -561,21 +561,29 @@ def test_a_message_to_an_idle_big_session_goes_to_a_fresh_session(tmp_path, monk
                                                                 "usage": {"cache_read_input_tokens": context}}},
             {"type": "assistant", "timestamp": at, "message": {"stop_reason": "end_turn", "model": "m", "content": []}},
         ]) + "\n", encoding="utf-8")
-        cmd(store, cid, action="message", sessionId="old-session", cwd=str(work), prompt="carry on", **f)
+        cmd(store, cid, action="message", sessionId=sid, cwd=str(work), prompt="carry on", **f)
         runs.step()
         return store.get(f"commands/{cid}")
 
     c = case("i1", 61, 200001)
     assert c["freshFrom"] == "old-session" and c["freshWhy"] == "idle" and c["contextTokens"] == 200001
     wait_done(runs, "i1", store)
+    new = c["sessionId"]
+    # the owner, 2026-12-03 ("Route to the new session"): a later message for the old session goes to its handoff session
+    c = case("i1b", 61, 400000)
+    assert c["sessionId"] == new and c["routedFrom"] == "old-session" and "freshFrom" not in c
+    wait_done(runs, "i1b", store)
+    c = case("i1c", 61, 400000, fresh="never")  # "Resume as is" keeps the old session
+    assert c["sessionId"] == "old-session" and "routedFrom" not in c and "freshFrom" not in c
+    wait_done(runs, "i1c", store)
     for cid, minutes, context, f in (("i2", 59, 400000, {}), ("i3", 61, 200000, {}), ("i4", 61, 400000, {"fresh": "never"})):
-        c = case(cid, minutes, context, **f)
-        assert c["sessionId"] == "old-session" and "freshFrom" not in c, cid
+        c = case(cid, minutes, context, sid="other-session", **f)
+        assert c["sessionId"] == "other-session" and "freshFrom" not in c, cid
         wait_done(runs, cid, store)
     # a session in a turn or open in the app still waits: no fresh session is started for it
     for cid, why in (("i5", "turn"), ("i6", "app")):
         monkeypatch.setattr(runs, "wait_reason", lambda sid, force=False, w=why: w)
-        c = case(cid, 61, 400000)
+        c = case(cid, 61, 400000, sid="other-session")
         assert c["status"] == "waiting" and c["waitReason"] == why and "freshFrom" not in c, cid
 
 
