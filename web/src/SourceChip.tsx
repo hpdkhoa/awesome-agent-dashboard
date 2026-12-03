@@ -24,7 +24,8 @@ export function srcKind(id: string): Kind {
   if (PARTS.includes(id)) return "part";
   if (/^(dec|att|les|rule|find):\d+$/.test(id)) return "record";
   if (FILE.test(id)) return "file";
-  if (/^(step:)?s\w{0,18}$/.test(id)) return "step";
+  // a step id: s-ids, or letters then a digit (i1, t2); bridge inbox.py STEP_ID (the owner, 2026-12-03: "allow")
+  if (/^(step:)?(s\w{0,18}|[a-z]{1,3}\d\w{0,16})$/.test(id)) return "step";
   return "";
 }
 

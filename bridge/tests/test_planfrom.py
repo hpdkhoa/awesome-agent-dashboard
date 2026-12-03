@@ -495,3 +495,10 @@ def test_an_update_board_run_posts_a_board_only_version_with_no_switch():
                                     "status": "running", "prompt": "fix it", "startedAt": "t2"}})
     with pytest.raises(ValueError, match="Action message"):
         ib.plan_version(pid, "", "x", parts={**cur, "board": board})
+
+
+def test_a_step_source_chip_takes_any_plans_step_ids_not_only_s_ids():
+    # the owner, 2026-12-03, plan 4672cf3d (steps i1 to i11): "allow and auto done the work needed"
+    from agent_bridge.inbox import check_sources, src_kind
+    assert [src_kind(x) for x in ("i1", "step:i11", "s3k", "t2", "goal", "les:5", "nope")] == ["step", "step", "step", "step", "part", "record", ""]
+    assert check_sources(["i1", "i11", "s3k"], ["i1", "i11"]) == ["s3k"]  # a step id the plan does not have is refused

@@ -407,6 +407,7 @@ def clean_materials(items) -> list[dict]:
 # chip on the page (no refusal until s6 rolls every plan onto sources).
 SRC_PARTS = ("goal", "summary", "rules", "lessons", "leftover", "steps")
 SRC_RECORD = re.compile(r"^(dec|att|les|rule|find):\d+$")
+STEP_ID = r"^(step:)?(s\w{0,18}|[a-z]{1,3}\d\w{0,16})$"  # web/src/SourceChip.tsx srcKind
 SRC_FILE = re.compile(r"^(?P<path>[A-Za-z]:[\\/][^#]+?)(?::(?P<line>\d+)|#(?P<quote>.+))?$")
 
 
@@ -423,7 +424,9 @@ def src_kind(sid: str) -> str:
         return "record"
     if SRC_FILE.match(sid):
         return "file"
-    if re.match(r"^(step:)?s\w{0,18}$", sid):
+    # a step id: s-ids (s3k, s101), or any plan's own form, letters then a digit (i1, t2, o3); the owner, 2026-12-03,
+    # on plan 4672cf3d's i-steps: "allow and auto done the work needed"
+    if re.match(STEP_ID, sid):
         return "step"
     return ""
 
