@@ -6,7 +6,7 @@ import { RUN_LIVE, type PlanStep, type Run, type StepReport } from "./data";
 import { openItems, sortReply } from "./reportSort";
 
 export type Card = { done?: string; missed?: string };
-export type LiveResult = { done: string; missed: string; from: "card" | "step" };
+export type LiveResult = { done: string; missed: string; from: "card" | "step" }; // from: where Missed came from
 
 const lineText = (it: { kind: string; text?: string }) => (it.kind === "line" ? it.text ?? "" : "");
 
@@ -19,24 +19,19 @@ export function doneOfStep(reply: string, report?: StepReport | null): string {
   return reply.split("\n").map((l) => l.replace(/^[-*\s]+/, "").trim()).find(Boolean) ?? "";
 }
 
-// The card's text holds while it is as new as the step's last word on it. A step that reported done or failed after
-// the card was written shows its own report.
-export function liveResult(card: Card | undefined, sv: PlanStep | undefined, cardAt: string): LiveResult {
+// Done and Missed come from the step's own newest report, never from the card the plan version wrote (the owner's pick,
+// 2026-12-03: "One place, from the report": each done step prints its text once, in its Steps card, from its newest
+// report; At a glance names only the done ids and titles). A report: the newest version with report fields, else the
+// newest done or failed reply that is not the receipt line the bridge writes when done settles (stepcheck.py).
+// No report yet: Done says so, Missed keeps the card's words (what the step still has to do).
+export function liveResult(card: Card | undefined, sv: PlanStep | undefined): LiveResult {
   const open = (r?: { reply: string; report?: StepReport | null }) => (r ? openItems(r.reply, r.report).map((t) => t.split(" → ")[0]) : []);
-  const last = sv?.versions[sv.versions.length - 1];
-  const final = !!sv && (sv.state === "done" || sv.state === "failed");
-  const newer = !!last && (!cardAt || last.at > cardAt);
-  if (final && newer) {
-    // the newest version that reports the work: one with report fields, else a reply that is not the receipt line the
-    // bridge writes when done settles (stepcheck.py: "Receipt: pictures passed")
-    const back = [...sv.versions].reverse();
-    const rep = back.find((x) => x.report) ?? back.find((x) => x.reply?.trim() && !/^\s*-?\s*Receipt:/.test(x.reply));
-    const done = rep ? doneOfStep(rep.reply, rep.report) : "";
-    return { done: done || "not written yet", missed: open(rep).join(" · ") || "nothing", from: "step" };
-  }
-  const done = card?.done || (!sv || sv.state === "next" ? "nothing yet" : "not written yet");
-  const missed = card?.missed || open(last).join(" · ") || "nothing";
-  return { done, missed, from: "card" };
+  const back = [...(sv?.versions ?? [])].reverse();
+  const rep = back.find((x) => x.report) ??
+    back.find((x) => (x.state === "done" || x.state === "failed") && x.reply?.trim() && !/^\s*-?\s*Receipt:/.test(x.reply));
+  if (rep) return { done: doneOfStep(rep.reply, rep.report) || "not written yet", missed: open(rep).join(" · ") || "nothing", from: "step" };
+  const done = !sv || sv.state === "next" ? "nothing yet" : "no report yet";
+  return { done, missed: card?.missed || "nothing", from: "card" };
 }
 
 // Each step once, the first time its id comes (a plan whose steps part names one id twice shows it once).

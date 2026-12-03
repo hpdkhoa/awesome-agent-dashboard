@@ -8,23 +8,29 @@ const step = (state: PlanStep["state"], versions: PlanStep["versions"]): PlanSte
 const v = (at: string, reply: string, report?: PlanStep["versions"][number]["report"]) => ({ n: 1, state: "done", reply, at, planVersion: 3, report });
 
 describe("liveResult", () => {
-  it("a step done after its card shows the step report, not the old card", () => {
+  // the owner's pick, 2026-12-03: "One place, from the report"
+  it("a done step shows its newest report, not the card", () => {
     const sv = step("done", [v("2026-12-01T20:00:00Z", "- vLLM 11/12, 29.65 tok/s", { built: ["vLLM runner on branch vllm-runner"], not_done: [{ item: "merge", fix: "ask" }] })]);
-    const r = liveResult({ done: "vLLM compare: not started", missed: "" }, sv, "2026-11-30T10:00:00Z");
+    const r = liveResult({ done: "vLLM compare: not started", missed: "" }, sv);
     expect(r).toEqual({ done: "vLLM runner on branch vllm-runner", missed: "merge", from: "step" });
   });
-  it("a card written after the step's last report keeps its words", () => {
+  it("a card written after the report never wins (0637ccc0 s7 said Not started)", () => {
     const sv = step("done", [v("2026-11-30T10:00:00Z", "built it")]);
-    expect(liveResult({ done: "Runner built", missed: "nothing" }, sv, "2026-12-01T00:00:00Z")).toEqual({ done: "Runner built", missed: "nothing", from: "card" });
+    expect(liveResult({ done: "Not started", missed: "All of it" }, sv)).toEqual({ done: "built it", missed: "nothing", from: "step" });
   });
-  it("a running step keeps the card; a step with no record says nothing yet", () => {
-    const sv = step("now", [v("2026-12-02T00:00:00Z", "started")]);
-    expect(liveResult({ done: "half" }, sv, "2026-12-01T00:00:00Z").from).toBe("card");
-    expect(liveResult(undefined, undefined, "2026-12-01T00:00:00Z")).toEqual({ done: "nothing yet", missed: "nothing", from: "card" });
+  it("a running step shows its last round's report; a progress note is not a report", () => {
+    const sv = step("now", [v("2026-12-01T00:00:00Z", "", { built: ["round 1 built"] }), { ...v("2026-12-02T00:00:00Z", "started"), state: "now" }]);
+    expect(liveResult({ done: "half" }, sv).done).toBe("round 1 built");
+    const only = step("now", [{ ...v("2026-12-02T00:00:00Z", "started"), state: "now" }]);
+    expect(liveResult({ done: "half", missed: "tests" }, only)).toEqual({ done: "no report yet", missed: "tests", from: "card" });
   });
-  it("a done step with no report fields takes the reply's first line", () => {
-    const sv = step("done", [v("2026-12-02T00:00:00Z", "\n- Agent tools moved to the bridge\n- more")]);
-    expect(liveResult({ done: "Agent tools: not started" }, sv, "2026-12-01T00:00:00Z").done).toMatch(/Agent tools moved to the bridge/);
+  it("no record: nothing yet; the card's Missed says what is still to do", () => {
+    expect(liveResult(undefined, undefined)).toEqual({ done: "nothing yet", missed: "nothing", from: "card" });
+    expect(liveResult({ done: "Draft path", missed: "Step not run" }, undefined)).toEqual({ done: "nothing yet", missed: "Step not run", from: "card" });
+  });
+  it("the receipt line is skipped; a reply without report fields gives its first line", () => {
+    const sv = step("done", [v("2026-12-02T00:00:00Z", "\n- Agent tools moved to the bridge\n- more"), v("2026-12-02T01:00:00Z", "- Receipt: pictures passed")]);
+    expect(liveResult({ done: "Agent tools: not started" }, sv).done).toMatch(/Agent tools moved to the bridge/);
   });
 });
 
