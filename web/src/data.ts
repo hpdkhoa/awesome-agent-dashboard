@@ -153,7 +153,7 @@ export type Parts = {
   // not change the step then the version is kept"): the bridge counts the changes of the step's text; vSince is the plan
   // version where this text began. None on versions made before A: v1.
   // needs (2026-11-30): the step ids that must be done first, proposed by the session (needs.ts).
-  steps: { id: string; title: string; does: string; check: string; needs?: string[] | null; new?: boolean; v?: number; vSince?: number }[];
+  steps: { id: string; title: string; does: string; check: string; needs?: string[] | null; new?: boolean; optional?: boolean; v?: number; vSince?: number }[];
   cite?: string; // the owner's words the plan reads, in log order (2026-11-05); part 1 says what the plan is for
   board?: Board; // the plan's main look (bridge inbox.py clean_board; the owner's pick, 2026-11-16, "Product board, new fields")
 };
@@ -765,7 +765,8 @@ export const tickHarness = (planId: string, h: HarnessItem, ok: boolean, v: numb
 // so it can't send a step's done report.
 // Async (the owner's picks, 2026-11-16: "Marked steps run together, max N", "Heavy tick: runs alone"): together lets the
 // step run beside other ticked steps, each in its own fresh session; heavy makes it run alone. maxTogether: N (default 2).
-export type StepPick = RunWith & { runner?: "claude"; together?: boolean; heavy?: boolean; needs?: OwnNeeds };
+// optional (needs.ts optionalOf): the owner's tick; true makes the step optional, false keeps it required.
+export type StepPick = RunWith & { runner?: "claude"; together?: boolean; heavy?: boolean; needs?: OwnNeeds; optional?: boolean };
 // autoTick (C, the owner's pick 2026-11-25: "for c default is off"): the bridge ticks the check a session proposes.
 export type PlanPicks = { planId: string; steps: Record<string, StepPick>; maxTogether?: number; autoTick?: boolean };
 export const setAutoTick = (planId: string, on: boolean) =>

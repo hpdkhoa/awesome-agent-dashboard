@@ -1,6 +1,6 @@
 // Needs per step and Run selected (the owner, 2026-11-30), the page's twin of bridge/tests/test_needs.py.
 import { describe, expect, it } from "vitest";
-import { needsLabel, needsNote, needsOf, selectedState } from "../web/src/needs";
+import { directNeeds, needsLabel, needsNote, needsOf, optionalOf, optionalState, selectedState } from "../web/src/needs";
 
 const steps = [{ id: "a" }, { id: "b", needs: [] }, { id: "c", needs: ["a"] }, { id: "d", needs: ["c", "gone", "d"] }];
 
@@ -23,5 +23,19 @@ describe("needs", () => {
     expect(selectedState(steps, n, ["c"], (x) => (x === "a" ? "checking" : undefined)).c).toEqual({ can: true, wait: ["a"], miss: [] });
     const loop = [{ id: "x", needs: ["y"] }, { id: "y", needs: ["x"] }];
     expect(selectedState(loop, needsOf(loop), ["x", "y"], () => undefined).x.can).toBe(false);
+  });
+});
+
+describe("optional steps (the owner, 2026-12-03: \"Tick trên thẻ bước, chủ duyệt\")", () => {
+  const steps = [{ id: "a" }, { id: "b", optional: true }, { id: "c", needs: ["a", "b"] }, { id: "d" }];
+  it("a proposal alone changes nothing; the owner's tick drops the step from every need", () => {
+    expect(optionalState(steps[1])).toBe("proposed");
+    expect(needsOf(steps).c).toEqual(["a", "b"]);
+    const rows = { b: { optional: true } };
+    expect(optionalOf(steps, rows)).toEqual(["b"]);
+    expect(optionalState(steps[1], rows)).toBe("yes");
+    expect(needsOf(steps, rows).c).toEqual(["a"]);
+    expect(directNeeds(steps, needsOf(steps, rows), "d", ["b"])).toEqual(["a", "c"]);
+    expect(optionalState(steps[1], { b: { optional: false } })).toBe("no");
   });
 });

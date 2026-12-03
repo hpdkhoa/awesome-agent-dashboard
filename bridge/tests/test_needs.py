@@ -210,3 +210,34 @@ def test_a_question_joins_the_step_of_its_own_run():
     assert (q["planId"], q["stepId"]) == (pid, "s3")
     q = store.get(f"inbox/{ib.post('question', 'Q', 't', opts, 0)}")
     assert q["stepId"] == "s1"
+
+
+def test_an_optional_step_the_owner_ticked_holds_no_step():
+    """The owner, 2026-12-03 (plan b903c5db): "thêm optional tick cho steps để ghi nhớ và tôi duyệt step nào optional
+    step nào không"; pick "Tick trên thẻ bước, chủ duyệt"."""
+    steps = [{"id": "a"}, {"id": "b", "optional": True}, {"id": "c", "needs": ["a", "b"]}, {"id": "d"}]
+    n = needs_of(steps)  # proposed only: nothing changes until the owner ticks
+    assert n == {"a": None, "b": None, "c": ["a", "b"], "d": None} and n.optional == frozenset()
+    t = needs_of(steps, {"steps": {"b": {"optional": True}}})
+    assert t == {"a": None, "b": None, "c": ["a"], "d": None} and t.optional == {"b"}
+    assert closure(t, "d") == {"a", "c"}  # not set: every step before it, the optional one left out
+    assert held_by(t, "d", ["b"]) == [] and held_by(t, "c", ["b"]) == [] and held_by(t, "d", ["a"]) == ["a"]
+    off = needs_of(steps, {"steps": {"b": {"optional": False}}})  # the owner unticked the proposal
+    assert off["c"] == ["a", "b"] and held_by(off, "d", ["b"]) == ["b"]
+
+
+def test_run_all_goes_on_past_a_failed_optional_step():
+    store = FakeStore()
+    plan(store, {}, picks={"steps": {"S1": {"optional": True}}})
+    store.put_many({"planChains/p1": {"planId": "p1", "machine": "PC", "state": "on"}})
+    ch = Chains(store, "PC", Push())
+    ch.resume()
+    c = finish(store, ch, "S1", "failed")
+    assert list(c["running"]) == ["S2"]  # S1 is optional: its fail holds no step
+
+
+def test_a_proposed_optional_is_kept():
+    store, ib, pid = make()
+    ib.plan_version(pid, "", "n", patch={"steps": {"s2": {"optional": True}}})
+    st = steps_of(store, pid)
+    assert st["s2"]["optional"] is True and "optional" not in st["s1"] and st["s2"]["v"] == 1

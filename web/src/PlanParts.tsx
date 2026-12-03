@@ -28,7 +28,7 @@ import { usePlanCopies, usePlanMoves, usePlanResults, type PlanCopy, type PlanRe
 import { HarnessSection } from "./HarnessView";
 import { GeneratedSection } from "./GeneratedView";
 import { buildNote } from "./harness";
-import { directNeeds, needsLabel, needsOf, selectedState, type OwnNeeds } from "./needs";
+import { directNeeds, needsLabel, needsOf, optionalOf, optionalState, selectedState, type OwnNeeds } from "./needs";
 import { BESIDE_KINDS, runSelected } from "./data";
 import { RunList, RunWithPicker } from "./Runs";
 import type { RunWith } from "./data";
@@ -762,7 +762,7 @@ type StepRow = Parts["steps"][number];
 const pickOf = (picks: PlanPicks | null, id: string, prefs: { model?: string; effort?: string } | null) => {
   const p = picks?.steps?.[id] ?? {};
   return { model: p.model || exactModel(prefs?.model), effort: p.effort || exactEffort(prefs?.effort), fresh: (p.fresh ?? "auto") as Fresh,
-    together: !!p.together, heavy: !!p.heavy, needs: p.needs ?? null };
+    together: !!p.together, heavy: !!p.heavy, needs: p.needs ?? null, ...(typeof p.optional === "boolean" ? { optional: p.optional } : {}) };
 };
 
 function StepBar({ plan, rows, steps, runs, harness, picks }: {
@@ -790,7 +790,8 @@ function StepBar({ plan, rows, steps, runs, harness, picks }: {
   const free = rows.filter((r) => state(r.id) !== "done" && state(r.id) !== "checking");
   const needs = needsOf(rows, picks?.steps);
   const chosen = ticked.filter((x) => free.some((r) => r.id === x));
-  const sel = selectedState(rows, needs, chosen, state);
+  const opt = optionalOf(rows, picks?.steps);
+  const sel = selectedState(rows, needs, chosen, state, opt);
   const canRun = chosen.filter((x) => sel[x].can);
   return (
     <>
@@ -829,7 +830,7 @@ function StepBar({ plan, rows, steps, runs, harness, picks }: {
       <ul className="sel-list">
         {free.map((r) => {
           const on = chosen.includes(r.id), s = sel[r.id];
-          const open = directNeeds(rows, needs, r.id).filter((x) => state(x) !== "done");
+          const open = directNeeds(rows, needs, r.id, opt).filter((x) => state(x) !== "done");
           return (
             <li key={r.id} data-sel={r.id}>
               <label><input type="checkbox" checked={on} aria-label={`select ${r.id}`}
@@ -878,6 +879,22 @@ function NeedsCell({ id, rows, step, own, now, set }: {
   );
 }
 
+// The optional tick (the owner, 2026-12-03, plan b903c5db: "thêm optional tick cho steps để ghi nhớ và tôi duyệt step
+// nào optional step nào không"; pick "Tick trên thẻ bước, chủ duyệt"): the session proposes, the owner ticks. A proposal
+// not yet ticked shows amber (needs you); the owner's tick or untick is kept in Per-step picks.
+export function OptionalTick({ step, rows, set }: { step: StepRow; rows?: PlanPicks["steps"]; set: (on: boolean) => void }) {
+  const s = optionalState(step, rows);
+  return (
+    <label className={"optional-tick" + (s === "proposed" ? " needs-you" : "")} data-optional={s || "none"}
+      title={s === "proposed" ? "The session proposes this step optional: tick to approve, or leave it required"
+        : "Optional: never waited for, its fail holds no step"}
+      onClick={(e) => e.stopPropagation()}>
+      <input type="checkbox" checked={s === "yes"} aria-label={`${step.id} optional`} onChange={(e) => set(e.target.checked)} />
+      {" "}Optional{s === "proposed" ? " (proposed)" : ""}
+    </label>
+  );
+}
+
 function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks: PlanPicks | null }) {
   const prefs = useRunPrefs();
   const [error, setError] = useState("");
@@ -887,12 +904,13 @@ function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks:
   const saved = rows.filter((r) => picks?.steps?.[r.id]).length;
   const needs = needsOf(rows, picks?.steps);
   return (
-    <Section id="plan.steps.picks" title="Per-step picks" extra={`runner, model, effort, handoff, together, heavy, needs · ${saved} of ${rows.length} set, the rest follow the Runs tab`} open={false}>
+    <Section id="plan.steps.picks" title="Per-step picks" extra={`runner, model, effort, handoff, together, heavy, needs, optional · ${saved} of ${rows.length} set, the rest follow the Runs tab`} open={false}>
       <table className="picks">
         <thead><tr><th>Step</th><th>Runner</th><th>Model</th><th>Effort</th><th>Handoff</th>
           <th title="May run beside other ticked steps, each in its own fresh session">Together</th>
           <th title="Blender, Unreal, GPU: runs alone, even when ticked Together">Heavy</th>
-          <th title="The steps that must be done first. None: it can start any time. Not set: every step before it">Needs</th></tr></thead>
+          <th title="The steps that must be done first. None: it can start any time. Not set: every step before it">Needs</th>
+          <th title="Your tick: an optional step is never waited for and its fail holds no step">Optional</th></tr></thead>
         <tbody>
           {rows.map((r) => {
             const w = pickOf(picks, r.id, prefs);
@@ -926,6 +944,7 @@ function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks:
                 <td><input type="checkbox" checked={w.together} aria-label={`${r.id} together`} onChange={(e) => set(r.id, { together: e.target.checked })} /></td>
                 <td><input type="checkbox" checked={w.heavy} aria-label={`${r.id} heavy`} onChange={(e) => set(r.id, { heavy: e.target.checked })} /></td>
                 <td><NeedsCell id={r.id} rows={rows} step={r} own={w.needs} now={needs[r.id]} set={(n) => set(r.id, { needs: n })} /></td>
+                <td><OptionalTick step={r} rows={picks?.steps} set={(on) => set(r.id, { optional: on })} /></td>
               </tr>
             );
           })}
@@ -1120,6 +1139,8 @@ export function PartsView({ plan, versions, items, runs, runsRead, itemsRead, on
                 <span className={"step-state " + (sv?.state ?? "next")}>{sv?.state ?? "next"}</span>
                 <b>{st.id} · {st.title}</b>{st.new && <span className="tag" title="Work the session's record does not hold">new</span>}
                 {" "}<span className="tag" data-step-v={st.v ?? 1} title={`The step's own version: its text (title, does, check) changed ${(st.v ?? 1) - 1} times${st.vSince ? `; this text since plan v${st.vSince}` : ""}`}>v{st.v ?? 1}</span>
+                {" "}{phaseOf(plan) !== "explore" && v.n === plan.current && <OptionalTick step={st} rows={picks?.steps}
+                  set={(on) => setStepPick(plan.id, st.id, { ...(picks?.steps?.[st.id] ?? {}), optional: on }).catch(() => undefined)} />}
                 {" "}<ReceiptChip sv={sv} c={checks.find((x) => x.stepId === st.id)} />
                 {claims.filter((x) => x.kind === "step" && x.stepId === st.id).map((x) => <span key={x.key}>{" "}<ClaimChip c={x} /></span>)}
               </span>}

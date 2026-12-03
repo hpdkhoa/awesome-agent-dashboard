@@ -300,7 +300,9 @@ def clean_parts(parts: dict) -> dict:
                      "does": fit(str(st.get("does", "")), PART_LIMITS["does"], f"step {st.get('id') or i} does"),
                      "check": fit(str(st.get("check", "")), PART_LIMITS["check"], f"step {st.get('id') or i} check"),
                      **({"needs": [str(x) for x in st["needs"]]} if isinstance(st.get("needs"), list) else {}),
-                     **({"new": True} if st.get("new") else {})}
+                     **({"new": True} if st.get("new") else {}),
+                     # proposed optional (needs.py): only the owner's tick on the page makes it optional
+                     **({"optional": True} if st.get("optional") is True else {})}
                     for i, st in enumerate(parts["steps"] or [], 1) if isinstance(st, dict)]
     from .needs import clean_needs
     clean_needs(out["steps"])
@@ -1346,7 +1348,7 @@ class Inbox:
         if bad:
             raise ValueError(f"A revise changes only the steps after {step_id}; not: {', '.join(bad)}. Nothing was saved.")
         for k, f in steps.items():
-            if not isinstance(f, dict) or not f or set(f) - {"title", "does", "check", "needs", "new"}:
+            if not isinstance(f, dict) or not f or set(f) - {"title", "does", "check", "needs", "new", "optional"}:
                 raise ValueError(f"steps.{k}: give the fields to change (title, does, check, needs). Nothing was saved.")
         rnd, sv = int(last.get("n") or len(rec.get("versions") or [])), int(last.get("stepV") or step_v(self.store, plan, step_id))
         info = {"after": step_id, "round": rnd, "stepV": sv, "why": redact(why, 600), "result": last.get("state")}
@@ -2217,7 +2219,8 @@ def server(slog=None):
         markdown (cite log entries as #n), "rules": [{"rule", "source"}], "lessons": [{"lesson", "taught_by",
         "applied_in"}], "leftover": [text], "steps": [{"id", "title", "does", "check", "needs": the step
         ids that must be done first ([] when it can start any time; left out: every step before it), "new": true for
-        work the record does not hold}],
+        work the record does not hold, "optional": true to propose the step optional (the owner ticks it on the page;
+        an optional step the owner ticked holds no later step)}],
         "board": {"what_for": one line, what the plan is for, "idea": [short lines, how], "product": [{"feature": the
         final product's feature, short, "steps": [the step ids that build it]}], "materials": [{"name", "path": the
         full path (none for a material the owner gave as text), "kind": "story" (story text), "material" (the
