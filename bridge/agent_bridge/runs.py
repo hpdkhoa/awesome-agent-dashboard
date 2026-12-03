@@ -1052,11 +1052,20 @@ class Runs:
         except (Exception, SystemExit) as e:  # a result that is not opened never stops a run; its first report opens it
             print(f"result not opened for run {cid}: {redact(str(e), 200)}", flush=True)
 
+    def _run_env(self) -> dict:
+        """The env of a claude run: the bridge's own, no API key, and MACHINE_NAME set to this bridge's box, the box the
+        run was sent to on SEND. The run's inbox server stamps its cards with it, so its answers come back to this box
+        (the owner, 2026-12-03: "use the box chosen in setting so claude run in window box and local run in the model
+        where chosen"), never to a name a changed .env gives while the bridge runs on (the 10 cards of 2026-12-01)."""
+        env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+        env["MACHINE_NAME"] = self.machine
+        return env
+
     def _spawn_live(self, cid: str, cmd: list[str], cwd: str, sid: str, setting: tuple) -> Live:
         """A (liveturn.py): the run's process reads stream-json on stdin, which stays open; its output goes to
         <cid>.stream and is copied to each row's .out. Same env, window flags and guard args as _spawn."""
         self._run_opened(cid)
-        env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+        env = self._run_env()
         extra = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == "nt"
                  else {"start_new_session": True})
         row = self.store.get(f"commands/{cid}") or {}
@@ -1291,7 +1300,7 @@ class Runs:
         run never started. A spawn that still fails marks its row failed and raises SpawnFailed, which step() catches
         for that one command, so one bad run never stalls the watch loop (it retried every 6 s, every other run waited)."""
         self._run_opened(cid)
-        env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+        env = self._run_env()
         # CREATE_NO_WINDOW: the bridge runs as pythonw, so without it every claude run opened a console window on the
         # owner's screen (the owner, 2026-11-26: "the Claude CLI pop up and close directly"; pick "Fallback + no window")
         extra = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == "nt"
@@ -2041,7 +2050,7 @@ class Runs:
 
     def _read_and_plan(self, c: dict, log: Path, folder: Path) -> None:
         path, cid, r = f"commands/{c['id']}", c["id"], self.reading[c["id"]]
-        env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+        env = self._run_env()
         try:
             earlier = self._earlier_notes(c, folder)
             pages, quotes, reused = write_pages(log, folder), {"checked": 0, "marked": 0}, 0

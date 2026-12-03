@@ -1837,6 +1837,26 @@ def ask_back_text(item: dict, ask: dict) -> str:
             f'(never a new batch); then call inbox_wait(item_id="{item.get("id", "")}") for the answers.')
 
 
+def box_name(configured: str, environ=None, folder=None) -> str:
+    """The box this inbox server stamps on its cards (the owner, 2026-12-03: "use the box chosen in setting so claude
+    run in window box and local run in the model where chosen"):
+    - a run the bridge started carries MACHINE_NAME in its env: the box the run was sent to (runs.Runs._run_env);
+    - else the name the running bridge has now (identity.json, the current one last), not the .env as read at this
+      server's start: on 2026-12-01 the .env said "linux" for some hours on the Windows box, its sessions stamped
+      "linux" and no bridge delivered their 10 answers;
+    - else the configured name (.env MACHINE_NAME, or the host name)."""
+    env = os.environ if environ is None else environ
+    if env.get("MACHINE_NAME"):
+        return str(env["MACHINE_NAME"])
+    try:
+        from .config import data_dir
+        from .identity import load_names
+        names = load_names(folder if folder is not None else data_dir())
+    except Exception:  # noqa: BLE001: a name that cannot be read falls back to the configured one
+        names = []
+    return names[-1] if names else configured
+
+
 def is_polling(store, session_id: str) -> bool:
     """The session's inbox_ask or inbox_wait polls right now, so it takes its answers itself (Inbox.set_waiting). A
     beat without waitingOn comes from an inbox server older than this field: it counts as polling while live, as
@@ -1878,7 +1898,7 @@ def server(slog=None):
     store = open_store(cfg)
     step("database")
     push = pusher(store, cfg.owner_email)
-    inbox = Inbox(store, cfg.machine, cfg.roots, os.environ.get("CLAUDE_CODE_SESSION_ID", ""), os.getcwd(), push)
+    inbox = Inbox(store, box_name(cfg.machine), cfg.roots, os.environ.get("CLAUDE_CODE_SESSION_ID", ""), os.getcwd(), push)
 
     def beat_forever():
         while True:

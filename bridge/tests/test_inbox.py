@@ -730,3 +730,30 @@ def test_send_now_sends_a_held_review_note_alone():
     # an edit opens the card again, held as before
     ib.result("r2", "done 2", edit_of=rid, result_report=REPORT)
     assert store.get(f"inbox/{rid}")["sendNow"] is False
+
+
+def test_a_card_stamped_with_another_box_goes_out_from_the_box_of_its_session():
+    # 2026-12-01: the Windows .env said "linux" for some hours; 10 answered cards carried "linux" and waited for ever
+    store = FakeStore()
+    qid = Inbox(store, "linux", [("labs", "K:/labs")], "s1", "K:/labs/x").post("question", "q", "q")
+    owner_answers(store, qid, "A")
+    beat(store, "s1", 10)
+    assert deliver(store, "PC", "claude") == []  # no session record: not this box's
+    store.put_many({"sessions/s1": {"machine": "PC"}})
+    log = deliver(store, "PC", "claude")
+    item = store.get(f"inbox/{qid}")
+    assert item["machine"] == "PC" and item["machineWas"] == "linux" and item["status"] == "delivering"
+    assert any("box 'linux' -> 'PC'" in line for line in log)
+    store.put_many({"sessions/s2": {"machine": "PC"}})
+    other = Inbox(store, "linux", [("labs", "K:/labs")], "s2", "K:/labs/x").post("question", "q2", "q2")
+    owner_answers(store, other, "B")
+    assert deliver(store, "linux", "claude") == [] and store.get(f"inbox/{other}")["machine"] == "linux"  # the other box takes nothing
+
+
+def test_box_name_prefers_the_run_box_then_the_running_bridge_name(tmp_path):
+    from agent_bridge.identity import save_names
+    from agent_bridge.inbox import box_name
+    assert box_name("linux", {}, tmp_path) == "linux"  # no names kept: the configured one
+    save_names(tmp_path, ["Window box", "Republic-Gamer"])
+    assert box_name("linux", {}, tmp_path) == "Republic-Gamer"  # a changed .env never renames a running box
+    assert box_name("linux", {"MACHINE_NAME": "Box B"}, tmp_path) == "Box B"  # a run carries the box it was sent to

@@ -67,6 +67,32 @@ def settle_cancels(store, machine: str, rows: list[dict]) -> list[str]:
     return log
 
 
+def claim_own_sessions(store, machine: str, rows: list[dict]) -> list[str]:
+    """A card whose session lives on this box is this box's card, whatever box name it carries (the owner, 2026-12-03:
+    "use the box chosen in setting so claude run in window box"). A claude session resumes only where its transcript
+    is, and sessions/<id>.machine names that box (sync.py writes it from ~/.claude/projects). On 2026-12-01 the Windows
+    .env said "linux" for some hours; 10 answered cards carried "linux" and no bridge delivered them. Such a card takes
+    this box's name, in the store and in the row, so every check below sees it as this box's; a card with this box's
+    name whose session is on another box is left to that box."""
+    log = []
+    for row in rows:
+        sid = row.get("sessionId")
+        if row.get("kind") == "approval" or sid in (None, "", "unknown"):
+            continue  # approvals are answered live inside the waiting run, on the box of its model
+        box = (store.get(f"sessions/{sid}") or {}).get("machine")
+        if not box or box == row.get("machine"):
+            continue
+        if box != machine:  # this box's name on a card whose session is on another box: that box delivers it
+            if row.get("machine") == machine:
+                row["machine"] = box  # in this round only; the box of the session writes the change
+            continue
+        was = row.get("machine")
+        store.update(f"inbox/{row['id']}", {"machine": machine, "machineWas": was})
+        row["machine"] = machine
+        log.append(f"{row['id']}: its session is on this box, box {was!r} -> {machine!r}")
+    return log
+
+
 def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = None) -> list[str]:
     """Turns each answer still to deliver into a message command. Returns one line per item acted on.
 
@@ -75,9 +101,14 @@ def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = N
     cost 3 reads a minute that found nothing (90 of 158 reads in 30 min, measured). None = ask Firestore as before."""
     log = []
 
+    asked: dict[str, list[dict]] = {}
+    rows = None if rows is None else [dict(r) for r in rows]  # this round's copies: a box set below never leaks out
+
     def by(status: str) -> list[dict]:
-        if rows is None:
-            return store.where("inbox", "status", status)
+        if rows is None:  # asked once per round, so a row's box set by claim_own_sessions holds for the whole round
+            if status not in asked:
+                asked[status] = [dict(r) for r in store.where("inbox", "status", status)]
+            return asked[status]
         return [r for r in rows if r.get("status") == status]
 
     for item in by("delivering"):
@@ -88,6 +119,7 @@ def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = N
             log.append(f"{item['id']}: cancelled")
     ready: dict[str, list[dict]] = {}
     # cancelled reviews first, so no answer on one of their questions goes out in this same pass
+    log += claim_own_sessions(store, machine, [*by("answered"), *by("open")])
     log += settle_cancels(store, machine, by("answered"))
     for item in by("answered"):
         if item.get("reviewId") or review_verdict(item) == "failed":  # rows may be older than the pass above
