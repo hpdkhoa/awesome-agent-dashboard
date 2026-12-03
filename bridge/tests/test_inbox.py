@@ -757,3 +757,24 @@ def test_box_name_prefers_the_run_box_then_the_running_bridge_name(tmp_path):
     save_names(tmp_path, ["Window box", "Republic-Gamer"])
     assert box_name("linux", {}, tmp_path) == "Republic-Gamer"  # a changed .env never renames a running box
     assert box_name("linux", {"MACHINE_NAME": "Box B"}, tmp_path) == "Box B"  # a run carries the box it was sent to
+
+
+def test_plan_loss_gate_keeps_the_data_and_refuses_a_drop():
+    """The owner, 2026-12-03 (plan b903c5db, v32 kept only its harness): "những phần nào làm hơn phần cũ thì vẫn phải giữ
+    và đảm bảo những phần khác không bị mất, đồng thời làm gate để chặn việc này diễn ra đi"."""
+    import pytest
+    store = FakeStore()
+    ib = make(store)
+    parts = {**PARTS, "steps": PARTS["steps"] + [{"id": "s2", "title": "two", "does": "d", "check": "c"}],
+             "rules": [{"rule": "r1", "source": "s"}]}
+    pid = ib.plan_start("P", parts=parts)
+    h = [{"id": "h1", "kind": "tool", "item": "pytest"}]
+    n = ib.plan_version(pid, "", "harness only", harness=h)
+    v = store.docs[f"planVersions/{pid}_v{n}"]
+    assert [s["id"] for s in v["parts"]["steps"]] == ["s1", "s2"] and len(v["parts"]["rules"]) == 1 and v["harness"][0]["id"] == "h1"
+    with pytest.raises(ValueError, match="Plan-loss gate: this version drops step s2"):
+        ib.plan_version(pid, "", "lost a step", parts={**parts, "steps": PARTS["steps"]})
+    with pytest.raises(ValueError, match="rules 1 -> 0"):
+        ib.plan_version(pid, "", "lost a rule", parts={**parts, "rules": []})
+    m = ib.plan_version(pid, "", "owner removed s2", parts={**parts, "steps": PARTS["steps"]}, order="xoá s2")
+    assert [s["id"] for s in store.docs[f"planVersions/{pid}_v{m}"]["parts"]["steps"]] == ["s1"]

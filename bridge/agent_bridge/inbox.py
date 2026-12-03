@@ -204,6 +204,27 @@ def fit(text: str, limit: int, where: str) -> str:
     return t
 
 
+def refuse_loss(old: dict, new: dict, order: str = "") -> None:
+    """Plan-loss gate (the owner, 2026-12-03: "đảm bảo những phần khác không bị mất ... làm gate để chặn việc này"):
+    a version never drops a step, or fewer rules, lessons or leftover lines, or a goal or summary its parent had,
+    unless the owner ordered it (order: the owner's words; a dashboard message run gives its own text)."""
+    if order.strip():
+        return
+    gone = []
+    ids = {s.get("id") for s in new.get("steps") or []}
+    gone += [f"step {s.get('id')}" for s in old.get("steps") or [] if s.get("id") not in ids]
+    for k in ("rules", "lessons", "leftover"):
+        if len(new.get(k) or []) < len(old.get(k) or []):
+            gone.append(f"{k} {len(old.get(k) or [])} -> {len(new.get(k) or [])}")
+    for k in ("goal", "summary", "cite", "board"):
+        if old.get(k) and not new.get(k):
+            gone.append(k)
+    if gone:
+        raise ValueError("Plan-loss gate: this version drops " + ", ".join(gone) + " that its parent had. Read the current "
+                         "version with plan_get and send it whole, or give order= the owner's words that remove them. "
+                         "Nothing was saved.")
+
+
 def apply_patch(base: dict, patch: dict) -> dict:
     """The current parts with only the changed ones put in (the owner, 2026-11-25, #169: "Nâng mức + thêm patch").
     A part given whole (a string, a list) replaces that part; goal, summary and cite also take {"append": text}, added
@@ -1126,6 +1147,17 @@ class Inbox:
         if parts is None and not text.strip() and phase != was:  # a plain version: the parent's data, a new phase
             base = self.store.get(f"planVersions/{plan_id}_v{parent}") or {}
             parts, text = branches.view(base.get("parts"), here), base.get("text", "")
+        # plan-loss gate (the owner, 2026-12-03, plan b903c5db, after v32 kept only its harness and lost the steps, rules
+        # and summary: "những phần nào làm hơn phần cũ thì vẫn phải giữ và đảm bảo những phần khác không bị mất, đồng
+        # thời làm gate để chặn việc này diễn ra đi, qua nay bị xóa lỗi 2 3 lần rồi"): a version that brings no data of
+        # its own (only a harness, only a note) keeps its parent's data instead of saving a blank plan
+        parent_doc = (self.store.get(f"planVersions/{plan_id}_v{parent}") or {}) if current else {}
+        if parts is None and not text.strip() and (parent_doc.get("parts") or parent_doc.get("text")):
+            parts, text = branches.view(parent_doc.get("parts"), here), parent_doc.get("text", "")
+            if not parts:
+                parts = None
+        if parts is not None and parent_doc.get("parts"):
+            refuse_loss(parent_doc["parts"], clean_parts(parts), order)
         if harness is None:  # kept from the version it grows from, so a plain or a data version keeps the list
             harness = (self.store.get(f"planVersions/{plan_id}_v{parent}") or {}).get("harness") if current else None
         harness = clean_harness(harness)

@@ -146,7 +146,8 @@ def test_the_session_writes_only_the_fork_and_drops_no_rule(f):
     got = ib.plan_get(p["id"])["parts"]
     assert len(got["rules"]) == 3 and len(got["lessons"]) == 1 and [s["id"] for s in got["steps"]] == ["s1"] and GOAL in got["goal"]
     f.store.update(f"commands/{c['id']}", {"status": "done"})
-    assert ib.plan_version(p["id"], "", "n", patch={"rules": []}) == 3  # later, on the owner's order
+    assert ib.plan_version(p["id"], "", "n", patch={"rules": []}, order="drop the rules") == 3  # later, on the owner's order
+    # (plan-loss gate, the owner 2026-12-03: a drop needs the owner's words as order)
 
 
 # --- its own copy
