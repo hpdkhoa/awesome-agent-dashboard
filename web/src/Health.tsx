@@ -70,7 +70,7 @@ async function call<T>(b: Box, path: string, body: unknown): Promise<T> {
 export type Bridges = {
   list: Box[] | null; // every registered bridge, plugged or not
   states: States;
-  restart: (b: Box, why: "restart" | "update") => Promise<string>;
+  restart: (b: Box, why: "restart" | "update") => Promise<{ at: string; pull?: string }>;
   plug: (b: Box, plugged: boolean) => Promise<void>;
   refresh: () => Promise<void>;
 };
@@ -134,10 +134,10 @@ export function useBridges(): Bridges {
   }, [ping]);
 
   const restart = async (b: Box, why: "restart" | "update") => {
-    const r = await call<{ at: string }>(b, "/restart", { confirm: true, why });
+    const r = await call<{ at: string; pull?: string }>(b, "/restart", { confirm: true, why });
     from.current[b.name] = last.current[b.name]?.startedAt ?? "";
     due.current[b.name] = Date.now() + FAST_MS;
-    return r.at;
+    return r;
   };
   const take = async (boxes: Box[]) => {
     setList(boxes);
@@ -252,7 +252,7 @@ function BridgeDetail({ box, list, st, restart, busy, plug, work = [] }: {
   const other = otherName(box, st);
   const go = (why: "restart" | "update") =>
     restart(box, why).then(
-      (at) => setMsg(`${box.name}: ${why} asked at ${tm(at)}; waiting for it to answer again`),
+      (r) => setMsg(`${box.name}: ${why} asked at ${tm(r.at)}; ${r.pull ?? "no pull answer"}; waiting for it to answer again`),
       (e) => setMsg(`${box.name}: ${e.message ?? e}`),
     );
   return (
@@ -348,6 +348,7 @@ function BridgeDetail({ box, list, st, restart, busy, plug, work = [] }: {
       {ask && !other && (
         <p>
           {ask === "update" ? `Restart ${box.name} to load the new code?` : `Restart ${box.name}?`}
+          {" It pulls origin/main first when it is ahead (on main, clean, no own commits)."}
           {h && h.runsGoing > 0 ? ` ${h.runsGoing} run(s) keep going and finish from their output file.` : ""}{" "}
           <button className="danger" onClick={() => { go(ask); setAsk(null); }}>Yes, {ask} {box.name}</button>{" "}
           <button onClick={() => setAsk(null)}>Cancel</button>

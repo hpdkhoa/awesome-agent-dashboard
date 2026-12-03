@@ -4,7 +4,9 @@ signed in as the owner, reached by the page through the owner's Cloudflare Tunne
 The owner's choices, 2026-11-12: "Ping through the tunnel" (the page asks /health every 20 s while it is open, so a
 stopped bridge shows red with 0 extra Firestore writes); "Task watchdog" (the Windows task fires every 1 min and starts
 the bridge when it is not running, bridge/install-task.ps1); "Load new code" (Update shows the commit the bridge runs
-and the repo's commit, and restarts to load it, no git pull). Restart and Update: "Confirm tap, owner only" (round 2):
+and the repo's commit, and restarts to load it). Since 2026-12-03 Restart and Update first fetch origin/main and
+pull it when it is ahead, only on main with a clean tree and no own commits; else they restart on the old code and
+say why (gitpull.py; the owner: "restart do git fetch and if update then do git pull"). Restart and Update: "Confirm tap, owner only" (round 2):
 the page asks once, the bridge checks the owner's sign-in, writes who and when to restarts.log and bridge.log, and
 exits; the task watchdog starts it again within 1 min (the owner's choice, 2026-11-12: "Keep the watchdog only":
 a detached start never ran in 4 measured restarts).
@@ -77,8 +79,11 @@ def log_errors(log: Path, now: float, hours: float = ERROR_HOURS, keep: int = 5)
 
 
 class Health:
-    def __init__(self, repo: Path, data: Path, machine: str, runs=None, clock=time.time, exit_fn=None):
+    def __init__(self, repo: Path, data: Path, machine: str, runs=None, clock=time.time, exit_fn=None, pull_fn=None):
         self.repo, self.data, self.machine, self.runs, self.clock = repo, data, machine, runs, clock
+        if pull_fn is None:
+            from .gitpull import pull as pull_fn
+        self.pull_fn = pull_fn
         self.started = clock()
         self.commit = commit_of(repo)  # the code this process loaded
         self.last_sync = ""
@@ -135,13 +140,18 @@ class Health:
             raise ValueError("confirm the restart on the page")
         why = "update" if body.get("why") == "update" else "restart"
         at = _iso(self.clock())
-        line = f"{at} {why} asked by {who} on the page; running {self.commit}, repo {commit_of(self.repo)}"
+        try:
+            pulled = self.pull_fn(self.repo)
+        except Exception as e:  # never stops the restart
+            pulled = {"pulled": False, "line": f"not pulled: {str(e)[:200]}"}
+        line = (f"{at} {why} asked by {who} on the page; running {self.commit}, repo {commit_of(self.repo)}; "
+                f"{pulled['line']}")
         with open(self.data / "restarts.log", "a", encoding="utf-8") as f:
             f.write(line + "\n")
         print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} health {line}", flush=True)
         self.restart_asked = {"at": at, "why": why}
         threading.Timer(1.5, self._go).start()
-        return {"ok": True, "at": at, "why": why}
+        return {"ok": True, "at": at, "why": why, "pull": pulled["line"], "pulled": pulled["pulled"]}
 
     def _go(self) -> None:
         self.exit_fn()

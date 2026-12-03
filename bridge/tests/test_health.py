@@ -55,7 +55,9 @@ def test_health_and_restart_over_the_signed_port(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
     gone = []
-    h = Health(repo, data, "PC", exit_fn=lambda: gone.append(1))
+    pulls = []
+    h = Health(repo, data, "PC", exit_fn=lambda: gone.append(1),
+               pull_fn=lambda r: pulls.append(r) or {"pulled": False, "line": "up to date with origin/main"})
     srv = serve(Files([], verify), ["https://agent.example.com"], 0, health=h)
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     assert post(base, "/health", {}, token="stranger")[0] == 401  # owner only
@@ -68,9 +70,10 @@ def test_health_and_restart_over_the_signed_port(tmp_path):
     assert post(base, "/restart", {"why": "update"})[0] == 400  # no confirm tap, no restart
     assert not gone
     code, r = post(base, "/restart", {"confirm": True, "why": "update"})
-    assert code == 200 and r["why"] == "update"
+    assert code == 200 and r["why"] == "update" and r["pull"] == "up to date with origin/main"
+    assert pulls == [repo]  # the pull ran once, before the exit
     line = (data / "restarts.log").read_text(encoding="utf-8")
-    assert "update asked by the owner on the page; running 9ced7b6, repo 63b88d4" in line
+    assert "update asked by the owner on the page; running 9ced7b6, repo 63b88d4; up to date with origin/main" in line
     time.sleep(2)
     assert gone == [1]  # the process exits; the task watchdog starts it again
     srv.shutdown()
