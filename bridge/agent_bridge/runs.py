@@ -84,6 +84,7 @@ from .stepcheck import StepChecks
 from .coordinator import Coordinator
 from .jobs import Jobs
 from .rounds import Rounds
+from .stuck import Watchdog
 from .evidence import Evidence
 from .glance import Glance
 from .boardformat import board_gaps, update_block
@@ -562,6 +563,8 @@ class Runs:
         # F9: detached long jobs (jobs.py): the bridge reads their folders and keeps jobs/<id> for the Runs tab
         self.jobs = Jobs(store, machine)
         self.rounds = Rounds(self)  # F6: the round budget per plan (rounds.py)
+        # F13: a tool call open over N minutes (meta/runs stuckMinutes, default 5) is flagged on its run row and pushed
+        self.stuck = Watchdog(self)
         # F8: claims across boxes (claims.py); set by the CLI when a control plane (Firestore) is reachable
         self.claims = None
         # step i4: a work folder added on the page joins self.roots in place (the same list the sync and the inbox
@@ -797,6 +800,10 @@ class Runs:
 
     def _after_commands(self, log: list[str]) -> list[str]:
         """The rest of a step after the commands: round budget, finished runs, archiver, continues, jobs."""
+        try:
+            log += self.stuck.scan()
+        except Exception as e:  # noqa: BLE001: the watchdog never stops the runs
+            log.append(f"stuck call watchdog failed: {type(e).__name__}: {str(e)[:200]}")
         try:
             log += self.rounds.scan()
         except Exception as e:  # noqa: BLE001: the round count never stops the runs

@@ -3,7 +3,7 @@ import { useKept } from "./kept";
 import { forSession, QUOTE_EVENT, takeQuote } from "./quote";
 import {
   addRoot, localRun, newestFirst, PAGE, cancelMessage, checkSession, continueRun, forceMessage, setAutoContinue, planFromSession, PLAN_KINDS, searchRun, sendMessage, setRunMode, startRun, stopRun, clearJob, useRunMode,
-  EFFORTS, exactEffort, exactModel, FRESH_OVER, MODELS, setRunPrefs, useRunPrefs, type Fresh, type RunWith,
+  EFFORTS, exactEffort, exactModel, FRESH_OVER, MODELS, STUCK_MINUTES, setRunPrefs, useRunPrefs, type Fresh, type RunWith,
   type LocalModel, type Machine, type Run, type Session, type Job } from "./data";
 import { postTo, registry } from "./bridge";
 import { boxFor } from "./eachBox";
@@ -442,6 +442,11 @@ export function ModeSwitch() {
         title="A message to a session whose context is over this size goes to a fresh session with a handoff: faster turns, less of your 5-hour window">
         {FRESH_OVER.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
       </select>
+      <span className="label">Stuck call after</span>
+      <select value={prefs?.stuckMinutes ?? 5} onChange={(e) => setRunPrefs({ stuckMinutes: Number(e.target.value) })} aria-label="stuck call limit"
+        title="A tool call open longer than this is flagged on its run and pushed to your phone">
+        {STUCK_MINUTES.map((m) => <option key={m} value={m}>{m} min</option>)}
+      </select>
       <span className="muted small">Model and effort for every run from here on, unless a message picks its own. Over the size, a message starts a fresh session with a handoff (the last turns and the plan) instead of resuming the whole conversation.</span>
       <span className="muted small">
         {mode === "auto"
@@ -539,6 +544,7 @@ export function RunList({ runs, title = "Runs from the dashboard", paged = false
               <span>{(r.prompt ?? "").split("\n")[0].slice(0, 90)}</span>
               {(r.headline || r.status === "running") && <Headline r={r} />}
               {r.endGuard && <EndGuard g={r.endGuard} />}
+              {r.stuckCall && <StuckCall s={r.stuckCall} />}
               {(r.besideOverlap?.length ?? 0) > 0 && (
                 <span className="end-guard" data-beside-overlap title={r.besideOverlap!.map((x) => ` (step )`).join("\n")}>
                   ⚠ {r.besideOverlap!.length} file{r.besideOverlap!.length > 1 ? "s" : ""} also written by a running step
@@ -627,6 +633,15 @@ export function RunList({ runs, title = "Runs from the dashboard", paged = false
 
 // F11 run end guard (plan bf73af63; the step: "a run that ends on a promise ('I will ...') or with an open step is
 // flagged"): shown on the run's head, so it is seen with the run folded
+// F13: the stuck call flag: a tool call open over the limit; after it returned, how long it was stuck
+function StuckCall({ s }: { s: NonNullable<Run["stuckCall"]> }) {
+  return (
+    <span className="end-guard" data-stuck-call={s.returnedAt ? "returned" : "open"} title={`since ${s.since}${s.pushed ? `, pushed to ${s.pushed} device(s)` : ""}`}>
+      ⚠ {s.returnedAt ? `was stuck: ${s.tool} took ${s.minutes} min` : `stuck call: ${s.tool} open ${s.minutes} min`} (limit {s.limit} min){s.input ? `: ${s.input.slice(0, 100)}` : ""}
+    </span>
+  );
+}
+
 function EndGuard({ g }: { g: NonNullable<Run["endGuard"]> }) {
   if (g.error) return <span className="end-guard" data-end-guard="error" title={g.error}>⚠ end guard failed</span>;
   return (

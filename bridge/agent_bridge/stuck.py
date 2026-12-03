@@ -1,0 +1,144 @@
+"""F13 stuck call watchdog (plan bf73af63; the step: "a tool call running over N minutes is flagged on the Runs tab and
+pushed"; its check: "a sleep 400 call shows the flag"; the owner's picks 2026-11-23: "Start F13, build now",
+"Settable, default 5"; the source rule, rules-review.md: "No single tool call blocks longer than 5 minutes").
+
+Every EVERY seconds the bridge reads what each running run added to its <cid>.out (claude's stream-json): a tool_use
+opens a call, the tool_result with its id closes it. A call still open after N minutes (meta/runs stuckMinutes, default
+5) is written on the run row as stuckCall {tool, input, since, minutes} and pushed to the owner's phone once. When the
+call returns, the row keeps the flag with returnedAt and the minutes it took, so the page still shows it was stuck.
+The start of a call is the time the bridge first read it (at most EVERY seconds late).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .redact import redact
+
+DEFAULT_MINUTES = 5
+EVERY = 20
+
+
+def _iso(t: float) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds")
+
+
+def limit_minutes(prefs: dict) -> float:
+    try:
+        n = float(prefs.get("stuckMinutes") or DEFAULT_MINUTES)
+    except (TypeError, ValueError):
+        return DEFAULT_MINUTES
+    return n if n > 0 else DEFAULT_MINUTES
+
+
+def _input_text(name: str, inp) -> str:
+    if isinstance(inp, dict):
+        for k in ("command", "url", "file_path", "pattern", "prompt", "description"):
+            if inp.get(k):
+                return redact(" ".join(str(inp[k]).split()), 160)
+        return redact(json.dumps(inp, ensure_ascii=False)[:160], 160)
+    return ""
+
+
+class Calls:
+    """The open tool calls of one run's .out, read on from where the last read stopped."""
+
+    def __init__(self, path: Path):
+        self.path, self.pos, self.rest = path, 0, b""
+        self.open: dict[str, dict] = {}  # tool_use id -> {tool, input, since}
+        self.closed: dict[str, float] = {}  # tool_use id -> when its result was read
+
+    def read(self, now: float) -> None:
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self.pos)
+                data = f.read()
+        except OSError:
+            return
+        self.pos += len(data)
+        lines = (self.rest + data).split(b"\n")
+        self.rest = lines.pop()
+        for raw in lines:
+            if b'"tool_use' not in raw and b'"tool_result' not in raw:
+                continue
+            try:
+                m = json.loads(raw)
+            except ValueError:
+                continue
+            msg = m.get("message") or {}
+            for b in msg.get("content") or [] if isinstance(msg.get("content"), list) else []:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "tool_use" and b.get("id") and b["id"] not in self.closed:
+                    self.open.setdefault(b["id"], {"tool": str(b.get("name") or "?"),
+                                                   "input": _input_text(str(b.get("name")), b.get("input")), "since": now})
+                elif b.get("type") == "tool_result" and b.get("tool_use_id"):
+                    self.open.pop(b["tool_use_id"], None)
+                    self.closed[b["tool_use_id"]] = now
+
+
+class Watchdog:
+    def __init__(self, runs, clock=time.time):
+        self.runs, self.clock = runs, clock
+        self.calls: dict[str, Calls] = {}
+        self.flagged: dict[str, str] = {}  # cid -> tool_use id on the row now
+        self.last = 0.0
+
+    def scan(self, force: bool = False) -> list[str]:
+        now = self.clock()
+        if not force and now - self.last < EVERY:
+            return []
+        self.last = now
+        r = self.runs
+        n = limit_minutes(r.prefs() if hasattr(r, "prefs") else {})
+        log = []
+        live = set()
+        # a flagged run that ended since the last scan (scans run every EVERY s, the run's end is read each step) is read
+        # once more, so the result of its stuck call still writes returnedAt on the row
+        for cid in list(r.procs) + [c for c in self.flagged if c not in r.procs]:
+            out = r.out_dir / f"{cid}.out"
+            if not out.is_file():
+                continue
+            if cid in r.procs:  # an ended run is read this once, then let go
+                live.add(cid)
+            calls = self.calls.setdefault(cid, Calls(out))
+            calls.read(now)
+            had = self.flagged.get(cid)
+            if had and had not in calls.open:  # the stuck call returned: keep the flag, say when
+                since = calls.closed.get(had, now)
+                c = r.store.get(f"commands/{cid}") or {}
+                s = dict(c.get("stuckCall") or {})
+                if s:
+                    first = datetime.fromisoformat(s["since"]).timestamp()
+                    s.update(returnedAt=_iso(since), minutes=round((since - first) / 60, 1))
+                    r.store.update(f"commands/{cid}", {"stuckCall": s})
+                    log.append(f"{cid}: stuck call {s['tool']} returned after {s['minutes']} min")
+                self.flagged.pop(cid, None)
+            stuck = [(tid, x) for tid, x in calls.open.items() if now - x["since"] >= n * 60]
+            if not stuck:
+                continue
+            tid, x = min(stuck, key=lambda t: t[1]["since"])
+            mins = round((now - x["since"]) / 60, 1)
+            row = {"tool": x["tool"], "input": x["input"], "since": _iso(x["since"]), "minutes": mins, "limit": n,
+                   "at": _iso(now), "id": tid}
+            if self.flagged.get(cid) != tid:
+                pushed = 0
+                if getattr(r, "push", None) is not None:
+                    c = r.store.get(f"commands/{cid}") or {}
+                    title = f"Stuck call: {x['tool']} over {n:g} min"
+                    body = f"{x['input'][:120]} · run: {str(c.get('prompt') or '').splitlines()[0][:80] if c.get('prompt') else cid}"
+                    pushed = r.push.notify(title, body, "/?tab=runs", tag=f"stuck-{cid}")
+                row["pushed"] = pushed
+                self.flagged[cid] = tid
+                log.append(f"{cid}: stuck call {x['tool']} {mins} min ({x['input'][:60]}), pushed to {pushed}")
+            else:
+                row["pushed"] = (r.store.get(f"commands/{cid}") or {}).get("stuckCall", {}).get("pushed", 0)
+            r.store.update(f"commands/{cid}", {"stuckCall": row})
+        for cid in list(self.calls):
+            if cid not in live:
+                self.calls.pop(cid, None)
+                self.flagged.pop(cid, None)
+        return log

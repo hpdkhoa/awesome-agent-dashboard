@@ -314,6 +314,8 @@ export type Run = {
   // F11 run end guard (bridge endguard.py): the last reply's promise lines ("I will ..."), or a Run step with no step
   // report this run (the owner's pick 2026-11-19 "No report this run")
   endGuard?: { promise?: string[]; openStep?: string; error?: string; at: string };
+  // F13: a tool call open over the limit (meta/runs stuckMinutes, default 5); returnedAt once it came back
+  stuckCall?: { tool: string; input: string; since: string; minutes: number; limit: number; at: string; pushed?: number; returnedAt?: string };
   rulesAt?: Record<string, number>; rulesChanged?: string[]; // F3: each rule record's version this run ran under
   // "Check now": what the bridge's wait rule saw for the session (bridge runs.py session_status)
   check?: { turn: boolean; lastFrom: string; open: boolean | null; openSince: string | null; openIn: "app" | "terminal" | null };
@@ -546,6 +548,8 @@ export const renamePlan = (planId: string, fields: { title: string; firstTitle: 
 export const isClosed = (p: Pick<Plan, "status">) => p.status !== "open";
 export const chooseVersion = (planId: string, n: number) => updateDoc(doc(db, "plans", planId), { chosen: n });
 // only the runs going now; the rest behind Show more (usePager)
+// F13 limit choices, minutes (the owner's pick 2026-11-23: "Settable, default 5")
+export const STUCK_MINUTES = [2, 3, 5, 10, 15, 30];
 export const RUN_LIVE = ["new", "waiting", "running", "stopping", "paused"];
 // newest first, so the 10 kept are the newest (before: no order, the oldest 10 came back)
 export const useRuns = () => useCollection<Run>("commands", where("status", "in", RUN_LIVE), orderBy("createdAt", "desc"), limit(PAGE));
@@ -697,16 +701,16 @@ const ALIAS: Record<string, string> = { fable: "claude-fable-5-1", opus: "claude
 // the exact model and effort the setting stands for (an older alias made exact, nothing set: the owner's picks)
 export const exactModel = (m?: string) => { const x = ALIAS[m ?? ""] ?? m ?? ""; return MODELS.some(([k]) => k === x) ? x : DEFAULT_MODEL; };
 export const exactEffort = (e?: string) => (EFFORTS.some(([k]) => k === e) ? e! : DEFAULT_EFFORT);
-export type RunPrefs = { mode: RunMode; model: string; effort: string; freshOver: number };
+export type RunPrefs = { mode: RunMode; model: string; effort: string; freshOver: number; stuckMinutes: number };
 export function useRunPrefs(): RunPrefs | null {
   const [p, setP] = useState<RunPrefs | null>(null);
   useEffect(() => onSnapshot(doc(db, "meta", "runs"), (d) => {
     const x = d.data() ?? {};
-    setP({ mode: x.permissionMode === "auto" ? "auto" : "manual", model: String(x.model ?? ""), effort: String(x.effort ?? ""), freshOver: x.freshOver == null ? 300000 : Number(x.freshOver) });
+    setP({ mode: x.permissionMode === "auto" ? "auto" : "manual", model: String(x.model ?? ""), effort: String(x.effort ?? ""), freshOver: x.freshOver == null ? 300000 : Number(x.freshOver), stuckMinutes: x.stuckMinutes == null ? 5 : Number(x.stuckMinutes) });
   }), []);
   return p;
 }
-export const setRunPrefs = (p: Partial<{ model: string; effort: string; freshOver: number }>) =>
+export const setRunPrefs = (p: Partial<{ model: string; effort: string; freshOver: number; stuckMinutes: number }>) =>
   setDoc(doc(db, "meta", "runs"), { ...p, changedAt: new Date().toISOString() }, { merge: true });
 const withRun = (w?: RunWith) => ({ ...(w?.model ? { model: w.model } : {}), ...(w?.effort ? { effort: w.effort } : {}), ...(w?.fresh && w.fresh !== "auto" ? { fresh: w.fresh } : {}) });
 export function useRunMode(): RunMode | null {
