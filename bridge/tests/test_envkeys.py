@@ -30,7 +30,7 @@ def test_every_bridge_key_is_listed_plain_in_full_secret_masked(tmp_path):
     a, env, _ = api(tmp_path, f"GEMINI_API_KEY={KEY}\nVITE_FIREBASE_API_KEY={KEY}\nGEMINI_MODEL=gemini-2.5-x\nWORK_ROOTS=a=K:\\a\n")
     keys = a.answer({"op": "env_keys"})["keys"]
     names = [k["name"] for k in keys]
-    assert len(names) == 18 and "ANTHROPIC_API_KEY" not in names
+    assert len(names) == 19 and "ANTHROPIC_API_KEY" not in names
     by = {k["name"]: k for k in keys}
     assert by["GEMINI_MODEL"]["value"] == "gemini-2.5-x" and by["WORK_ROOTS"]["value"] == "a=K:\\a"
     assert {k for k, r in by.items() if r["risky"]} == {"WORK_ROOTS", "SITE_ORIGINS", "OWNER_EMAIL"}

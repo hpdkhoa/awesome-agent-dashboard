@@ -7,6 +7,7 @@ import { useSettings, type TabId } from "./prefs";
 import { signOut } from "firebase/auth";
 import { auth } from "./firebase";
 import { RECENT_DAYS, isRead, newestFirst, useInbox, useJobs, useLeft, useMachines, usePager, usePlanInbox, usePlan, usePlanRuns, usePlans, planToShow, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
+import { PlaySessions } from "./PlaySessions";
 import { BoxChips, JobList, MessageBox, ModeSwitch, PlanFromSession, RunList, SearchBox, StartForm } from "./Runs";
 import { PlanBoard, PlanList, PlanView } from "./Plans";
 import { usePush, type PushState } from "./notify";
@@ -367,6 +368,7 @@ export function Dashboard() {
               runs={dedupeRuns([...(liveRuns ?? []), ...moreRuns.rows])} jobs={jobs ?? []} picked={runBox} onPick={setRunBox} />
             <RunList runs={(liveRuns ?? []).filter(onBox)} title={runBox ? `Runs going now on ${runBox}` : "Runs going now"} />
             <JobList jobs={(jobs ?? []).filter((j) => !runBox || j.machine === runBox || j.targetBox === runBox)} />
+            <PlaySessions />
             {moreRuns.rows.length > 0 && <RunList runs={moreRuns.rows.filter((r) => onBox(r) && !(liveRuns ?? []).some((x) => x.id === r.id))} title={runBox ? `Older runs on ${runBox}` : "Older runs"} />}
             <ul className="list"><MoreRow pager={moreRuns} what="runs" /></ul>
           </>

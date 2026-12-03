@@ -563,6 +563,39 @@ export type Job = {
 };
 export const useJobs = () => useCollection<Job>("jobs", orderBy("startedAt", "desc"), limit(PAGE));
 
+// s123 (plan b903c5db; the owner, 2026-12-03: "gọi qua dashboard/hayaku và tôi cần thấy cách control lần gọi cũng như
+// session các thứ"; picks "B: Anh mở một phiên chơi có trần", "Phiên theo user, Claude chỉ cho anh"): a game's Claude
+// calls run inside a session the owner opens here, with a calls cap, a minutes cap and Stop; the bridge (playcalls.py)
+// takes a slot before each call, refuses every other player, and writes one playCalls line per call (local ones too).
+export type PlaySession = {
+  id: string; player: string; state: "open" | "stopped" | "ended"; capCalls: number; capMinutes: number; model: string;
+  openedAt: string; endsAt?: string; endedAt?: string; endReason?: string; used?: number; local?: number; running?: number;
+  usd?: number; game?: string;
+};
+export type PlayCall = {
+  id: string; session: string; player: string; task: string; model: string; route: "claude" | "local";
+  seconds: number | null; result: string; usd?: number | null; note?: string; at: string; ts: number;
+};
+export const PLAY_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
+export const usePlaySessions = () => useCollection<PlaySession>("playSessions", orderBy("openedAt", "desc"), limit(PAGE));
+export const usePlayCalls = (session: string) =>
+  useCollection<PlayCall>("playCalls@" + session, where("session", "==", session), orderBy("ts", "desc"), limit(200));
+export type PlayGuard = { refused?: number; lastPlayer?: string; lastTask?: string; lastWhy?: string; lastAt?: string };
+export function usePlayGuard(): PlayGuard | null {
+  const [g, setG] = useState<PlayGuard | null>(null);
+  useEffect(() => onSnapshot(doc(db, "meta", "playGuard"), (d) => setG((d.data() ?? {}) as PlayGuard)), []);
+  return g;
+}
+export const openPlaySession = (player: string, capCalls: number, capMinutes: number, model: string, game = "ChoiNao") => {
+  const id = newId();
+  return setDoc(doc(db, "playSessions", id), {
+    id, player, state: "open", capCalls, capMinutes, model, game, used: 0, local: 0, running: 0, usd: 0,
+    openedAt: new Date().toISOString(),
+  });
+};
+export const stopPlaySession = (id: string) =>
+  updateDoc(doc(db, "playSessions", id), { state: "stopped", endReason: "stopped by the owner", endedAt: new Date().toISOString() });
+
 const newId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 20);
 
 // Commands the bridge on that machine carries out: start claude in a registered folder, or stop a run it started.

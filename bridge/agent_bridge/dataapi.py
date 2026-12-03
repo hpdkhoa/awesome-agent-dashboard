@@ -78,6 +78,7 @@ ENV_SPEC = {
     "FILES_PORT": ("FILES + STATUS", "port", False, "restart"),
     "STATUS_HOSTS": ("FILES + STATUS", "hosts", False, "restart"),
     "STATUS_PORT": ("FILES + STATUS", "port", False, "restart"),
+    "PLAY_PORT": ("FILES + STATUS", "port", False, "restart"),
     "MACHINE_NAME": ("ACCESS", "name", False, "restart"),
     "WORK_ROOTS": ("ACCESS", "roots", True, "restart"),
     "SITE_ORIGINS": ("ACCESS", "origins", True, "restart"),

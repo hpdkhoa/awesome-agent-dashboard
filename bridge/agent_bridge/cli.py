@@ -307,6 +307,11 @@ def main(argv: list[str] | None = None) -> None:
         serve_status(status, cfg.status_port)
         publisher = Publisher(store, cfg.machine)
         print(f"avatar status on 127.0.0.1:{cfg.status_port}/status", flush=True)
+        if is_local(store):  # s123 (plan b903c5db): a game's Claude calls, inside a session the owner opens on the page
+            from .playcalls import Play, serve as serve_play
+
+            serve_play(Play(store, cfg.claude_bin), cfg.play_port)
+            print(f"play sessions on 127.0.0.1:{cfg.play_port}", flush=True)
         feed = gone = None
         # the local database (or its host) answers the feeds. Firestore holds the bridge list and the claims only
         from .listen import STATUSES, LocalAccountFeeds

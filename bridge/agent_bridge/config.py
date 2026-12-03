@@ -172,6 +172,7 @@ class Config:
     site_origins: tuple[str, ...] = ()  # the page origins allowed to ask the file viewer
     status_port: int = 8794  # the desktop avatar's read-only /status (status.py); 127.0.0.1, never tunnelled
     status_hosts: tuple[tuple[str, str], ...] = ()  # name=host pairs whose ssh and Ollama ports /status checks
+    play_port: int = 8796  # s123 play sessions (playcalls.py): the game's Claude calls; 127.0.0.1, never tunnelled
     db_host_url: str = ""  # another machine: the address of the bridge that hosts the database (its FILES_URL)
 
     @classmethod
@@ -193,5 +194,5 @@ class Config:
                       (p.partition("=") for p in env.get("STATUS_HOSTS", "").split(";")) if n.strip() and h.strip())
         return cls(project, key, machine, logs, roots, env.get("CLAUDE_BIN", ""), env.get("OWNER_EMAIL", ""),
                    env.get("FILES_URL", "").rstrip("/"), int(env.get("FILES_PORT") or 8793), origins,
-                   int(env.get("STATUS_PORT") or 8794), hosts, 
-                   env.get("DB_HOST_URL", "").rstrip("/"))
+                   int(env.get("STATUS_PORT") or 8794), hosts,
+                   play_port=int(env.get("PLAY_PORT") or 8796), db_host_url=env.get("DB_HOST_URL", "").rstrip("/"))
