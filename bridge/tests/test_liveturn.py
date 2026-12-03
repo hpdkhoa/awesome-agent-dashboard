@@ -39,6 +39,11 @@ def job():
     out({"type": "system", "subtype": "background_tasks_changed", "tasks": [{}] * jobs[0]})
     turn("notice", "task")
 threads = []
+if "--fork-session" in sys.argv and os.environ.get("REPLAY"):
+    # a resumed fork first runs the parent's pending job notice (run 15d8f509, 2026-12-03): an empty result
+    out({"type": "system", "subtype": "task_notification", "summary": "parent job done"})
+    out({"type": "system", "subtype": "init", "session_id": sid})
+    out({"type": "result", "subtype": "success", "is_error": False, "result": ""})
 for line in sys.stdin:
     text = json.loads(line)["message"]["content"]
     guarded = "<beside-turn>" in text and "--settings" in sys.argv
@@ -281,3 +286,37 @@ def test_clear_takes_a_finished_job_off_the_board_and_keeps_its_folder(tmp_path,
     fresh = jobs.Jobs(store, "PC", root=root)  # a bridge restart never brings it back
     fresh.scan(force=True)
     assert store.get("jobs/j1") is None
+
+
+def test_b_a_fork_that_replays_a_job_notice_first_keeps_its_own_reply(tmp_path, monkeypatch):
+    """Run 15d8f509 (2026-12-03): the fork's replayed notice turn ended the row with an empty result after 5 s; its
+    real reply went nowhere and the join said "(no reply)". The notice turn is the process's own row now."""
+    store, runs, work = setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("REPLAY", "1")
+    runs.fork_turns, runs.budget = True, Window(10)
+    sid = busy_session(tmp_path, store, runs, work, monkeypatch)
+    store.update("commands/busy", {"kind": "action"})
+    cmd(store, "f1", action="message", sessionId=sid, cwd=str(work), prompt="side question", kind="action")
+    until(runs, lambda: store.get("commands/f1")["status"] in ("done", "failed")
+          and any(c.get("joinOf") for p, c in store.docs.items() if p.startswith("commands/")), 8)
+    assert store.get("commands/f1")["status"] == "done"
+    text = Texts(None, tmp_path / "out").run("f1")["text"]
+    assert text.startswith("did: guarded") and "side question pid" in text
+    j = next(c for p, c in store.docs.items() if p.startswith("commands/") and c.get("joinOf"))
+    assert "side question pid" in j["prompt"] and "(no reply)" not in j["prompt"]
+    autos = [c for p, c in store.docs.items() if p.startswith("commands/") and c.get("auto") == "background"]
+    assert len(autos) == 1 and autos[0]["sessionId"] == store.get("commands/f1")["sessionId"]
+
+
+def test_b_the_join_carries_the_fork_setting_so_the_live_process_takes_it(tmp_path, monkeypatch):
+    """Join b631eb94 (2026-12-03) had no kind and waited "turn" for good beside an idle live process of kind action."""
+    store, runs, work = setup(tmp_path, monkeypatch)
+    runs.fork_turns, runs.budget = True, Window(10)
+    sid = busy_session(tmp_path, store, runs, work, monkeypatch)
+    store.update("commands/busy", {"kind": "action"})
+    cmd(store, "f1", action="message", sessionId=sid, cwd=str(work), prompt="side", kind="action")
+    until(runs, lambda: any(c.get("joinOf") for p, c in store.docs.items() if p.startswith("commands/")))
+    f1 = store.get("commands/f1")
+    j = next(c for p, c in store.docs.items() if p.startswith("commands/") and c.get("joinOf"))
+    fork_setting = (f1["model"], f1["effort"], f1["permissionMode"], f1["kind"])
+    assert (*runs.run_with(j), runs.mode(j), j.get("kind")) == fork_setting

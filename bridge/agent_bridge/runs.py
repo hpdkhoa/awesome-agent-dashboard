@@ -1285,7 +1285,9 @@ class Runs:
         self.store.put_many({f"commands/{jid}": {
             "id": jid, "action": "message", "machine": self.machine, "sessionId": parent, "cwd": c.get("cwd") or "",
             "prompt": head + "\n\n" + "\n\n".join(parts), "joinOf": [o["id"] for o in rows], "status": "new",
-            "createdAt": now_iso(), **{k: c[k] for k in ("model", "effort", "planId") if c.get(k)},
+            "createdAt": now_iso(), **{k: c[k] for k in ("model", "effort", "planId", "kind", "stepId") if c.get(k)},
+            # the fork ran with the parent turn's setting (forkCheck sameSetting), so the join carries it whole and the
+            # parent's live process takes it once idle (_feed_live); without kind it waited "turn" for good (b631eb94)
             **({"mode": c["permissionMode"]} if c.get("permissionMode") in ("auto", "manual") else {})}})
         for o in rows:
             self.store.update(f"commands/{o['id']}", {"joinedBy": jid})

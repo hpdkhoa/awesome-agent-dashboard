@@ -45,6 +45,8 @@ class Live:
         self.proc, self.sid, self.stream, self.out_dir = proc, sid, stream, out_dir
         self.setting = setting  # (model, effort, mode, kind, step): a message with another setting is never fed
         self.cur: str | None = first  # the row whose turn is going
+        self.begun = False  # cur's turn wrote its first line (init): a notice after it is queued behind the turn
+        self.held: str | None = None  # a row whose message waits behind a notice turn the process ran first
         self.last = first  # the row that got the last line
         self.ended: dict[str, int] = {}  # row -> 0 or 1, once its result line passed
         self.autos: list[tuple[str, str]] = []  # (row id, why) turns the process started by itself, for the bridge to add
@@ -79,7 +81,7 @@ class Live:
             except (OSError, ValueError, AttributeError):
                 self.can_feed = False
                 return False
-            self.cur, self.idle_since = cid, None
+            self.cur, self.idle_since, self.begun = cid, None, False
             return True
 
     def first(self, text: str) -> None:
@@ -116,10 +118,19 @@ class Live:
             d = {}
         kind, sub = d.get("type"), d.get("subtype")
         with self.lock:
+            if (self.cur is not None and not self.begun and sub == "task_notification" and self.held is None
+                    and self.cur not in self.ended):
+                # a notice that comes before the row's own turn began (a --resume --fork-session process replays the
+                # parent's pending job notice first, run 15d8f509 2026-12-03): that turn is the process's own, the
+                # row's message waits behind it and takes the next turn
+                self.held, self.cur = self.cur, None
             if self.cur is None and kind != "system" or self.cur is None and sub == "task_notification":
                 # a turn the process starts by itself: its own row
                 self.cur = uuid.uuid4().hex[:20]
+                self.begun = False
                 self.autos.append((self.cur, str(d.get("summary") or "a background job ended")[:300]))
+            if sub != "task_notification" and kind != "result":
+                self.begun = True  # its turn's first line (init) came: a later notice is queued behind the turn
             target = self.cur or self.last
             if sub == "background_tasks_changed":
                 self.tasks = len(d.get("tasks") or [])
@@ -129,6 +140,8 @@ class Live:
             with self.lock:
                 self.ended[target] = 1 if d.get("is_error") else 0
                 self.last, self.cur, self.idle_since = target, None, time.time()
+                if self.held is not None and target != self.held:  # the held row's message is the next turn
+                    self.cur, self.held, self.begun, self.idle_since = self.held, None, False, None
         else:
             self.last = target
 
