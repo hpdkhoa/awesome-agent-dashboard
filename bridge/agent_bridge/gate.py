@@ -9,7 +9,8 @@ the model list, so the Runs tab picker shows it. The score has no bar: nothing p
 
 Tool tasks come with stage 2 (s3b, agent tools); this set is prompt tasks only.
 
-Usage: python -m agent_bridge.gate [model ...]   (no model: every chat model of this machine's Ollama)
+Usage: python -m agent_bridge.gate [--vllm] [model ...]   (no model: every chat model of this machine's Ollama, or
+with --vllm every model the server at VLLM_URL serves: s7)
 """
 from __future__ import annotations
 
@@ -46,7 +47,8 @@ TASKS = [
 ]
 
 
-def run_task(url: str, model: str, task, out_dir: Path, budgets: Budgets, st: dict, i: int, opener=None) -> dict:
+def run_task(url: str, model: str, task, out_dir: Path, budgets: Budgets, st: dict, i: int, opener=None,
+             runner=LocalRun) -> dict:
     tid, _, prompt, files, sid, ok = task
     roots = [("gate", str(FIXTURES))]
     pieces, why = gather([str(FIXTURES / f) for f in files], sid, roots, FIXTURES)
@@ -54,7 +56,7 @@ def run_task(url: str, model: str, task, out_dir: Path, budgets: Budgets, st: di
     if why:
         return {**row, "pass": False, "error": why}
     out = out_dir / f"{model.replace(':', '_').replace('/', '_')}-{tid}-r{i}.out"
-    run = LocalRun(f"gate-{tid}-{i}", url, model, prompt, pieces, out, budgets, st["num_ctx"], st["keep_alive"], opener)
+    run = runner(f"gate-{tid}-{i}", url, model, prompt, pieces, out, budgets, st["num_ctx"], st["keep_alive"], opener)
     run.thread.join()
     res = next((json.loads(x) for x in reversed(out.read_text(encoding="utf-8").splitlines())
                 if '"type": "result"' in x), {})
@@ -62,6 +64,7 @@ def run_task(url: str, model: str, task, out_dir: Path, budgets: Budgets, st: di
     return {**row, "pass": bool(answer) and ok(answer), "seconds": round((res.get("duration_ms") or 0) / 1000, 1),
             "promptTokens": res.get("promptTokens"), "outputTokens": res.get("outputTokens"),
             "tokensPerSec": res.get("tokensPerSec"), "firstTokenMs": res.get("firstTokenMs"),
+            "firstAnyMs": res.get("firstAnyMs"), "clientTokensPerSec": res.get("clientTokensPerSec"),
             "error": res.get("result") if res.get("is_error") else None, "answer": answer[:600]}
 
 
@@ -82,15 +85,18 @@ def score(rows: list[dict]) -> dict:
             "at": time.strftime("%Y-%m-%d %H:%M:%S"), "from": f"gate task set, {len(TASKS)} tasks x {RUNS} runs"}
 
 
-def gate(model: str, url: str, data: Path, env_path: Path | None = None, opener=None, log=print) -> dict:
-    budgets = Budgets(data / "local_models.json", opener)
+def gate(model: str, url: str, data: Path, env_path: Path | None = None, opener=None, log=print,
+         vllm: bool = False) -> dict:
+    from .vllmrun import VllmBudgets, VllmRun
+
+    budgets = (VllmBudgets if vllm else Budgets)(data / "local_models.json", opener)
     st = settings(env_path)
     out_dir = data / "gate" / time.strftime("%Y%m%d-%H%M%S")
     out_dir.mkdir(parents=True, exist_ok=True)
     rows = []
     for task in TASKS:
         for i in range(RUNS):
-            rows.append(run_task(url, model, task, out_dir, budgets, st, i, opener))
+            rows.append(run_task(url, model, task, out_dir, budgets, st, i, opener, VllmRun if vllm else LocalRun))
             log(json.dumps({k: rows[-1].get(k) for k in ("task", "run", "pass", "seconds", "tokensPerSec", "error")}))
     s = score(rows)
     (out_dir / f"{model.replace(':', '_').replace('/', '_')}.json").write_text(
@@ -104,11 +110,18 @@ def main(argv: list[str]) -> int:
     from .config import REPO, data_dir
 
     env = REPO / ".env"
-    url = server_url(env)
-    models = argv or [m["name"] for m in list_models(url)]
+    from .vllmrun import list_vllm, vllm_url
+
+    vllm = "--vllm" in argv
+    argv = [a for a in argv if a != "--vllm"]
+    url = vllm_url(env) if vllm else server_url(env)
+    if not url:
+        print("Set VLLM_URL in the bridge .env.")
+        return 1
+    models = argv or [m["name"] for m in (list_vllm if vllm else list_models)(url)]
     data = data_dir()
     for m in models:
-        s = gate(m, url, data, env)
+        s = gate(m, url, data, env, vllm=vllm)
         print(f"{m}: {s['pass']}/{s['runs']} pass, {s['tokensPerSec']} tok/s")
     return 0
 
