@@ -581,6 +581,14 @@ export type PlayCall = {
   seconds: number | null; result: string; usd?: number | null; note?: string; at: string; ts: number;
 };
 export const PLAY_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
+// F7 Coordinator list (plan bf73af63; the owner, 2026-12-04, on F7's "No Coordinator list on the page": "build it"):
+// coordinator questions live in coordinator/, never the inbox; the plan's own session answers them (bridge coordinator.py)
+export type CoordItem = {
+  id: string; title: string; text: string; planId?: string; stepId?: string; status: string; createdAt: string; updatedAt?: string;
+  options?: { label: string; detail?: string }[]; recommended?: number | null; error?: string | null;
+  answer?: { choice?: string; text?: string; by?: string; at?: string } | null;
+};
+export const useCoordinator = () => useCollection<CoordItem>("coordinator", orderBy("createdAt", "desc"), limit(PAGE));
 export const usePlaySessions = () => useCollection<PlaySession>("playSessions", orderBy("openedAt", "desc"), limit(PAGE));
 export const usePlayCalls = (session: string) =>
   useCollection<PlayCall>("playCalls@" + session, where("session", "==", session), orderBy("ts", "desc"), limit(200));

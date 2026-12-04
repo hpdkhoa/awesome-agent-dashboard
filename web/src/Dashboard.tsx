@@ -44,6 +44,7 @@ import { RatesReport, RatesSide } from "./Rates";
 import { StorageSide, StorageView } from "./Storage";
 import { dt, nf, ago } from "./fmt";
 import { BackToTop } from "./BackToTop";
+import { CoordinatorList } from "./Coordinator";
 
 const ACTIVE_MS = 5 * 60 * 1000;
 
@@ -314,6 +315,7 @@ export function Dashboard() {
           <>
             <InboxList items={items} picked={item?.id} onPick={pickItem} />
             <ul className="list"><MoreRow pager={moreInbox} what="items" /></ul>
+            <div className="pad"><CoordinatorList /></div>
           </>
         ) : (
         <>
