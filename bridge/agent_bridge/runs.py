@@ -1081,6 +1081,9 @@ class Runs:
         where chosen"), never to a name a changed .env gives while the bridge runs on (the 10 cards of 2026-12-01)."""
         env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
         env["MACHINE_NAME"] = self.machine
+        # plan 5932c351 o5 (the owner, 2026-12-04: "Drop claude.ai connectors only"): no claude.ai connector tools in a
+        # run's fixed start; the folder's own MCP servers still load
+        env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
         return env
 
     def _spawn_live(self, cid: str, cmd: list[str], cwd: str, sid: str, setting: tuple) -> Live:

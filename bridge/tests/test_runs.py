@@ -867,3 +867,11 @@ def test_a_run_that_cannot_start_is_marked_failed_and_the_next_command_still_goe
     assert c1["status"] == "failed" and "too long" in c1["error"], c1
     assert any("could not start" in l for l in lines)
     assert wait_done(runs, "c2", store)["status"] == "done"
+
+
+def test_a_run_starts_without_claude_ai_connectors(tmp_path, monkeypatch):
+    # plan 5932c351 o5 (the owner, 2026-12-04: "Drop claude.ai connectors only"): the folder's own servers still load
+    store, runs, work = setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    env = runs._run_env()
+    assert env["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false" and "ANTHROPIC_API_KEY" not in env
