@@ -266,7 +266,7 @@ export type Run = {
   target?: string;
   cwd?: string;
   status: "new" | "waiting" | "running" | "stopping" | "done" | "stopped" | "failed" | "lost" | "cancelled" | "paused";
-  action: "start" | "stop" | "job_clear" | "message" | "check" | "plan" | "approve_generated" | "continue" | "auto_continue" | "add_root" | "search" | "local" | "phase";
+  action: "start" | "stop" | "job_clear" | "job_stop" | "message" | "check" | "plan" | "approve_generated" | "continue" | "auto_continue" | "add_root" | "search" | "local" | "phase";
   // plan 1c08f4c2 s3/s4 local run (bridge localrun.py): this machine's Ollama; tokens, never dollars (s5: "$0")
   files?: string[]; promptTokens?: number | null; outputTokens?: number | null; tokensPerSec?: number | null; loadMs?: number | null;
   numCtx?: number | null; stoppedOnRepeat?: boolean; context?: { name: string; chars: number; sent: number; chunks: string | null }[];
@@ -557,7 +557,7 @@ export const useRuns = () => useCollection<Run>("commands", where("status", "in"
 // jobs/<id> from each job's folder (progress.json beat, done.json marker). Newest first.
 export type Job = {
   id: string; name: string; command: string; cwd: string; startedAt: string; expectMinutes?: number;
-  state: "starting" | "running" | "done" | "failed" | "lost"; beatAt?: string; seenAt?: string; endedAt?: string;
+  state: "starting" | "running" | "done" | "failed" | "lost" | "stopped"; beatAt?: string; seenAt?: string; endedAt?: string;
   exit?: number | null; seconds?: number; lines?: number; lastLine?: string;
   report?: { done?: number; total?: number; pct?: number; note?: string } | null;
   out?: string; progress?: string; doneMarker?: string; sessionId?: string; runId?: string | null;
@@ -1165,6 +1165,12 @@ export const setAutoContinue = (machine: string, target: string, on: boolean) =>
 
 // The owner's Clear on a finished detached job (2026-12-02: "Add a "Clear" button on done jobs. do this."): the job's
 // bridge marks its folder cleared and drops its row; the files stay on that PC.
+// F9 extra (the owner, 2026-12-04: "do the extra for F9"): Stop on a running detached job; its bridge ends the command
+// with its process tree and the row shows "stopped"
+export const stopJob = (machine: string, target: string) => {
+  const id = newId();
+  return setDoc(doc(db, "commands", id), { id, action: "job_stop", machine, target, status: "new", createdAt: new Date().toISOString() });
+};
 export const clearJob = (machine: string, target: string) => {
   const id = newId();
   return setDoc(doc(db, "commands", id), { id, action: "job_clear", machine, target, status: "new", createdAt: new Date().toISOString() });

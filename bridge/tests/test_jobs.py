@@ -94,3 +94,41 @@ def test_tree_kill_of_the_starter_leaves_the_job_running(tmp_path):
     done = _wait(lambda: jobs._read(d / "done.json"), 60)
     assert done and done["exit"] == 0
     assert jobs._read(d / "progress.json")["report"]["done"] == 4
+
+
+class _Push:
+    def __init__(self):
+        self.sent = []
+
+    def notify(self, title, body, url="/", tag=""):
+        self.sent.append((title, body, tag))
+        return 1
+
+
+def test_stop_ends_a_running_job_and_one_alert_per_ending(tmp_path, monkeypatch):
+    """F9 extras (the owner, 2026-12-04: "do the extra for F9"): Stop ends a running job (state stopped); the scan sends
+    one phone alert when a job it saw going ends; an old ending found at a bridge start sends none."""
+    monkeypatch.setenv("AAD_JOBS_DIR", str(tmp_path / "jobs"))
+    store, push = LocalStore(tmp_path / "db.sqlite"), _Push()
+    old = tmp_path / "jobs" / "old"
+    old.mkdir(parents=True)
+    jobs._write(old / "job.json", {"id": "old", "name": "old one", "command": "x", "cwd": str(tmp_path), "startedAt": "2026-12-01T00:00:00+00:00"})
+    jobs._write(old / "done.json", {"id": "old", "exit": 0, "endedAt": "2026-12-01T01:00:00+00:00", "seconds": 60})
+    job = jobs.start(_cmd([f"line {i}" for i in range(200)], 0.5), str(tmp_path), "long job", 2)
+    d = Path(job["dir"])
+    assert _wait(lambda: (jobs._read(d / "progress.json") or {}).get("childPid"))
+    j = jobs.Jobs(store, "pc", root=tmp_path / "jobs")
+    j.push = push
+    j.scan(force=True)
+    assert store.get(f"jobs/{job['id']}")["state"] == "running" and push.sent == []  # old ending: no alert
+    with pytest.raises(ValueError):
+        jobs.stop("old", tmp_path / "jobs")  # only a running job stops
+    assert jobs.stop(job["id"], tmp_path / "jobs").startswith("stopped pid")
+    done = _wait(lambda: jobs._read(d / "done.json"), 30)
+    assert done and done["stopped"] is True
+    j.scan(force=True)
+    assert store.get(f"jobs/{job['id']}")["state"] == "stopped"
+    assert len(push.sent) == 1 and push.sent[0][0].startswith("Job stopped: long job") and push.sent[0][2] == f"job-{job['id']}"
+    j.scan(force=True)
+    assert len(push.sent) == 1  # once
+    assert jobs.clear(job["id"], tmp_path / "jobs") == "stopped"  # a stopped job clears like a finished one

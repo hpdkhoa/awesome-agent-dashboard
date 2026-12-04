@@ -562,6 +562,7 @@ class Runs:
         self.coordinator = Coordinator(self)
         # F9: detached long jobs (jobs.py): the bridge reads their folders and keeps jobs/<id> for the Runs tab
         self.jobs = Jobs(store, machine)
+        self.jobs.push = push  # F9 extra: one phone alert when a job ends
         self.rounds = Rounds(self)  # F6: the round budget per plan (rounds.py)
         # F13: a tool call open over N minutes (meta/runs stuckMinutes, default 5) is flagged on its run row and pushed
         self.stuck = Watchdog(self)
@@ -776,7 +777,7 @@ class Runs:
     def _act(self, c: dict, action) -> str | None:
         """One command, by its action."""
         return (self._start(c) if action == "start" else self._message(c) if action == "message"
-                    else self._stop(c) if action == "stop" else self._job_clear(c) if action == "job_clear" else self._check(c) if action == "check"
+                    else self._stop(c) if action == "stop" else self._job_clear(c) if action == "job_clear" else self._job_stop(c) if action == "job_stop" else self._check(c) if action == "check"
                     else self._plan(c) if action == "plan" else self._approve_generated(c) if action == "approve_generated"
                     else self._delete_plan_files(c) if action == "delete_plan_files"
                     else self._phase(c) if action == "phase"
@@ -1902,6 +1903,20 @@ class Runs:
         self.store.delete(f"jobs/{jid}")
         self.store.delete(path)
         return f"{c['id']}: job {jid} ({state}) cleared from the board, its folder kept"
+
+    def _job_stop(self, c: dict) -> str:
+        """The owner's Stop on a running detached job (jobs.stop; the owner, 2026-12-04: "do the extra for F9"): bridge
+        work only, no Claude run. Done, the command goes and the next scan shows the job stopped; refused, it stays
+        failed with why, for the page."""
+        from . import jobs as jobs_mod
+        path, jid = f"commands/{c['id']}", str(c.get("target") or "")
+        try:
+            how = jobs_mod.stop(jid, getattr(self.jobs, "root", None))
+        except ValueError as e:
+            self.store.update(path, {"status": "failed", "endedAt": now_iso(), "error": str(e)})
+            return f"{c['id']}: stop refused, {e}"
+        self.store.delete(path)
+        return f"{c['id']}: job {jid} {how}"
 
     def _phase(self, c: dict) -> str:
         """The owner's phase button (the owner, 2026-11-20: "build so the phase change only bridge work, no touch LLM"):

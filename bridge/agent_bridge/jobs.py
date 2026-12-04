@@ -34,6 +34,8 @@ BEAT = 15  # seconds between the runner's beats in progress.json
 STALE = 90  # a beat older than this, with the runner pid gone: the job is lost
 PROGRESS = re.compile(r"^\s*PROGRESS\s+(?:(\d+)\s*/\s*(\d+)|(\d+(?:\.\d+)?)\s*%)\s*(.*)$", re.I)
 CLEARED = "cleared.json"  # the owner cleared it from the board
+STOP = "stop.json"  # the owner pressed Stop (the owner, 2026-12-04, F9 extras: "do the extra for F9")
+FINAL = ("done", "failed", "lost", "stopped")
 KEEP_DAYS = 14  # finished job folders older than this are left out of the scan (the folders stay on disk)
 
 
@@ -202,7 +204,7 @@ def _run(d: Path) -> int:
         state["state"] = "ended"
     beat()
     _write(d / "done.json", {"id": job["id"], "exit": code, "endedAt": now_iso(), "seconds": int(time.time() - t0),
-                             "lastLine": state["lastLine"]})
+                             "lastLine": state["lastLine"], "stopped": (d / STOP).exists()})
     return 0
 
 
@@ -221,7 +223,7 @@ def read_job(d: Path, now: float | None = None, alive=pid_alive) -> dict | None:
     row.update({"beatAt": prog.get("beatAt"), "lastLine": prog.get("lastLine", ""), "lines": prog.get("lines", 0),
                 "seconds": prog.get("seconds", 0), "report": prog.get("report"), "runnerPid": prog.get("runnerPid")})
     if done:
-        row.update(state="done" if done.get("exit") == 0 else "failed", exit=done.get("exit"),
+        row.update(state="stopped" if done.get("stopped") else "done" if done.get("exit") == 0 else "failed", exit=done.get("exit"),
                    endedAt=done.get("endedAt"), seconds=done.get("seconds", row["seconds"]))
         return row
     beat = _ts(prog.get("beatAt")) or _ts(job.get("startedAt")) or now
@@ -251,6 +253,15 @@ class Jobs:
         self.store, self.machine, self.root, self.alive, self.clock = store, machine, root, alive, clock
         self.sent: dict[str, tuple[str, float]] = {}
         self.last = 0.0
+        self.push = None  # Runs sets its Pusher: one phone alert when a job ends
+
+    def _alert(self, row: dict) -> int:
+        st = row["state"]
+        head = {"done": "Job done", "failed": f"Job failed (exit {row.get('exit')})", "lost": "Job lost",
+                "stopped": "Job stopped"}[st]
+        mins = round((row.get("seconds") or 0) / 60, 1)
+        body = f"{row.get('name') or row['id']} · {mins} min · {(row.get('lastLine') or '')[:120]}"
+        return self.push.notify(f"{head}: {(row.get('name') or row['id'])[:60]}", body, "/?tab=runs", f"job-{row['id']}")
 
     def scan(self, force: bool = False) -> list[str]:
         now = self.clock()
@@ -272,15 +283,23 @@ class Jobs:
             row = read_job(d, now, self.alive)
             if not row:
                 continue
-            if row["state"] in ("done", "failed", "lost") and now - (_ts(row.get("endedAt") or row.get("beatAt")
+            if row["state"] in FINAL and now - (_ts(row.get("endedAt") or row.get("beatAt")
                                                                         or row.get("startedAt")) or now) > KEEP_DAYS * 86400:
                 self.sent[d.name] = ("final:", now)
                 continue
             row["machine"] = row.get("machine") or self.machine
             row["seenAt"] = now_iso()
             key = json.dumps({k: v for k, v in row.items() if k not in ("beatAt", "seenAt", "seconds")}, sort_keys=True)
-            final = row["state"] in ("done", "failed", "lost")
+            final = row["state"] in FINAL
             old = self.sent.get(d.name)
+            # F9 extra (the owner, 2026-12-04: "do the extra for F9"): a phone alert once, when a job ends: seen going
+            # before, or ended within the last 2 minutes (so a bridge restart never re-sends old endings)
+            ended_at = _ts(row.get("endedAt")) or now
+            if final and self.push is not None and ((old and not old[0].startswith("final:")) or (not old and now - ended_at < 120)):
+                try:
+                    self._alert(row)
+                except Exception as e:  # noqa: BLE001: an alert never stops the scan
+                    log.append(f"job {row['id']} alert failed: {type(e).__name__}: {str(e)[:200]}")
             if old and old[0] == key and (final or now - old[1] < 60):
                 continue
             writes[f"jobs/{row['id']}"] = row
@@ -301,10 +320,38 @@ def clear(job_id: str, root: Path | None = None, alive=pid_alive) -> str:
     if d.parent != root.resolve() or not d.is_dir():
         raise ValueError(f"no job {job_id}")
     row = read_job(d, None, alive)
-    if not row or row["state"] not in ("done", "failed", "lost"):
+    if not row or row["state"] not in FINAL:
         raise ValueError(f"job {job_id} is {row['state'] if row else 'unreadable'}: only a finished job clears")
     _write(d / CLEARED, {"clearedAt": now_iso()})
     return row["state"]
+
+
+def stop(job_id: str, root: Path | None = None, alive=pid_alive) -> str:
+    """The owner's Stop on a running detached job (the owner, 2026-12-04: "do the extra for F9"): writes stop.json, then
+    ends the job's command with its whole process tree; the runner then writes the done marker with stopped: true, so
+    the row shows "stopped". Raises ValueError for an unknown id or a job not going."""
+    root = root or jobs_dir()
+    d = (root / str(job_id)).resolve()
+    if d.parent != root.resolve() or not d.is_dir():
+        raise ValueError(f"no job {job_id}")
+    row = read_job(d, None, alive)
+    if not row or row["state"] not in ("running", "starting"):
+        raise ValueError(f"job {job_id} is {row['state'] if row else 'unreadable'}: only a running job stops")
+    _write(d / STOP, {"stoppedAt": now_iso()})
+    prog = _read(d / "progress.json") or {}
+    pid = prog.get("childPid") or prog.get("runnerPid")
+    if not pid:
+        return "stop asked; the job had not started its command yet"
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        import signal
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+        except OSError:
+            pass
+    return f"stopped pid {pid}"
 
 
 def main(argv: list[str]) -> int:

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useKept } from "./kept";
 import { forSession, QUOTE_EVENT, takeQuote } from "./quote";
 import {
-  addRoot, localRun, newestFirst, PAGE, cancelMessage, checkSession, continueRun, forceMessage, setAutoContinue, planFromSession, PLAN_KINDS, searchRun, sendMessage, setRunMode, startRun, stopRun, clearJob, useRunMode,
+  addRoot, localRun, newestFirst, PAGE, cancelMessage, checkSession, continueRun, forceMessage, setAutoContinue, planFromSession, PLAN_KINDS, searchRun, sendMessage, setRunMode, startRun, stopRun, clearJob, stopJob, useRunMode,
   EFFORTS, exactEffort, exactModel, FRESH_OVER, MODELS, STUCK_MINUTES, setRunPrefs, useRunPrefs, type Fresh, type RunWith,
   type LocalModel, type Machine, type Run, type Session, type Job } from "./data";
 import { postTo, registry } from "./bridge";
@@ -704,7 +704,7 @@ function Headline({ r }: { r: Run }) {
 
 // F9 (plan bf73af63): the detached long jobs, read by the bridge from their folders. Each row: state, name, the job's
 // own PROGRESS line (done / total or %), the last output line, how long it ran and the last beat; the files on the PC.
-const JOB_STATE: Record<Job["state"], string> = { starting: "starting", running: "running", done: "done", failed: "failed", lost: "lost" };
+const JOB_STATE: Record<Job["state"], string> = { starting: "starting", running: "running", done: "done", failed: "failed", lost: "lost", stopped: "stopped" };
 const mins = (s?: number) => (s == null ? "" : s < 90 ? `${s} s` : `${Math.round(s / 60)} min`);
 export function JobList({ jobs }: { jobs: Job[] }) {
   const going = jobs.filter((j) => j.state === "running" || j.state === "starting").length;
@@ -734,6 +734,7 @@ export function JobList({ jobs }: { jobs: Job[] }) {
               <li>Command: <code>{j.command}</code></li>
               <li>Files: <code>{j.out}</code> · <code>{j.progress}</code> · <code>{j.doneMarker}</code></li>
             </ul>
+            {(j.state === "running" || j.state === "starting") && j.machine && <JobStop machine={j.machine} id={j.id} />}
             {j.state !== "running" && j.state !== "starting" && j.machine &&
               <button data-job-clear title="Take this finished job off the board; its files stay on the PC"
                 onClick={() => clearJob(j.machine!, j.id)}>Clear</button>}
@@ -741,6 +742,18 @@ export function JobList({ jobs }: { jobs: Job[] }) {
         );
       })}
     </Section>
+  );
+}
+
+// F9 extra (the owner, 2026-12-04: "do the extra for F9"): Stop asks once more, then the job's bridge ends it
+function JobStop({ machine, id }: { machine: string; id: string }) {
+  const [asking, setAsking] = useState(false);
+  if (!asking) return <button data-job-stop onClick={() => setAsking(true)} title="End this job and its processes on the PC">Stop</button>;
+  return (
+    <span className="small">
+      Stop this job? <button className="primary" data-job-stop-confirm onClick={() => { stopJob(machine, id); setAsking(false); }}>Stop now</button>{" "}
+      <button onClick={() => setAsking(false)}>Keep it</button>
+    </span>
   );
 }
 
