@@ -108,10 +108,30 @@ export function InboxList({ items, picked, onPick }: { items: InboxItem[]; picke
 // The work of each type, one view per type (the owner's pick 2026-11-27 "A: Done + To review"): a result shows what
 // was done in full, then its files with Changed + Check (to review); a suggestion its idea; an approval the call.
 function KindWork({ item, items }: { item: InboxItem; items: InboxItem[] }) {
-  if (item.kind === "result") return <><WrittenWork item={item} /><ResultReportView item={item} items={items} /><ResultWork item={item} /></>;
+  if (item.kind === "result") return <><WrittenWork item={item} /><ResultReportView item={item} items={items} /><PlainReviewQuestions item={item} items={items} /><ResultWork item={item} /></>;
   if (item.kind === "suggestion") return <SuggestionWork item={item} />;
   if (item.kind === "approval") return <ApprovalWork item={item} />;
   return null;
+}
+// A review with no report (a plain "Step failed" result) still lists the questions asked on it, answered here: they
+// show only inside the card (inReview), so without this they had no controls anywhere (2026-12-04, o2 review 1d8df51c).
+function PlainReviewQuestions({ item, items }: { item: InboxItem; items: InboxItem[] }) {
+  if (item.report) return null; // ResultReportView lists them under Needs Approval
+  const qs = reviewQuestions(item, items);
+  if (qs.length === 0) return null;
+  const waiting = cancelPending(item) ? 0 : qs.filter(isWaiting).length;
+  const batches: InboxItem[][] = [];
+  for (const q of [...qs].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.batchIndex ?? 0) - (b.batchIndex ?? 0))) {
+    const b = batches.find((x) => q.batchId && x[0].batchId === q.batchId);
+    if (b) b.push(q); else batches.push([q]);
+  }
+  return (
+    <Section id="inbox.result.questions" title="Questions on this review" extra={`${waiting} of ${qs.length} waiting`} main>
+      <div className="report-questions" data-plain-review-questions>
+        {batches.map((b) => b.map((q, k) => <QuestionCard key={q.id} q={q} batch={b} k={k} titled />))}
+      </div>
+    </Section>
+  );
 }
 function ResultWork({ item }: { item: InboxItem }) {
   if (!item.text.trim()) return null;
