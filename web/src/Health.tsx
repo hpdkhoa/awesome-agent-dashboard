@@ -5,6 +5,7 @@ import { dataOf, otherName, pickOf, pinged, summary, wordOf, type States } from 
 import { reloadBoxes, useSource } from "./fs";
 import { dt, tm } from "./fmt";
 import type { Job } from "./data";
+import { Section } from "./Section";
 import { TempClean } from "./TempClean";
 
 // The health panel (plan 4672cf3d step i10). The owner's choices, 2026-11-12: "Ping through the tunnel" (this page asks
@@ -31,7 +32,23 @@ export type HealthAnswer = {
   // bridge ollamaload.py (the owner, 2026-12-03, "A + C"): this box's Ollama, its loaded models and its model calls
   ollama?: { url: string; error?: string; models: { name: string; sizeGB: number; gpuPct: number; until: string }[];
     requests?: { minutes: number; count: number; byPath: Record<string, number>; failed: number; lastAt: string; error?: string } };
+  // bridge hostbox.py: the STATUS_HOSTS boxes (no bridge of their own) this bridge reaches over SSH
+  hostBoxes?: { name: string; host: string }[];
 };
+export type HostLook = {
+  name: string; host: string; at: string; ok: boolean; error?: string; uptimeS?: number; load?: number[]; cores?: number;
+  ramGB?: number; ramTotalGB?: number; complete?: boolean;
+  procs?: { pid: number; cpu: number; mem: number; upS: number; user: string; cmd: string }[];
+  gpus?: { name: string; usePct: number; usedMB: number; totalMB: number; tempC: number }[];
+  gpuProcs?: { pid: number; name: string; usedMB: number }[];
+  ollama?: { name: string; sizeGB: number; gpuPct: number; until: string }[];
+  docker?: { name: string; image: string; status: string }[];
+  wake?: { iface: string; mac: string; broadcast: string; wifiWake: string };
+};
+// NetworkManager's 802-11-wireless.wake-on-wlan: a word list or a hex mask; 0x8 = magic packet, 0x1 = default (off on this
+// driver unless set), 0x8000 = ignore
+export const wifiWakeOn = (v: string) => /magic/.test(v) || (/^0x[0-9a-f]+$/i.test(v) && (parseInt(v, 16) & 0x8) !== 0);
+type HostSleep = { name: string; at: string; ok: boolean; error?: string; setup?: string; mac?: string; to?: string[] };
 const goingJob = (j: Job) => j.state === "running" || j.state === "starting";
 // the jobs of other boxes whose work runs on this box (job_start target_box), going now
 export const workOn = (box: string, jobs: Job[]) => jobs.filter((j) => goingJob(j) && j.targetBox === box);
@@ -319,6 +336,7 @@ function BridgeDetail({ box, list, st, restart, busy, plug, work = [] }: {
       </table>
       <OllamaWork box={box.name} o={h?.ollama} work={work} />
       {st?.kind === "ok" && <TempClean box={box} />}
+      {st?.kind === "ok" && h?.hostBoxes?.map((x) => <HostBox key={x.name} bridge={box} name={x.name} host={x.host} />)}
       {h?.resources && (h.resources.low?.length || h.resources.error) ? (
         <p className="small bad-text" data-resources-low>
           {h.resources.error ? `Resource check failed: ${h.resources.error}` : `New runs wait: ${h.resources.low.join("; ")}`}
@@ -415,4 +433,136 @@ function OllamaWork({ box, o, work }: { box: string; o?: HealthAnswer["ollama"];
       {untagged && <p className="warn-text" data-untagged>Calls with no tagged job: started outside job_start, so the caller is not known.</p>}
     </div>
   );
+}
+
+// A box with no bridge of its own (STATUS_HOSTS, e.g. the Linux box), reached by this bridge over SSH (bridge hostbox.py).
+// The owner, 2026-12-03: "how to check what running in Linux box and put it to sleep manually?"; "I mean on the
+// dashboard not via cli or ssh". Look: what runs there now, asked when the section opens and on Refresh. Sleep: one
+// confirm tap, then the box suspends (systemctl suspend through sudo -n).
+function HostBox({ bridge, name, host }: { bridge: Box; name: string; host: string }) {
+  const [look, setLook] = useState<HostLook | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState(false);
+  const [slept, setSlept] = useState<HostSleep | null>(null);
+  const [error, setError] = useState("");
+  const get = useCallback(() => {
+    setBusy(true);
+    setError("");
+    call<HostLook>(bridge, "/host", { name, action: "look" })
+      .then(setLook, (e) => setError(String((e as Error).message ?? e)))
+      .finally(() => setBusy(false));
+  }, [bridge, name]);
+  const sleep = () => {
+    setAsk(false);
+    setBusy(true);
+    setError("");
+    call<HostSleep>(bridge, "/host", { name, action: "sleep", confirm: true })
+      .then(setSlept, (e) => setError(String((e as Error).message ?? e)))
+      .finally(() => setBusy(false));
+  };
+  const [woke, setWoke] = useState<HostSleep | null>(null);
+  const wake = () => {
+    setBusy(true);
+    setError("");
+    call<HostSleep>(bridge, "/host", { name, action: "wake" })
+      .then((r) => {
+        setWoke(r);
+        if (r.ok) setTimeout(get, 30_000); // a woken box answers SSH in about 10 to 30 s
+      }, (e) => setError(String((e as Error).message ?? e)))
+      .finally(() => setBusy(false));
+  };
+  const down = look && !look.ok;
+  const word = !look ? (busy ? "asking" : "open to look") : look.ok ? `up ${span(look.uptimeS ?? 0)}` : "no answer";
+  return (
+    <Section id={`hostbox-${bridge.name}-${name}`} open={false} title={<>Box {name} via {bridge.name}</>}
+      extra={<span className={down ? "bad-text" : ""}>{word}{look?.procs ? ` · ${look.procs.length} top processes` : ""}</span>}>
+      <Opened run={get} />
+      <div className="small" data-hostbox={name}>
+        <p>
+          {host}{look ? ` · checked ${tm(look.at)}` : ""}{" "}
+          <button className="link" disabled={busy} onClick={get}>{busy ? "asking" : "Refresh"}</button>
+        </p>
+        {down && <p className="bad-text">{name} does not answer over SSH: {look.error}. Asleep or off shows the same.</p>}
+        {look?.ok && (
+          <>
+            <table className="small">
+              <tbody>
+                <tr><td>Load (1, 5, 15 min)</td><td className="num">{look.load?.join(" · ")} on {look.cores} cores</td></tr>
+                <tr><td>Free RAM</td><td className="num">{gb(look.ramGB ?? 0)} of {gb(look.ramTotalGB ?? 0)}</td></tr>
+                {look.gpus?.map((g) => (
+                  <tr key={g.name} data-host-gpu={g.name}>
+                    <td>GPU {g.name}</td>
+                    <td className="num">{g.usePct}% busy · {g.usedMB} of {g.totalMB} MB · {g.tempC} °C</td>
+                  </tr>
+                ))}
+                {look.gpuProcs?.map((p) => (
+                  <tr key={p.pid}><td>On the GPU: pid {p.pid}</td><td className="num">{p.name} · {p.usedMB} MB</td></tr>
+                ))}
+                <tr><td>Ollama models loaded</td><td className="num">{look.ollama?.length ? "" : "none"}</td></tr>
+                {look.ollama?.map((m) => (
+                  <tr key={m.name} data-host-model={m.name}>
+                    <td>Ollama {m.name}</td>
+                    <td className="num">{m.sizeGB} GB · {m.gpuPct}% on GPU{m.until ? ` · unloads ${tm(m.until)}` : ""}</td>
+                  </tr>
+                ))}
+                {look.wake?.mac && (
+                  <tr data-host-wake>
+                    <td>Wake on Wi-Fi ({look.wake.iface}, {look.wake.mac})</td>
+                    <td className={"num" + (wifiWakeOn(look.wake.wifiWake) ? "" : " warn-text")}>
+                      {wifiWakeOn(look.wake.wifiWake) ? "on: magic packet" : `off (${look.wake.wifiWake || "not set"}): Wake will not reach it`}
+                    </td>
+                  </tr>
+                )}
+                {look.docker?.map((d) => (
+                  <tr key={d.name}><td>Docker {d.name}</td><td className="num">{d.image} · {d.status}</td></tr>
+                ))}
+              </tbody>
+            </table>
+            <table className="small" data-host-procs>
+              <thead><tr><th>pid</th><th>CPU %</th><th>RAM %</th><th>up</th><th>user</th><th>command</th></tr></thead>
+              <tbody>
+                {look.procs?.map((p) => (
+                  <tr key={p.pid}>
+                    <td className="num">{p.pid}</td><td className="num">{p.cpu}</td><td className="num">{p.mem}</td>
+                    <td className="num">{span(p.upS)}</td><td>{p.user}</td><td><code>{p.cmd}</code></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!look.complete && <p className="warn-text">The answer was cut short: some parts may be missing.</p>}
+          </>
+        )}
+        {look && !ask && (
+          <p>
+            {look.ok && <button className="danger" disabled={busy} onClick={() => setAsk(true)}>Sleep {name}</button>}{" "}
+            <button className={look.ok ? "" : "primary"} disabled={busy} onClick={wake}>Wake {name}</button>
+          </p>
+        )}
+        {woke?.ok && <p className="muted">{name}: magic packet sent at {tm(woke.at)} to {woke.mac} via {woke.to?.join(", ")}; checks again in 30 s.</p>}
+        {woke && !woke.ok && <p className="bad-text">{woke.error}</p>}
+        {ask && (
+          <p>
+            Put {name} to sleep? Everything on it stops until it wakes (Wake here, or the power button).{" "}
+            {look?.ollama?.length ? `${look.ollama.length} Ollama model(s) are loaded. ` : ""}
+            <button className="danger" onClick={sleep}>Yes, sleep {name}</button>{" "}
+            <button onClick={() => setAsk(false)}>Cancel</button>
+          </p>
+        )}
+        {slept?.ok && <p className="muted">{name}: sleep asked at {tm(slept.at)}; it suspends in about 2 s.</p>}
+        {slept && !slept.ok && (
+          <p className="bad-text">
+            {slept.error}
+            {slept.setup && <><br />Run once on {name}: <code>{slept.setup}</code></>}
+          </p>
+        )}
+        {error && <p className="bad-text">{error}</p>}
+      </div>
+    </Section>
+  );
+}
+
+// runs once when a folded section opens (its body mounts only while open)
+function Opened({ run }: { run: () => void }) {
+  useEffect(() => run(), [run]);
+  return null;
 }

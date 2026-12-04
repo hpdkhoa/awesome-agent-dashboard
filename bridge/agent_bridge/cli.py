@@ -269,7 +269,7 @@ def main(argv: list[str] | None = None) -> None:
             from .config import REPO
             from .health import Health
 
-            health = Health(REPO, data_dir(), cfg.machine, runs)
+            health = Health(REPO, data_dir(), cfg.machine, runs, hosts=cfg.status_hosts)
             # step i6: local search and the daily digest on this PC's Ollama; the index refreshes every 10 min and
             # yesterday's digest is written once, in a thread so a slow model never holds the bridge
             from .localsearch import LocalSearch

@@ -79,8 +79,11 @@ def log_errors(log: Path, now: float, hours: float = ERROR_HOURS, keep: int = 5)
 
 
 class Health:
-    def __init__(self, repo: Path, data: Path, machine: str, runs=None, clock=time.time, exit_fn=None, pull_fn=None):
+    def __init__(self, repo: Path, data: Path, machine: str, runs=None, clock=time.time, exit_fn=None, pull_fn=None,
+                 hosts=()):
         self.repo, self.data, self.machine, self.runs, self.clock = repo, data, machine, runs, clock
+        from .hostbox import HostBoxes
+        self.hostboxes = HostBoxes(hosts, data / "restarts.log")  # STATUS_HOSTS boxes: look and sleep (hostbox.py)
         from .cleanup import TempClean
         self.cleanup = TempClean(data)  # the Temp clean-up section: scan and clean TEMP_DIR (cleanup.py)
         if pull_fn is None:
@@ -106,6 +109,7 @@ class Health:
             "runsGoing": going, "errors": log_errors(self.data / "bridge.log", now),
             "lastRestart": last_restart(self.data / "restarts.log"), "at": _iso(now),
             "resources": self.resources(), "temps": self.temps(), "ollama": self.ollama(),
+            "hostBoxes": self.hostboxes.listed(),
         }
 
     def temps(self) -> dict:
