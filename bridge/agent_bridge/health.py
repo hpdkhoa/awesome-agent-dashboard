@@ -81,6 +81,8 @@ def log_errors(log: Path, now: float, hours: float = ERROR_HOURS, keep: int = 5)
 class Health:
     def __init__(self, repo: Path, data: Path, machine: str, runs=None, clock=time.time, exit_fn=None, pull_fn=None):
         self.repo, self.data, self.machine, self.runs, self.clock = repo, data, machine, runs, clock
+        from .cleanup import TempClean
+        self.cleanup = TempClean(data)  # the Temp clean-up section: scan and clean TEMP_DIR (cleanup.py)
         if pull_fn is None:
             from .gitpull import pull as pull_fn
         self.pull_fn = pull_fn

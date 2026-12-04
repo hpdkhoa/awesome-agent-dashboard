@@ -5,6 +5,7 @@ import { dataOf, otherName, pickOf, pinged, summary, wordOf, type States } from 
 import { reloadBoxes, useSource } from "./fs";
 import { dt, tm } from "./fmt";
 import type { Job } from "./data";
+import { TempClean } from "./TempClean";
 
 // The health panel (plan 4672cf3d step i10). The owner's choices, 2026-11-12: "Ping through the tunnel" (this page asks
 // the bridge's signed POST /health every 20 s while it is open: no answer is red, 0 Firestore writes); "Task watchdog"
@@ -317,6 +318,7 @@ function BridgeDetail({ box, list, st, restart, busy, plug, work = [] }: {
         </tbody>
       </table>
       <OllamaWork box={box.name} o={h?.ollama} work={work} />
+      {st?.kind === "ok" && <TempClean box={box} />}
       {h?.resources && (h.resources.low?.length || h.resources.error) ? (
         <p className="small bad-text" data-resources-low>
           {h.resources.error ? `Resource check failed: ${h.resources.error}` : `New runs wait: ${h.resources.low.join("; ")}`}
