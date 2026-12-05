@@ -57,8 +57,35 @@ def test_model_note_held_off_and_works_when_on(monkeypatch):
     monkeypatch.setattr(planfrom, "MODEL_NOTES_ON", True)
     o = scoped("hi", "qa", "", "claude-opus-5-5")
     f = scoped("hi", "", "s2", "claude-fable-5-2")
-    assert "literally" in o and "goal and limits" in f
+    assert "how the owner will see" in o and "goal and limits" in f
     assert scoped("hi", "", "", "claude-opus-5-5") == "hi"
-    assert "literally" not in scoped("hi", "qa", "", "claude-sonnet-5-5")
-    assert "literally" in message_command("c", "hi", "sid", kind="step", model="claude-opus-5-5")[2]
+    assert "how the owner will see" not in scoped("hi", "qa", "", "claude-sonnet-5-5")
+    assert "how the owner will see" in message_command("c", "hi", "sid", kind="step", model="claude-opus-5-5")[2]
     assert "goal and limits" in start_command("c", "hi", "sid", model="claude-fable-5-2", step="s1")[2]
+
+
+# s5 live trial: the round for one run only, with the owner's recent misses (s8) in it
+def test_edge_round_for_one_run_with_misses():
+    p = plan_prompt("S", "F", 2, "C", edge=True, misses=[{"text": "Missed (edge case) on {x}: titles hidden on phone"}])
+    assert p.index("edge-case round") < p.index("Then open the plan with plan_start")
+    assert "titles hidden on phone" in p and "{x}" in p
+    assert "edge-case round" not in plan_prompt("S", "F", 2, "C", edge=False)
+
+
+# s8: a missed note on a result card becomes a KB find with area "missed", and the card keeps it
+def test_missed_note_saved_as_find(tmp_path):
+    from agent_bridge.localdb import LocalStore
+    from agent_bridge.runs import Runs
+    store = LocalStore(tmp_path / "db.sqlite")
+    store.put_many({"inbox/i1": {"id": "i1", "kind": "result", "title": "Board", "planId": "p1", "stepId": "s2"},
+                    "commands/c1": {"id": "c1", "action": "missed", "inboxId": "i1", "kind": "limit", "text": " no  phone check "},
+                    "commands/c2": {"id": "c2", "action": "missed", "inboxId": "nope", "text": "x"}})
+    r = Runs.__new__(Runs)
+    r.store = store
+    assert "saved as find:" in r._missed(store.get("commands/c1"))
+    item = store.get("inbox/i1")
+    assert item["missed"]["kind"] == "limit" and item["missed"]["text"] == "no phone check"
+    rec = store.get(f"records/{item['missed']['record']}")
+    assert rec["area"] == "missed" and rec["plan"] == "p1" and "no phone check" in rec["text"]
+    assert [m["id"] for m in r._recent_misses()] == [rec["id"]]
+    assert "refused" in r._missed(store.get("commands/c2"))

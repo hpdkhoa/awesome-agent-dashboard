@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { useKept } from "./kept";
 import { PcText } from "./FileView";
-import { answerItem, askBack, batchOf, cancelAnswer, cancelHeld, forceAnswer, saveDraft, sendApproveGenerated, sendBatch, sendHeld, type InboxItem, type Plan, type Session } from "./data";
+import { answerItem, askBack, batchOf, cancelAnswer, cancelHeld, forceAnswer, saveDraft, sendApproveGenerated, sendBatch, sendHeld, sendMissed, type InboxItem, type Plan, type Session } from "./data";
+import { MissedLine } from "./Missed";
 import { relPath, tmpFolderOf, versionFolderOf } from "./planCheck";
 import { dotState, isSaved, nextTodo, step, swipeDir } from "./phone";
 import { Example } from "./Example";
@@ -712,6 +713,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
         </Section>
       )}
       <HeldNote item={item} items={items} />
+      {item.kind === "result" && item.status !== "open" && <MissedLine item={item} save={sendMissed} />}
       {(item.status === "answered" || item.status === "delivering") && item.waitReason && (
         <div className="actions">
           <p className="small">
@@ -737,3 +739,4 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
     </article>
   );
 }
+

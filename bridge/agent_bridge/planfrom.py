@@ -107,10 +107,10 @@ def with_intent(prompt: str, intent) -> str:
 # s7, per-model text (plan 6ac2e964; Anthropic's migration guide: Opus 5.5 reads the words literally; prompts written
 # step by step lower Fable's quality). Added to a plan message's or a Run step's scope, by the run's model.
 MODEL_NOTES = {
-    "claude-opus-5-5": "You read these words literally: do what they name, when they name it. For an edge case they do "
-                       "not name, list it and ask the owner before you build it.",
-    "claude-fable-5-2": "Start from the owner's goal and limits and plan your own steps; no step lists the owner did not "
-                        "ask for. Keep each reply short: one line per point.",
+    # reworded 2026-12-05 (the owner's pick for s7: "Reword and retest"): Opus 2.00 -> 2.17, Fable 2.17 -> 1.83 of 5
+    # (6 runs each, K:/tmp/prompt-eval/results3.json); the first wording scored 1.33 and 1.92
+    "claude-opus-5-5": "Write the whole plan now from the goal above. For each step, say how the owner will see that it works.",
+    "claude-fable-5-2": "Plan from the goal and limits above. Reply in short lines.",
 }
 
 
@@ -134,8 +134,22 @@ GOAL_PROMPT = (
 )
 
 
-def plan_prompt(source: str, folder, last: int, command: str, goal: str = "", intent=None, model: str = "") -> str:
+def misses_text(misses: list[dict]) -> str:
+    """s8: the owner's recent missed-expectation notes (KB finds, area "missed"), newest first, for the edge-case round."""
+    lines = [f"- {m.get('text', '')}" for m in misses or [] if m.get("text")]
+    return ("Add to the round what the owner said was missing in past results (missed-expectation log):\n"
+            + "\n".join(lines[:10])) if lines else ""
+
+
+def plan_prompt(source: str, folder, last: int, command: str, goal: str = "", intent=None, model: str = "",
+                edge: bool = False, misses: list[dict] | None = None) -> str:
+    """edge: the edge-case round for this one run (the owner's pick 2026-12-05 for s5: "Try live on 1 plan"), with
+    the owner's recent misses (s8) added to it."""
     out = PLAN_PROMPT.format(source=source, folder=folder, last=last, command=command)
+    if edge and not EDGE_ROUND_ON:  # after format: a missed note may hold braces
+        extra = misses_text(misses or [])
+        out = out.replace("Then open the plan with plan_start", EDGE_ROUND + (f"\n{extra}" if extra else "")
+                          + "\n\nThen open the plan with plan_start", 1)
     out += GOAL_PROMPT.format(goal=goal.strip().replace('"', "'")) if goal.strip() else ""
     out = with_intent(out, intent)
     note = model_note(model)

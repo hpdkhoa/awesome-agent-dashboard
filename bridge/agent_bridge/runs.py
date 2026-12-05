@@ -783,6 +783,7 @@ class Runs:
                     else self._phase(c) if action == "phase"
                     else self._owner_receipt(c) if action == "owner_receipt"
                     else self._step_gate(c) if action == "step_gate"
+                    else self._missed(c) if action == "missed"
                     else self.chains.start(c) if action in ("chain", "run_selected")
                     else self.checks.start(c) if action == "step_check"
                     else self.evidence.start(c) if action == "evidence"
@@ -2060,6 +2061,35 @@ class Runs:
         self.store.delete(f"commands/{c['id']}")
         return line
 
+    # s8, the missed-expectation log (plan 6ac2e964; the owner's pick 2026-12-05 "Build now"): the owner's one line on
+    # what a result missed becomes a KB find (area "missed"), and a plan run with the edge-case round reads the newest.
+    MISSED_KINDS = ("edge case", "limit", "unstated goal")
+
+    def _missed(self, c: dict) -> str:
+        path, iid = f"commands/{c['id']}", str(c.get("inboxId") or "")
+        kind = c.get("kind") if c.get("kind") in self.MISSED_KINDS else "edge case"
+        text = " ".join(str(c.get("text") or "").split())[:600]
+        item = self.store.get(f"inbox/{iid}") if iid else None
+        if not item or not text:
+            self.store.update(path, {"status": "failed", "endedAt": now_iso(), "error": "A missed note needs its card and one line."})
+            return f"{c['id']}: refused, no card or no text"
+        from .records import Records, ollama_embed
+        rec = Records(self.store, lambda t, k="document": ollama_embed(t, k, timeout=30), by="bridge")
+        title = str(item.get("title") or "")[:120]
+        rid = rec.add("find", f"Missed ({kind}) on \"{title}\": {text}", area="missed", plan=str(item.get("planId") or ""),
+                      step=str(item.get("stepId") or ""), source=f"inbox {iid}", words_=text, check=False)
+        self.store.update(f"inbox/{iid}", {"missed": {"kind": kind, "text": text, "at": now_iso(), "record": rid}})
+        self.store.update(path, {"status": "done", "endedAt": now_iso(), "record": rid})
+        return f"{c['id']}: missed note on {iid} saved as {rid}"
+
+    def _recent_misses(self, n: int = 10) -> list[dict]:
+        """The newest missed notes, for the edge-case round (s5 reads them)."""
+        try:
+            got = self.store.find("records", [("area", "EQUAL", "missed")], "n", True, n)
+        except Exception:
+            return []
+        return [r for r in got if r.get("status", "active") == "active"][:n]
+
     def _check(self, c: dict) -> str:
         """"Check now" on a session page: writes what the wait rule sees, once, on the command itself."""
         st = session_status(self.logs, c.get("sessionId", ""))
@@ -2158,7 +2188,8 @@ class Runs:
                 return
             sid = str(uuid.uuid4())
             prompt = plan_prompt(c.get("sourceSessionId", ""), folder, len(pages), cid, str(c.get("goal") or "")[:2000],
-                                 c.get("intent"), self.run_with(c)[0])
+                                 c.get("intent"), self.run_with(c)[0], bool(c.get("edgeRound")),
+                                 self._recent_misses() if c.get("edgeRound") else None)
             cmd = start_command(self.claude, prompt, sid, self.mode(c), *self.run_with(c)) + ["--add-dir", str(folder), "--disallowedTools", NO_EDITS]
             p = self._spawn(cid, cmd, c.get("cwd", ""))
             self.store.update(path, {"sessionId": sid, "pid": p.pid, "stage": "Writing the plan", "prompt": prompt, "budget": g})

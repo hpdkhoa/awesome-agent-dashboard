@@ -3,6 +3,7 @@ import type { Phase } from "./phases";
 import { checkHash, itemHash, type HarnessItem, type HarnessTicks } from "./harness";
 import type { Base, Format, Kind } from "./planCheck";
 import type { Intent } from "./IntentBox";
+import type { MissedKind } from "./Missed";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { StepCommand } from "./runTree";
 import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, setDoc, startAfter, updateDoc, where, type QueryConstraint, type QueryDocumentSnapshot, isGone, useUpKey } from "./fs";
@@ -83,6 +84,8 @@ export type InboxItem = {
   status: "open" | "answered" | "delivering" | "delivered" | "closed";
   closedWhy?: string; // why the bridge closed it, as shown on the card (a cancelled review closes its questions)
   verdict?: "done" | "failed" | null; // the owner's bare ok / approved / cancel on a review: status only, no run (2026-11-29)
+  // s8 missed-expectation log (plan 6ac2e964): the owner's one line on what this result missed; record = its KB find
+  missed?: { kind: MissedKind; text: string; at: string; record: string };
   createdAt: string;
   answer: { choice: string; text: string; at: string; note?: string } | null; // note: what the owner had written before Cancel
   deliveredAt?: string;
@@ -675,6 +678,13 @@ export const forceAnswer = async (item: InboxItem) => {
 };
 
 // Send now on a held review note (the owner, 2026-11-29: "Vẫn giữ, hiện rõ là đang giữ"): the bridge stops holding it.
+// s8 missed-expectation log (plan 6ac2e964; the owner's pick 2026-12-05 "Build now"): one line on what a result missed;
+// the bridge (runs.py _missed) saves it as a KB find that the edge-case round reads.
+export const sendMissed = (item: InboxItem, kind: MissedKind, text: string) => {
+  const id = newId();
+  return setDoc(doc(db, "commands", id), { id, action: "missed", machine: item.machine, inboxId: item.id, kind, text: text.trim(),
+    status: "new", createdAt: new Date().toISOString() });
+};
 export const sendHeld = (item: InboxItem) => updateDoc(doc(db, "inbox", item.id), { sendNow: true });
 // Cancel beside Send now (the owner, 2026-11-29: "which does as reject the review message"): the same bare cancel the
 // bridge settles (inbox.py review_verdict): review failed, its questions closed, no run. The written note stays as note.

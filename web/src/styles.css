@@ -423,3 +423,6 @@ html.w-narrow .main > * { max-width: 56rem; margin-left: auto; margin-right: aut
 .intent-field textarea { width: 100%; resize: vertical; }
 .restate { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
 .restate mark.gap { background: light-dark(#ffe1d6, #5a2a14); color: inherit; border-bottom: 2px solid light-dark(#c2410c, #f97316); padding: 0 0.15em; border-radius: 3px; }
+
+/* plan 6ac2e964 s8 missed line */
+.missed-line { width: 100%; }
