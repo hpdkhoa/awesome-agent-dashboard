@@ -28,10 +28,20 @@ function devRates(): Plugin {
   };
 }
 
+// Packages go in their own files (the page split, 2026-12-05): a deploy that changes only the page's own code leaves
+// them unchanged, so the browser keeps its cached copy. Firebase, React and the markdown reader are 78% of the page.
+function packageFile(id: string): string | undefined {
+  const p = id.replace(/\\/g, "/");
+  if (!p.includes("/node_modules/")) return undefined;
+  if (/\/node_modules\/(@firebase|firebase|idb|tslib)\//.test(p)) return "firebase";
+  if (/\/node_modules\/(react|react-dom|scheduler)\//.test(p)) return "react";
+  return "markdown";
+}
+
 // The page lives in web/; .env sits at the repo root; Cloudflare serves dist/ and runs worker/index.ts for /api/*.
 export default defineConfig({
   root: fileURLToPath(new URL("web", import.meta.url)),
   envDir: "..",
   plugins: [react(), devRates()],
-  build: { outDir: "../dist", emptyOutDir: true },
+  build: { outDir: "../dist", emptyOutDir: true, rollupOptions: { output: { manualChunks: packageFile } } },
 });

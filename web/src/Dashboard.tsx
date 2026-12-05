@@ -1,15 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { SelectAsk } from "./SelectAsk";
 import { QUOTE_EVENT, type QuoteAsk } from "./quote";
 import { DEFAULT_LAYOUT, clampWidth, gridColumns, loadLayout, saveLayout, type Layout } from "./layout";
-import { SettingsSide, SettingsView } from "./Settings";
 import { useSettings, type TabId } from "./prefs";
 import { signOut } from "firebase/auth";
 import { auth } from "./firebase";
 import { RECENT_DAYS, isRead, newestFirst, useInbox, useJobs, useLeft, useMachines, usePager, usePlanInbox, usePlan, usePlanRuns, usePlans, planToShow, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
 import { PlaySessions } from "./PlaySessions";
 import { BoxChips, JobList, MessageBox, ModeSwitch, PlanFromSession, RunList, SearchBox, StartForm } from "./Runs";
-import { PlanBoard, PlanList, PlanView } from "./Plans";
 import { usePush, type PushState } from "./notify";
 import { FileViewer, PcText } from "./FileView";
 import { SpendChart } from "./Charts";
@@ -39,14 +37,28 @@ import { RecordsSide, RecordsView, useRecords } from "./Records";
 import { InboxList, InboxView, cancelPending, isWaiting, shownItem } from "./Inbox";
 import { usePhone } from "./phone";
 import { useEntries, useFx, useGold } from "./moneyData";
-import { EntryForm, MoneyView } from "./Money";
-import { RatesReport, RatesSide } from "./Rates";
-import { StorageSide, StorageView } from "./Storage";
 import { dt, nf, ago } from "./fmt";
 import { BackToTop } from "./BackToTop";
 import { CoordinatorList } from "./Coordinator";
 
 const ACTIVE_MS = 5 * 60 * 1000;
+
+// Tabs that load when first opened (the page split, 2026-12-05): each is its own file, so the first paint does not wait
+// for the plan views, Money, Rates, Storage or Settings. Inbox, Sessions and Runs stay in the dashboard's own file:
+// every tab uses parts of them.
+const plans = () => import("./Plans");
+const PlanBoard = lazy(() => plans().then((m) => ({ default: m.PlanBoard })));
+const PlanList = lazy(() => plans().then((m) => ({ default: m.PlanList })));
+const PlanView = lazy(() => plans().then((m) => ({ default: m.PlanView })));
+const EntryForm = lazy(() => import("./Money").then((m) => ({ default: m.EntryForm })));
+const MoneyView = lazy(() => import("./Money").then((m) => ({ default: m.MoneyView })));
+const RatesSide = lazy(() => import("./Rates").then((m) => ({ default: m.RatesSide })));
+const RatesReport = lazy(() => import("./Rates").then((m) => ({ default: m.RatesReport })));
+const StorageSide = lazy(() => import("./Storage").then((m) => ({ default: m.StorageSide })));
+const StorageView = lazy(() => import("./Storage").then((m) => ({ default: m.StorageView })));
+const SettingsSide = lazy(() => import("./Settings").then((m) => ({ default: m.SettingsSide })));
+const SettingsView = lazy(() => import("./Settings").then((m) => ({ default: m.SettingsView })));
+const TabLoading = <p className="muted pad" data-tab-loading>Loading</p>;
 
 export const num = (n: number) =>
   n >= 1e9 ? (n / 1e9).toFixed(2) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
@@ -289,6 +301,7 @@ export function Dashboard() {
             Settings
           </button>
         </div>
+        <Suspense fallback={TabLoading}>
         {tab === "settings" ? (
           <SettingsSide onResetLayout={resetLayout} />
         ) : tab === "storage" ? (
@@ -340,6 +353,7 @@ export function Dashboard() {
         </ul>
         </>
         )}
+        </Suspense>
       </aside>
       <div className="gutter gl" hidden={layout.leftHidden} onPointerDown={drag("left")} title="Drag to resize the left panel" />
 
@@ -352,6 +366,7 @@ export function Dashboard() {
         )}
         <SelectAsk root={mainRef} />
         <BackToTop main={mainRef} />
+        <Suspense fallback={TabLoading}>
         {tab === "settings" ? (
           <SettingsView onResetLayout={resetLayout} />
         ) : tab === "storage" ? (
@@ -403,6 +418,7 @@ export function Dashboard() {
             {current ? <SessionView s={current} runs={runs ?? []} /> : <p className="muted">Pick a session.</p>}
           </>
         )}
+        </Suspense>
       </main>
       <div className="gutter gr" hidden={layout.rightHidden} onPointerDown={drag("right")} title="Drag to resize the right panel" />
       <FileViewer />

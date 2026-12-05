@@ -1,9 +1,12 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { onAuthStateChanged, signInWithPopup, type User } from "firebase/auth";
 import { auth, google } from "./firebase";
 import { checkOwner } from "./owner";
-import { Dashboard } from "./Dashboard";
+// The dashboard is its own file (the page split, 2026-12-05): the sign-in screen needs none of it. The download starts
+// here, at page load, so it runs beside the sign-in check and adds no wait.
+const dashboard = import("./Dashboard");
+const Dashboard = lazy(() => dashboard.then((m) => ({ default: m.Dashboard })));
 import { Crash } from "./Crash";
 import "./styles.css";
 import "./ui.css";
@@ -41,7 +44,7 @@ function App() {
         </button>
       </main>
     );
-  return <Dashboard />;
+  return <Suspense fallback={<main className="card">Loading</main>}><Dashboard /></Suspense>;
 }
 
 createRoot(document.getElementById("root")!).render(
