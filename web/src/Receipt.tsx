@@ -3,11 +3,11 @@
 // done: its receipt (the ticked check's exit 0, or the LLM check's pass of its pictures), "checking" while it waits,
 // or "no receipt" on a step done before F4. A step done before F4 whose ticked check last exited 0 shows that run.
 import { Md } from "./Markdown";
-import { Clamp } from "./Clamp";
 import { useState } from "react";
 import { checkTicked, sendOwnerReceipt, type Plan, type PlanStep, type Receipt, type StepCheck } from "./data";
 import { dt } from "./fmt";
 import { Findings } from "./Findings";
+import { ResizeBox } from "./ResizeBox";
 
 export type ReceiptView = { r: Receipt; old?: boolean } | null;
 
@@ -49,7 +49,7 @@ export function ReceiptBox({ sv, c }: { sv?: PlanStep; c?: StepCheck }) {
         {r.seconds != null ? ` · ${r.seconds} s` : ""}
       </span>
       {r.command && <div className="small muted">ran: <code>{r.command}</code></div>}
-      {r.output != null && <Clamp><pre className="mono check-out">{r.output || "(no output)"}</pre></Clamp>}
+      {r.output != null && <ResizeBox watch={r.output ?? ""}><pre className="mono check-out">{r.output || "(no output)"}</pre></ResizeBox>}
       {r.marks && r.marks.length > 0 && (
         <ul className="small">
           {r.marks.map((m) => <li key={m.path}><span className={"check-chip " + m.verdict}>{m.verdict}</span> {m.path.split(/[\\/]/).pop()} · {m.why}</li>)}

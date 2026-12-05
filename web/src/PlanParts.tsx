@@ -39,6 +39,7 @@ import { Clamp } from "./Clamp";
 import { OwnerReceipt, ReceiptBox, ReceiptChip } from "./Receipt";
 import { ClaimChip, ClaimLine } from "./ClaimChip";
 import { usePhone } from "./phone";
+import { ResizeBox } from "./ResizeBox";
 import { StepEvidenceCard } from "./EvidenceView";
 import { keyNumber, openItems, sortCheck, sortReply, type Item, type Sorted } from "./reportSort";
 import { useStepEvidence, type Material, type StepEvidence, type StepReport } from "./data";
@@ -1266,13 +1267,10 @@ function StepCheckBox({ plan, stepId, c, done }: { plan: Plan; stepId: string; c
       <div className="stepcheck-row">
         <span className="small muted">Check command{c?.proposedBy ? ` (${c.proposedBy === "session" ? "proposed by the session" : "edited by you"})` : ""}</span>
         {/* the owner's pick, 2026-11-16: "2-line box on phones", note "make it become text wrap so can display multiple
-            lines": on a phone the command wraps and the box grows to show all of it; desktop keeps one line */}
-        {phone ? (
-          <textarea ref={grow} className="mono" value={text} rows={2}
-            placeholder="none yet: the session proposes one, or type it" onChange={(e) => setText(e.target.value.replace(/\n/g, " "))} />
-        ) : (
-          <input className="mono" value={text} placeholder="none yet: the session proposes one, or type it" onChange={(e) => setText(e.target.value)} />
-        )}
+            lines"; the owner, 2026-12-04: "give me a resizable box in this place": on every screen the command wraps, the
+            box grows to show all of it and its corner drags it taller */}
+        <textarea ref={grow} className="mono stepcheck-cmd" value={text} rows={phone ? 2 : 1}
+          placeholder="none yet: the session proposes one, or type it" onChange={(e) => setText(e.target.value.replace(/\n/g, " "))} />
         {changed && <button disabled={busy || !text.trim()} onClick={() => act(() => saveCheckCommand(plan.id, stepId, text))}>Save</button>}
         {c?.command && !changed && (
           <label className="small stepcheck-tick">
@@ -1295,7 +1293,7 @@ function StepCheckBox({ plan, stepId, c, done }: { plan: Plan; stepId: string; c
           </span>{" "}
           <span className="small muted">{r.seconds} s · on {r.trigger === "done" ? "the done report" : "Run check"} · {dt(r.endedAt)}</span>
           {r.command !== c?.command && <span className="small muted"> · ran: <code>{r.command}</code></span>}
-          <Clamp><pre className="mono check-out">{r.tail || "(no output)"}</pre></Clamp>
+          <ResizeBox watch={r.tail ?? ""}><pre className="mono check-out">{r.tail || "(no output)"}</pre></ResizeBox>
         </div>
       )}
     </div>

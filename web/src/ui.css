@@ -151,7 +151,7 @@ textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset:
 /* Step i8: a step's check command, its tick and its last run (exit code chip, output) */
 .stepcheck { margin: 0.375rem 0; padding: 0.375rem 0.5rem; border: 1px solid var(--line); border-radius: 8px; }
 .stepcheck-row { display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: center; }
-.stepcheck-row > input.mono { flex: 1 1 220px; min-width: 0; padding: 0.25rem 0.5rem; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: inherit; }
+.stepcheck-row > textarea.stepcheck-cmd { flex: 1 1 220px; white-space: pre-wrap; overflow-wrap: anywhere; resize: vertical; min-width: 0; padding: 0.25rem 0.5rem; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: inherit; }
 .stepcheck-row > .small.muted { flex: 1 1 100%; }
 .stepcheck-tick { display: inline-flex; gap: 0.25rem; align-items: center; }
 .plan-folders { display: flex; flex-direction: column; gap: 0.5rem; }
@@ -171,6 +171,9 @@ textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset:
 .check-chip.pass { background: var(--live); color: var(--bg); }
 .check-chip.fail { background: var(--bad); color: var(--bg); }
 .check-out { margin: 0.25rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* the owner, 2026-12-04: a resizable box for the check output; drag the corner, scroll inside */
+.resize-box { resize: vertical; overflow: auto; min-height: 2.5em; margin-top: 0.25rem; padding: 0 0.375rem; border: 1px solid var(--line); border-radius: 6px; }
+.resize-box > .check-out { margin: 0; }
 @media (max-width: 560px) {
   .stepcheck-row > input.mono, .stepcheck-row > textarea.mono { font-size: 1rem; }
   /* the owner's note, 2026-11-16: the command wraps over several lines on a phone */

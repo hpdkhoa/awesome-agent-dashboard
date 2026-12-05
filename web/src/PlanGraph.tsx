@@ -60,11 +60,29 @@ export function Legend({ forks }: { forks?: boolean }) {
     ...STATES.map((s): [ReactNode, string] => [box(s, s === "run" ? "going" : ""), `run: ${SAID[s]}`]),
     [box("done", "old"), "old run: no files, cannot be continued from"],
     [<g className="rt-box" data-state="next"><polygon className="rt-shape" points={hex(25, 11)} /></g>, "run that joins two results"],
-    ...Object.entries(forks ? { ...LINE, fork: "fork to a new goal" } : LINE).map(([k, t]): [ReactNode, string] => [<path className={`rt-line ${k}`} d="M-25,0H25" />, t]),
     [<rect className="rt-pick" x={-24} y={-10} width={48} height={20} rx={6} />, "box you picked"],
     [<text className="rt-1" y={6}>◀</text>, forks ? "where each plan stands now" : "where the plan stands now"],
   ];
-  return <div className="rt-legend small" data-legend>{rows.map(([s, t]) => <span key={t}><Swatch>{s}</Swatch>{t}</span>)}</div>;
+  // lines (the owner, 2026-12-04, B2): one per row, drawn between two small boxes as on the graph, the back line with its
+  // arrowhead, the name in the line's colour
+  const lines = Object.entries(forks ? { ...LINE, fork: "fork to a new goal" } : LINE);
+  return (
+    <div className="small" data-legend>
+      <div className="rt-legend">{rows.map(([s, t]) => <span key={t}><Swatch>{s}</Swatch>{t}</span>)}</div>
+      <div className="rt-legend rt-lines">
+        {lines.map(([k, t]) => (
+          <span key={k} data-line-kind={k}>
+            <svg className="rt rt-sw" width={146} height={26} viewBox="0 -13 146 26" aria-hidden="true">
+              {k === "back" && <defs><marker id="rt-ar-legend" markerWidth="5" markerHeight="5" refX="4" refY="2.5" orient="auto"><path className="rt-head" d="M0,0L5,2.5L0,5z" /></marker></defs>}
+              <rect className="rt-stub" x={1} y={-10} width={24} height={20} rx={5} /><rect className="rt-stub" x={121} y={-10} width={24} height={20} rx={5} />
+              <path className={`rt-line ${k}`} d={k === "back" ? "M27,0H112" : "M27,0H119"} markerEnd={k === "back" ? "url(#rt-ar-legend)" : undefined} />
+            </svg>
+            <b className={k}>{k}</b>{t}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export function Stats({ tree, lay, first = [] }: { tree: Pick<Tree, "nodes" | "moves">; lay: Layout; first?: [string, ReactNode, string][] }) {
