@@ -281,8 +281,8 @@ def log_wait_reason(logs: Path | None, session_id: str, force: bool = False, pro
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Exact models and efforts, never the CLI's own default (the owner's words, 2026-11-10: "I don't want default option I
 # want exact option"; picks: claude-opus-5-5 and medium when nothing else is set). An older alias maps to its exact id.
-MODELS = ("claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
-ALIASES = {"fable": "claude-fable-5-1", "opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"}
+MODELS = ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
+ALIASES = {"fable": "claude-fable-5-2", "opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"}
 DEFAULT_MODEL, DEFAULT_EFFORT = "claude-opus-5-5", "medium"
 MODEL_RE = re.compile(r"^[a-z][a-z0-9.\-]{1,60}$")  # an alias (fable, opus, sonnet, haiku) or a full model name
 

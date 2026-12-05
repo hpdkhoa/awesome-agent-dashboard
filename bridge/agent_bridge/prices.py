@@ -9,6 +9,7 @@ PRICES_AS_OF = "2026-10-06"
 
 # model: (input, output, cache write 5m, cache write 1h, cache read)
 PRICES: dict[str, tuple[float, float, float, float, float]] = {
+    "claude-fable-5-2": (8.00, 40.00, 10.00, 16.00, 0.20),
     "claude-fable-5-1": (10.00, 50.00, 12.50, 20.00, 0.25),
     "claude-fable-5": (10.00, 50.00, 12.50, 20.00, 1.00),
     "claude-opus-5-5": (4.00, 20.00, 5.00, 8.00, 0.20),
