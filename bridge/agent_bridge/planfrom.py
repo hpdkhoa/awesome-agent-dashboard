@@ -114,13 +114,13 @@ MODEL_NOTES = {
 }
 
 
-# Held (2026-12-05): the s3 rerun with these notes scored lower (Opus 5.5 2.00 -> 1.33, Fable 5.2 2.17 -> 1.92; the step
-# check "not lower than s3 best" failed); on only when the owner says so.
-MODEL_NOTES_ON = False
+# The models whose note is on. First wording scored lower on both (Opus 2.00 -> 1.33, Fable 2.17 -> 1.92); the reworded
+# notes: Opus 2.00 -> 2.17, Fable 2.17 -> 1.83. The owner, 2026-12-05: "try Opus only".
+MODEL_NOTES_ON = frozenset({"claude-opus-5-5"})
 
 
 def model_note(model: str = "") -> str:
-    return MODEL_NOTES.get(model or "", "") if MODEL_NOTES_ON else ""
+    return MODEL_NOTES.get(model or "", "") if (model or "") in MODEL_NOTES_ON else ""
 
 # The goal box (the owner's words, 2026-11-04: "a text box to input what is the goal for the new plan and the session
 # data will be treat as data to read and consolidate focus on my goal"; part 1: "Your goal first, then the old goals

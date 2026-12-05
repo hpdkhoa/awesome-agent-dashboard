@@ -50,17 +50,18 @@ def test_board_keeps_restate_with_gaps():
     assert "restate" not in clean_parts(_parts(""))["board"]
 
 
-# s7: the per-model note is held off (the s3 rerun scored lower with it); with the switch on, it rides in the scope
-def test_model_note_held_off_and_works_when_on(monkeypatch):
+# s7: the note is on for Opus only (the owner, 2026-12-05: "try Opus only"); Fable and other models get none
+def test_model_note_opus_only(monkeypatch):
     from agent_bridge import planfrom
-    assert scoped("hi", "qa", "", "claude-opus-5-5") == scoped("hi", "qa", "")
-    monkeypatch.setattr(planfrom, "MODEL_NOTES_ON", True)
     o = scoped("hi", "qa", "", "claude-opus-5-5")
-    f = scoped("hi", "", "s2", "claude-fable-5-2")
-    assert "how the owner will see" in o and "goal and limits" in f
-    assert scoped("hi", "", "", "claude-opus-5-5") == "hi"
-    assert "how the owner will see" not in scoped("hi", "qa", "", "claude-sonnet-5-5")
+    assert "how the owner will see" in o
+    assert scoped("hi", "", "s2", "claude-fable-5-2") == scoped("hi", "", "s2")
+    assert scoped("hi", "qa", "", "claude-sonnet-5-5") == scoped("hi", "qa", "")
+    assert scoped("hi", "", "", "claude-opus-5-5") == "hi"  # a plain message has no scope and no note
     assert "how the owner will see" in message_command("c", "hi", "sid", kind="step", model="claude-opus-5-5")[2]
+    assert "how the owner will see" in plan_prompt("S", "F", 2, "C", model="claude-opus-5-5")
+    assert "Reply in short lines" not in plan_prompt("S", "F", 2, "C", model="claude-fable-5-2")
+    monkeypatch.setattr(planfrom, "MODEL_NOTES_ON", frozenset({"claude-fable-5-2"}))
     assert "goal and limits" in start_command("c", "hi", "sid", model="claude-fable-5-2", step="s1")[2]
 
 
