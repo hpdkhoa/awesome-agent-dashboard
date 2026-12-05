@@ -8,9 +8,11 @@ A one-owner web portal over your own Claude Code: display, summarize, Q&A and ex
 - Every install is one owner: another person runs their own install, with their own `.env`, Firebase project and
   machine.
 
-Status: P3 (start and stop sessions from the page; tool approvals in the inbox).
+Status: sign-in, the bridge, the inbox, plans, and runs from the page are built. Search across sessions is built; a compare view is not.
 
 ## Set up your own install
+
+The same steps in the order you do them, with every `.env` key: [docs/INSTALL.md](docs/INSTALL.md).
 
 1. Create a Firebase project. In Authentication, turn on the Google provider only. Add your site's domain to the
    authorized domains.
