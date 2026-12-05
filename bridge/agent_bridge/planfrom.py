@@ -53,11 +53,74 @@ PLAN_PROMPT = (
     "time; left out, it waits for every step before it). A step for work the record does not hold gets \"new\": true.\n"
     "board: the plan's main look, {{\"what_for\": one line, what the plan is for, \"idea\": [a few short lines, how], "
     "\"product\": [{{\"feature\": a feature of the final product, a few words, \"steps\": [the step ids that build it]}}]}}: "
-    "every feature the goal asks for, built or not.\n"
+    "every feature the goal asks for, built or not. board.restate: the owner's goal said back in your own words, 1 to 3 "
+    "plain sentences: what the owner wants, for whom, and what done means (the bridge marks each of the owner's quoted "
+    "words it never covers, so the owner sees the gaps before any step is built).\n"
     "cite: the owner's own words the plan reads, in log order: one bullet per topic, a bold topic name, its entries "
     "#n, then the exact quotes.\n\n"
     "Parts 1 to 5 and the cite: write only what the record shows. Do not start a step and do not change any file."
 )
+
+# s5, the edge-case round (plan 6ac2e964; the owner's words 2026-12-04: "how to prevent the missing in my prompt with
+# edge cases because I worked with claude and even my dashboard plan mode but the result is not up with my
+# expectation"). The s3 eval (find:47): every prompt style still missed 3 of 5 of the owner's later asks, all standing
+# preferences no prompt named; so the model lists them first and the owner keeps or drops each before steps exist.
+EDGE_ROUND = (
+    "Before you write the steps, run the edge-case round: list your assumptions and the edge cases this work implies, "
+    "with the owner's standing preferences that the record, the rules or the feedback log show (a phone 390 px wide, "
+    "newest first, long lists, empty, failed and old data, a restart in the middle, what the owner did not say). Ask "
+    "them as one inbox_ask batch (route scope): one question per item, options \"Keep\" and \"Drop\", each with a "
+    "differs line and a text example of the check it would add, \"Keep\" recommended where you think it matters. Write "
+    "the steps after the answers: every kept item goes, quoted, into the check of the step that handles it."
+)
+# Held (2026-12-05): the rerun of the s3 tasks scored lower with the round than without it (idea shaper 2.17 -> 1.08 on
+# Fable 5.2, 2.00 -> 1.42 on Opus 5.5; K:/tmp/prompt-eval/results2.json); on only when the owner says so.
+EDGE_ROUND_ON = False
+if EDGE_ROUND_ON:
+    PLAN_PROMPT = PLAN_PROMPT.replace("Then open the plan with plan_start", EDGE_ROUND + "\n\nThen open the plan with plan_start", 1)
+
+
+# s4, the intent box (plan 6ac2e964; the s3 eval: the idea shaper form, goal, why, limits and done means, scored best on
+# both models, 2.08 of 5 against expert 1.75 and kid 0.79). Fields the owner left empty stay out of the prompt.
+INTENT_FIELDS = (("goal", "Goal"), ("why", "Why"), ("limits", "Limits"), ("done", "Done means"),
+                 ("good", "A good result looks like"), ("bad", "A bad result looks like"))
+
+
+def intent_text(intent) -> str:
+    """The owner's intent box as idea-shaper lines; "" when every field is empty."""
+    if not isinstance(intent, dict):
+        return ""
+    lines = []
+    for k, label in INTENT_FIELDS:
+        v = " ".join(str(intent.get(k) or "").split())[:2000]
+        if v:
+            lines.append(f"- {label}: {v}")
+    return ("The owner's intent, from the intent box (the owner's own words; empty fields left out):\n" + "\n".join(lines)
+            if lines else "")
+
+
+def with_intent(prompt: str, intent) -> str:
+    t = intent_text(intent)
+    return f"{prompt}\n\n{t}" if t else prompt
+
+
+# s7, per-model text (plan 6ac2e964; Anthropic's migration guide: Opus 5.5 reads the words literally; prompts written
+# step by step lower Fable's quality). Added to a plan message's or a Run step's scope, by the run's model.
+MODEL_NOTES = {
+    "claude-opus-5-5": "You read these words literally: do what they name, when they name it. For an edge case they do "
+                       "not name, list it and ask the owner before you build it.",
+    "claude-fable-5-2": "Start from the owner's goal and limits and plan your own steps; no step lists the owner did not "
+                        "ask for. Keep each reply short: one line per point.",
+}
+
+
+# Held (2026-12-05): the s3 rerun with these notes scored lower (Opus 5.5 2.00 -> 1.33, Fable 5.2 2.17 -> 1.92; the step
+# check "not lower than s3 best" failed); on only when the owner says so.
+MODEL_NOTES_ON = False
+
+
+def model_note(model: str = "") -> str:
+    return MODEL_NOTES.get(model or "", "") if MODEL_NOTES_ON else ""
 
 # The goal box (the owner's words, 2026-11-04: "a text box to input what is the goal for the new plan and the session
 # data will be treat as data to read and consolidate focus on my goal"; part 1: "Your goal first, then the old goals
@@ -71,9 +134,12 @@ GOAL_PROMPT = (
 )
 
 
-def plan_prompt(source: str, folder, last: int, command: str, goal: str = "") -> str:
+def plan_prompt(source: str, folder, last: int, command: str, goal: str = "", intent=None, model: str = "") -> str:
     out = PLAN_PROMPT.format(source=source, folder=folder, last=last, command=command)
-    return out + (GOAL_PROMPT.format(goal=goal.strip().replace('"', "'")) if goal.strip() else "")
+    out += GOAL_PROMPT.format(goal=goal.strip().replace('"', "'")) if goal.strip() else ""
+    out = with_intent(out, intent)
+    note = model_note(model)
+    return f"{out}\n\n{note}" if note else out
 
 NO_EDITS = "Edit,Write,NotebookEdit"
 
@@ -141,17 +207,20 @@ def system_args(kind: str = "", step: str = "") -> list[str]:
     return ["--append-system-prompt", STYLE, *extra]
 
 
-def scope_text(kind: str = "", step: str = "") -> str:
-    """This message's own scope: a plan message's kind prompt, or a Run step's scope."""
+def scope_text(kind: str = "", step: str = "", model: str = "") -> str:
+    """This message's own scope: a plan message's kind prompt, or a Run step's scope, then the run's model note (s7)."""
     if kind in KIND_PROMPTS:
-        return KIND_PROMPTS[kind] + EXAMPLES
-    return STEP_SCOPE.format(step=step) if step else ""
+        s = KIND_PROMPTS[kind] + EXAMPLES
+    else:
+        s = STEP_SCOPE.format(step=step) if step else ""
+    note = model_note(model) if s else ""
+    return f"{s}\n{note}" if note else s
 
 
-def scoped(prompt: str, kind: str = "", step: str = "") -> str:
+def scoped(prompt: str, kind: str = "", step: str = "", model: str = "") -> str:
     """The message with its scope on top, marked so it reads apart from the owner's words; it replaces any earlier
     message's scope, so an old run's scope never holds the next one."""
-    s = scope_text(kind, step)
+    s = scope_text(kind, step, model)
     return f"<run-scope>\nThis message's scope replaces any earlier one.\n{s}\n</run-scope>\n\n{prompt}" if s else prompt
 
 

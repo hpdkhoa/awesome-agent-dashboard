@@ -2,6 +2,7 @@ import { needsNote, type OwnNeeds } from "./needs";
 import type { Phase } from "./phases";
 import { checkHash, itemHash, type HarnessItem, type HarnessTicks } from "./harness";
 import type { Base, Format, Kind } from "./planCheck";
+import type { Intent } from "./IntentBox";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { StepCommand } from "./runTree";
 import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, setDoc, startAfter, updateDoc, where, type QueryConstraint, type QueryDocumentSnapshot, isGone, useUpKey } from "./fs";
@@ -170,7 +171,9 @@ export type Board = { whatFor: string; idea: string[]; product: { feature: strin
   // written by the session with sources; the Result is read from the step's newest report on the page
   stepCards?: { step: string; for: string; action?: string; how: string; done?: string; missed?: string; src?: string[] }[];
   // s8 glossary (the owner's pick "C: Both (section + hover)"): every term the plan uses or makes, in its meaning here
-  glossary?: { group?: string; term: string; means: string }[] };
+  glossary?: { group?: string; term: string; means: string }[];
+  // s6 restate check (plan 6ac2e964): the goal said back; gaps = the owner's quoted words it never covers (bridge restate.py)
+  restate?: { text: string; quote: string; gaps: string[] } };
 // The message kinds on a plan: four change it (a new plan version), Q&A never does; Action does the work asked and makes
 // no version (step i11, the owner's words, 2026-11-16: "need action type to cover this case when I ask you to perform an action").
 export type PlanKind = "qa" | "goal" | "step" | "rule" | "lesson" | "action";
@@ -1014,11 +1017,11 @@ export const askEvidence = async (plan: Plan, stepId: string, what: "pictures" |
 
 // Plan from a session: the bridge reads its real record and a new session writes the plan (bridge planfrom.py).
 // goal: the goal box (the owner's words, 2026-11-04: "a text box to input what is the goal for the new plan"); blank = as before.
-export const planFromSession = (s: Session, goal = "") => {
+export const planFromSession = (s: Session, goal = "", intent: Intent | null = null) => {
   const id = newId();
   return setDoc(doc(db, "commands", id), {
     id, action: "plan", machine: s.machine, sourceSessionId: s.id, cwd: s.cwd, prompt: `Plan from session: ${s.title}`,
-    ...(goal.trim() ? { goal: goal.trim() } : {}),
+    ...(goal.trim() ? { goal: goal.trim() } : {}), ...(intent ? { intent } : {}),
     status: "new", createdAt: new Date().toISOString(),
   });
 };
@@ -1026,13 +1029,14 @@ export const planFromSession = (s: Session, goal = "") => {
 // on: the step or part the message was asked on (quote.ts); its reply shows there (the owner's pick, 2026-11-09: "Both").
 // beside: Action and Q&A run beside running steps (the owner, 2026-12-02: "On by default, untick waits"; bridge beside.py)
 export const BESIDE_KINDS: PlanKind[] = ["action", "qa"];
-export const sendPlanMessage = (plan: Plan, kind: PlanKind, text: string, on?: { stepId?: string; part?: string }, w?: RunWith, beside = true) => {
+export const sendPlanMessage = (plan: Plan, kind: PlanKind, text: string, on?: { stepId?: string; part?: string }, w?: RunWith, beside = true,
+  intent: Intent | null = null) => {
   const id = newId();
   return setDoc(doc(db, "commands", id), {
     id, action: "message", machine: plan.machine, sessionId: plan.sessionId, cwd: plan.cwd, prompt: text, ownerText: text,
     kind, planId: plan.id, status: "new", createdAt: new Date().toISOString(), ...withRun(w),
     ...(beside && BESIDE_KINDS.includes(kind) ? { beside: true } : {}),
-    ...(on?.stepId ? { stepId: on.stepId } : {}), ...(on?.part ? { part: on.part } : {}),
+    ...(on?.stepId ? { stepId: on.stepId } : {}), ...(on?.part ? { part: on.part } : {}), ...(intent ? { intent } : {}),
   });
 };
 

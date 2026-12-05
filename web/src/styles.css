@@ -416,3 +416,10 @@ html.w-narrow .main > * { max-width: 56rem; margin-left: auto; margin-right: aut
   width: 3rem; height: 3rem; border-radius: 50%; border: 1px solid var(--line); background: var(--accent-bg);
   color: var(--accent); font-size: 1.4rem; line-height: 1; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); cursor: pointer; }
 .to-top:active { transform: scale(0.94); }
+
+/* plan 6ac2e964 s4 intent box, s6 restate check */
+.intent-box { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.6rem; }
+.intent-field { display: flex; flex-direction: column; gap: 0.2rem; }
+.intent-field textarea { width: 100%; resize: vertical; }
+.restate { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+.restate mark.gap { background: light-dark(#ffe1d6, #5a2a14); color: inherit; border-bottom: 2px solid light-dark(#c2410c, #f97316); padding: 0 0.15em; border-radius: 3px; }

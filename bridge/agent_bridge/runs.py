@@ -88,7 +88,7 @@ from .stuck import Watchdog
 from .evidence import Evidence
 from .glance import Glance
 from .boardformat import board_gaps, update_block
-from .planfrom import NO_EDITS, mark_quotes, note_command, plan_prompt, scoped, system_args
+from .planfrom import NO_EDITS, mark_quotes, note_command, plan_prompt, scoped, system_args, with_intent
 from . import results
 from .copies import Copies, CopyError
 from . import beside as bs
@@ -307,7 +307,7 @@ def start_command(claude: str, prompt: str, session_id: str, mode: str = "manual
                   keep: bool = True, kind: str = "", step: str = "") -> list[str]:
     """keep=False: a one-off job whose session is never saved (--no-session-persistence), so it leaves no log and no
     session on the dashboard (the owner's words, 2026-11-10: "A "don't keep the session" tick on Start")."""
-    return [claude, "-p", scoped(prompt, kind, step), *STREAM, "--session-id", session_id,
+    return [claude, "-p", scoped(prompt, kind, step, model), *STREAM, "--session-id", session_id,
             "--permission-prompt-tool", APPROVAL_TOOL, *mode_args(mode), *model_args(model, effort),
             *([] if keep else ["--no-session-persistence"]), *system_args(kind, step)]
 
@@ -359,7 +359,7 @@ def message_command(claude: str, message: str, session_id: str, mode: str = "man
                     step: str = "", model: str = "", effort: str = "") -> list[str]:
     """kind: a plan message's kind (qa, goal, step, rule, lesson, action); step: a Run step's step id. Either goes as an
     appended system prompt; a Run step has no kind."""
-    return [claude, "-p", scoped(message, kind, step), *STREAM, "--resume", session_id,
+    return [claude, "-p", scoped(message, kind, step, model), *STREAM, "--resume", session_id,
             "--permission-prompt-tool", APPROVAL_TOOL, *mode_args(mode), *system_args(kind, step),
             *model_args(model, effort)]
 
@@ -1497,6 +1497,7 @@ class Runs:
             return line
         path = f"commands/{c['id']}"
         sid, cwd, text = c.get("sessionId", ""), c.get("cwd", ""), (c.get("prompt") or "").strip()
+        text = with_intent(text, c.get("intent")) if text else text  # s4 intent box (plan 6ac2e964)
         if not sid or not text:
             self.store.update(path, {"status": "failed", "error": "A message needs a session and some text."})
             self._answer_back(c, {"status": "answered", "error": "A message needs a session and some text."})
@@ -2156,7 +2157,8 @@ class Runs:
             if g is None:
                 return
             sid = str(uuid.uuid4())
-            prompt = plan_prompt(c.get("sourceSessionId", ""), folder, len(pages), cid, str(c.get("goal") or "")[:2000])
+            prompt = plan_prompt(c.get("sourceSessionId", ""), folder, len(pages), cid, str(c.get("goal") or "")[:2000],
+                                 c.get("intent"), self.run_with(c)[0])
             cmd = start_command(self.claude, prompt, sid, self.mode(c), *self.run_with(c)) + ["--add-dir", str(folder), "--disallowedTools", NO_EDITS]
             p = self._spawn(cid, cmd, c.get("cwd", ""))
             self.store.update(path, {"sessionId": sid, "pid": p.pid, "stage": "Writing the plan", "prompt": prompt, "budget": g})

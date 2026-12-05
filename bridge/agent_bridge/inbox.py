@@ -43,6 +43,7 @@ from datetime import datetime, timedelta, timezone
 from .aggregate import work_type_of
 from .boardrules import check_board
 from .redact import mask, redact
+from .restate import clean_restate
 from .filelinks import refuse_dead_links
 from .planfrom import check_parts
 
@@ -307,7 +308,7 @@ def clean_parts(parts: dict) -> dict:
     from .needs import clean_needs
     clean_needs(out["steps"])
     if parts.get("board"):
-        out["board"] = clean_board(parts["board"], [st["id"] for st in out["steps"]])
+        out["board"] = clean_board(parts["board"], [st["id"] for st in out["steps"]], out["goal"] + " " + out.get("cite", ""))
     return out
 
 
@@ -454,7 +455,7 @@ def check_sources(ids: list[str], step_ids: list[str]) -> list[str]:
     return bad
 
 
-def clean_board(board, step_ids: list[str]) -> dict:
+def clean_board(board, step_ids: list[str], goal: str = "") -> dict:
     if not isinstance(board, dict):
         raise ValueError("board is " + BOARD_SHAPE)
     what, what_src = board_line(board.get("what_for", board.get("whatFor", "")))
@@ -494,9 +495,12 @@ def clean_board(board, step_ids: list[str]) -> dict:
     groups = clean_idea_groups(board.get("idea_groups", board.get("ideaGroups")))
     cards = clean_step_cards(board.get("step_cards", board.get("stepCards")), step_ids)
     gloss = clean_glossary(board.get("glossary"))
+    # s6 restate check (plan 6ac2e964): the goal said back; the bridge marks the owner's words it never covers
+    rs = clean_restate(board.get("restate"), goal)
     return {"whatFor": what, "idea": idea, "product": product[:30], **({"materials": mats} if mats else {}),
             **({"src": src} if has_src else {}), **({"ideaGroups": groups} if groups else {}),
-            **({"stepCards": cards} if cards else {}), **({"glossary": gloss} if gloss else {})}
+            **({"stepCards": cards} if cards else {}), **({"glossary": gloss} if gloss else {}),
+            **({"restate": rs} if rs else {})}
 
 
 def clean_glossary(items) -> list[dict]:

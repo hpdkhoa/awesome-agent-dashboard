@@ -12,6 +12,7 @@ import { Md } from "./Markdown";
 import { LiveText, PcText } from "./FileView";
 import { MoreMenu } from "./MoreMenu";
 import { Section } from "./Section";
+import IntentBox, { filledIntent, useIntent } from "./IntentBox";
 import { dt, tm, ago } from "./fmt";
 
 const LIVE = new Set(["new", "waiting", "running", "stopping"]);
@@ -462,6 +463,7 @@ export function ModeSwitch() {
 export function PlanFromSession({ s, runs }: { s: Session; runs: Run[] }) {
   const [error, setError] = useState("");
   const [goal, setGoal] = useKept(`planfrom.${s.id}`);
+  const [intent, setIntent, clearIntent] = useIntent(`planfrom.${s.id}`);
   const mine = runs.filter((r) => r.action === "plan" && r.sourceSessionId === s.id);
   const going = mine.some((r) => r.status === "new" || r.status === "running");
   return (
@@ -473,8 +475,9 @@ export function PlanFromSession({ s, runs }: { s: Session; runs: Run[] }) {
       </p>
       <textarea rows={3} value={goal} placeholder="Goal for the new plan (optional). The session's record is read as data and the plan focuses on this goal."
         onChange={(e) => (setGoal(e.target.value), setError(""))} />
+      <IntentBox id={`planfrom.${s.id}`} value={intent} set={setIntent} skip={["goal"]} />
       {error && <p className="bad small">{error}</p>}
-      <button className="primary" disabled={going} onClick={() => planFromSession(s, goal).then(() => setGoal("")).catch((e) => setError(String(e?.code ?? e)))}>
+      <button className="primary" disabled={going} onClick={() => planFromSession(s, goal, filledIntent(intent)).then(() => (setGoal(""), clearIntent())).catch((e) => setError(String(e?.code ?? e)))}>
         {going ? "Reading" : "Plan from this session"}
       </button>
       {mine.length > 0 && <RunList runs={mine} title="Plans from this session" />}

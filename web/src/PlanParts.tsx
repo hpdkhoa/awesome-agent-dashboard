@@ -22,6 +22,8 @@ import { MoreMenu } from "./MoreMenu";
 import { diffLines, linkEntries, PART_NAMES, partLines } from "./planDiff";
 import { phaseName, phaseOf, phaseStarts } from "./phases";
 import { PlanFoldersSection } from "./PlanFolders";
+import IntentBox, { filledIntent, useIntent } from "./IntentBox";
+import { RestateBox } from "./Restate";
 import { StepResults } from "./StepResults";
 import { ForkSection } from "./Forks";
 import { usePlanCopies, usePlanMoves, usePlanResults, type PlanCopy, type PlanResult } from "./data";
@@ -69,6 +71,7 @@ type On = { stepId?: string; part?: string };
 function PlanMessage({ plan }: { plan: Plan }) {
   const [kind, setKind] = useState<PlanKind>("qa");
   const [text, setText] = useKept(`plan.${plan.id}`);
+  const [intent, setIntent, clearIntent] = useIntent(`plan.${plan.id}`);
   const [w, setW] = useState<RunWith>({});
   const [on, setOn] = useState<On | null>(null);
   const [error, setError] = useState("");
@@ -100,8 +103,9 @@ function PlanMessage({ plan }: { plan: Plan }) {
     if (!text.trim()) return setError("Write a message first.");
     setBusy(true);
     try {
-      await sendPlanMessage(plan, kind, text.trim(), on ?? undefined, w, beside);
+      await sendPlanMessage(plan, kind, text.trim(), on ?? undefined, w, beside, filledIntent(intent));
       setText("");
+      clearIntent();
       setOn(null);
     } catch (e) {
       setError(String((e as { code?: string }).code ?? e));
@@ -116,6 +120,7 @@ function PlanMessage({ plan }: { plan: Plan }) {
         ))}
       </div>
       <textarea ref={box} rows={3} value={text} placeholder={HINT[kind]} onChange={(e) => (setText(e.target.value), setError(""))} />
+      <IntentBox id={`plan.${plan.id}.message`} value={intent} set={setIntent} />
       {on && (
         <p className="small muted">
           on {on.stepId ? `step ${on.stepId}` : `part ${PART_LABEL[on.part ?? ""] ?? on.part}`}: the reply shows there{" "}
@@ -515,6 +520,7 @@ export function ReportBoard({ plan, v, steps, evidence, asked, results, copies, 
           </Section>
         </div>
       )}
+      {b?.restate && <RestateBox r={b.restate} />}
       {b && (b.glossary?.length ?? 0) > 0 && (
         <div className="board-box" data-glossary={b.glossary!.length}>
           {/* s8, the owner's pick "C: Both (section + hover)": every term of this plan, in groups of 4 */}
