@@ -25,7 +25,7 @@ describe("harness ticks", () => {
     expect(harnessLine(h2)).toBe("h2 [tool] web/src/Storage.tsx and the emulator");
   });
 
-  it("gives the same hash as the bridge (inbox.py item_hash)", () => {
+  it("gives the same hash as the bridge (plandata.py item_hash)", () => {
     expect(itemHash(h1)).toBe("d1e192ba");
   });
 

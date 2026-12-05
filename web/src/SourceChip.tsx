@@ -11,7 +11,7 @@ import type { Rec } from "./Records";
 // "both a and c" = plan, KB, feedback log and project files, "Open under the line", "Red chip now, refuse after s6").
 // Every board line carries its chips on the same line (rule B5); a click opens the full text right under the line and
 // a second click closes it (rule B6: two levels, the line and its full text). A line with no source shows a red chip.
-// The ids are the bridge's (inbox.py src_kind): a plan part, a step id, a KB record id, or a full file path (:line, or #"quoted words" for a log row).
+// The ids are the bridge's (plandata.py src_kind): a plan part, a step id, a KB record id, or a full file path (:line, or #"quoted words" for a log row).
 export type SrcCtx = { parts?: Parts; steps: PlanStep[]; cwd: string };
 type Kind = "part" | "step" | "record" | "file" | "";
 
@@ -24,7 +24,7 @@ export function srcKind(id: string): Kind {
   if (PARTS.includes(id)) return "part";
   if (/^(dec|att|les|rule|find):\d+$/.test(id)) return "record";
   if (FILE.test(id)) return "file";
-  // a step id: s-ids, or letters then a digit (i1, t2); bridge inbox.py STEP_ID (the owner, 2026-12-03: "allow")
+  // a step id: s-ids, or letters then a digit (i1, t2); bridge plandata.py STEP_ID (the owner, 2026-12-03: "allow")
   if (/^(step:)?(s\w{0,18}|[a-z]{1,3}\d\w{0,16})$/.test(id)) return "step";
   return "";
 }

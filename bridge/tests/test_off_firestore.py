@@ -89,10 +89,10 @@ def test_no_local_database_says_what_to_do_and_db_firestore_is_gone(tmp_path, mo
 
 def test_only_these_files_open_a_firestore_client():
     makes = {p.name for p in SRC.glob("*.py") if re.search(r"(?<!class )\bFirestore\(Session", p.read_text(encoding="utf-8"))}
-    assert makes == {"cli.py", "inbox.py"}
+    assert makes == {"cli.py", "inboxserver.py"}  # the inbox server moved out of inbox.py (2026-12-05)
     cli = (SRC / "cli.py").read_text(encoding="utf-8")
     assert cli.count("Firestore(Session") == 4  # sign-in check, box names in the bridge list, export, claims + bridge list
-    assert (SRC / "inbox.py").read_text(encoding="utf-8").count("Firestore(Session") == 1  # the claim tool
+    assert (SRC / "inboxserver.py").read_text(encoding="utf-8").count("Firestore(Session") == 1  # the claim tool
     for p in SRC.glob("*.py"):
         assert "google.cloud" not in p.read_text(encoding="utf-8"), p.name
     assert not (SRC / "mirror.py").exists()

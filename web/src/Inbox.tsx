@@ -272,9 +272,9 @@ export function WrittenWork({ item }: { item: InboxItem }) {
     </div>
   );
 }
-// The questions a sent review note still waits for (bridge inbox.py review_waits): the note is held until they are
+// The questions a sent review note still waits for (bridge reportdata.py review_waits): the note is held until they are
 // answered, and the card says so (the owner, 2026-11-29: "Vẫn giữ, hiện rõ là đang giữ").
-// A bare cancel is never held: the bridge closes the review as failed on its next pass (inbox.py SAYS_FAILED).
+// A bare cancel is never held: the bridge closes the review as failed on its next pass (reportdata.py SAYS_FAILED).
 export const cancelPending = (i: InboxItem) =>
   i.kind === "result" && i.status === "answered" && /^\s*cancel(l?ed)?[\s.!]*$/i.test(i.answer?.text ?? "")
   && ["", "Approve", "Reviewed, see note"].includes(i.answer?.choice ?? "");

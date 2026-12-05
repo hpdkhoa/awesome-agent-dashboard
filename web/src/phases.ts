@@ -32,5 +32,5 @@ export function phaseStarts(versions: PlanVersion[]): Map<number, Phase> {
 }
 
 // The owner's order the Move button sends: the bridge records it as a plain version itself, no Claude run (the owner,
-// 2026-11-20: "build so the phase change only bridge work, no touch LLM"; runs.py _phase).
+// 2026-11-20: "build so the phase change only bridge work, no touch LLM"; runsowner.py _phase).
 export const phaseOrder = (to: Phase) => `Move the plan to phase ${phaseName(to)}.`;

@@ -71,13 +71,13 @@ export type InboxItem = {
   options: { label: string; detail: string; differs?: string; example?: Example }[]; // differs: what is different
   recommended: number | null;
   files: string[];
-  // a result's per file lines (bridge inbox.py clean_changes; the owner's pick 2026-11-27 "A: per file lines")
+  // a result's per file lines (bridge reportdata.py clean_changes; the owner's pick 2026-11-27 "A: per file lines")
   // quote: the exact changed text of the file, checked by the bridge to be in it (the owner, 2026-11-28)
   changes?: { file: string; changed: string; check: string; quote?: string }[];
-  // the parts the session wrote, text read from the file by the bridge (inbox.py clean_written; the owner, 2026-11-29)
+  // the parts the session wrote, text read from the file by the bridge (reportdata.py clean_written; the owner, 2026-11-29)
   written?: { title: string; file: string; from: number; to: number; text: string }[];
   sendNow?: boolean; // the owner's Send now: this answer goes without waiting for its review's other questions
-  // a result's Result section (bridge inbox.py clean_result_report; the owner's report layout, 2026-11-28): the session's
+  // a result's Result section (bridge reportdata.py clean_result_report; the owner's report layout, 2026-11-28): the session's
   // parts, and the header the bridge measured from the run (runId, startedAt, seconds, at)
   report?: ResultReport;
   reviewId?: string; // a question asked on this result: listed inside the review card, answered and sent once
@@ -137,7 +137,7 @@ export type Plan = {
   id: string; title: string; sessionId: string; machine: string; cwd: string; workType: string;
   firstTitle?: string; // the name the session gave, kept once the owner renames the plan (planName.ts)
   status: "open" | "done" | "closed"; current: number; createdAt: string; updatedAt: string; closeNote?: string; // "done": the old word for closed
-  format?: number; // plan format number (bridge inbox.py PLAN_FORMAT); none: 1 with parts, else 0
+  format?: number; // plan format number (bridge plandata.py PLAN_FORMAT); none: 1 with parts, else 0
   upgradedTo?: string; // the plan in the latest format this older plan moved to (bridge runs.py _upgrade_first)
   chosen?: number; // the version on the chosen line (default: the newest)
   kind?: "parts"; // a plan with six parts (plan from a session, 2026-11-03)
@@ -159,7 +159,7 @@ export type Parts = {
   // needs (2026-11-30): the step ids that must be done first, proposed by the session (needs.ts).
   steps: { id: string; title: string; does: string; check: string; needs?: string[] | null; new?: boolean; optional?: boolean; v?: number; vSince?: number }[];
   cite?: string; // the owner's words the plan reads, in log order (2026-11-05); part 1 says what the plan is for
-  board?: Board; // the plan's main look (bridge inbox.py clean_board; the owner's pick, 2026-11-16, "Product board, new fields")
+  board?: Board; // the plan's main look (bridge plandata.py clean_board; the owner's pick, 2026-11-16, "Product board, new fields")
 };
 // materials (the owner's words, 2026-11-17: "Add material section in report board, in this section only keep the latest
 // version of each file/material and stories"; pick: the session writes the list; the bridge keeps the newest vN).
@@ -197,7 +197,7 @@ export type Receipt = { kind: "check" | "pictures" | "owner"; commit: string; at
   exit?: number; seconds?: number; command?: string; output?: string;
   overall?: string; set?: string; pictures?: string[]; marks?: { path: string; verdict: string; why: string }[]; note?: string;
   findings?: EvidenceFinding[] };
-// The run report's fields (bridge inbox.py clean_result_report; the owner's pick, 2026-11-15: "A + exact report fields").
+// The run report's fields (bridge reportdata.py clean_result_report; the owner's pick, 2026-11-15: "A + exact report fields").
 export type StepReport = {
   built?: string[];
   numbers?: { metric: string; before: string; after: string; how: string }[];
@@ -303,7 +303,7 @@ export type Run = {
   // beside steps (bridge beside.py): the tick, the steps it ran beside, the files both wrote, its BESIDE-WAIT and send again
   beside?: boolean; besideSteps?: string[]; besideOverlap?: { file: string; stepId?: string }[]; besideWrote?: number;
   besideWait?: string; besideAgain?: string; besideOf?: string; besideAfter?: string[];
-  // F10: the readings under their limits when the run waits (bridge runs.py _resources_wait), each with its number
+  // F10: the readings under their limits when the run waits (bridge runsmessages.py _resources_wait), each with its number
   resources?: { low?: string[]; at?: string; startedAfter?: string; error?: string };
   upgradeId?: string; upgradedFrom?: string; // a message on an older plan waits while the plan moves to the latest format
   // the archiver (bridge archiver.py, 2026-11-06): asked, archived, unarchiving, done, refused, unarchive failed
@@ -323,7 +323,7 @@ export type Run = {
   // F13: a tool call open over the limit (meta/runs stuckMinutes, default 5); returnedAt once it came back
   stuckCall?: { tool: string; input: string; since: string; minutes: number; limit: number; at: string; pushed?: number; returnedAt?: string };
   rulesAt?: Record<string, number>; rulesChanged?: string[]; // F3: each rule record's version this run ran under
-  // "Check now": what the bridge's wait rule saw for the session (bridge runs.py session_status)
+  // "Check now": what the bridge's wait rule saw for the session (bridge sessionstate.py session_status)
   check?: { turn: boolean; lastFrom: string; open: boolean | null; openSince: string | null; openIn: "app" | "terminal" | null };
   createdAt: string;
   sessionId?: string;
@@ -679,7 +679,7 @@ export const forceAnswer = async (item: InboxItem) => {
 
 // Send now on a held review note (the owner, 2026-11-29: "Vẫn giữ, hiện rõ là đang giữ"): the bridge stops holding it.
 // s8 missed-expectation log (plan 6ac2e964; the owner's pick 2026-12-05 "Build now"): one line on what a result missed;
-// the bridge (runs.py _missed) saves it as a KB find that the edge-case round reads.
+// the bridge (runsowner.py _missed) saves it as a KB find that the edge-case round reads.
 export const sendMissed = (item: InboxItem, kind: MissedKind, text: string) => {
   const id = newId();
   return setDoc(doc(db, "commands", id), { id, action: "missed", machine: item.machine, inboxId: item.id, kind, text: text.trim(),
@@ -687,7 +687,7 @@ export const sendMissed = (item: InboxItem, kind: MissedKind, text: string) => {
 };
 export const sendHeld = (item: InboxItem) => updateDoc(doc(db, "inbox", item.id), { sendNow: true });
 // Cancel beside Send now (the owner, 2026-11-29: "which does as reject the review message"): the same bare cancel the
-// bridge settles (inbox.py review_verdict): review failed, its questions closed, no run. The written note stays as note.
+// bridge settles (reportdata.py review_verdict): review failed, its questions closed, no run. The written note stays as note.
 export const cancelHeld = (item: InboxItem) => {
   const a = item.answer;
   const note = [a?.choice !== "Reviewed, see note" && a?.choice, a?.text].filter(Boolean).join("\n\n");
@@ -1115,7 +1115,7 @@ export const runSelected = (plan: Plan, only: string[]) => {
 export const stopChain = (planId: string) =>
   setDoc(doc(db, "planChains", planId), { state: "stopped", reason: "stopped by the owner", endedAt: new Date().toISOString() }, { merge: true });
 
-// The owner's order to move the plan's phase (phases.ts): the bridge writes the plain version itself (runs.py _phase), no
+// The owner's order to move the plan's phase (phases.ts): the bridge writes the plain version itself (runsowner.py _phase), no
 // Claude run; the command goes when done, or stays failed with its error.
 export const sendPhaseOrder = (plan: Plan, to: string, order: string) => {
   const id = newId();
@@ -1126,7 +1126,7 @@ export const sendPhaseOrder = (plan: Plan, to: string, order: string) => {
 };
 
 // The owner's "I checked it" receipt (the owner, 2026-11-22, plan 41188c93: "option C"): for a check only a person can
-// run, the owner's word is the receipt; the bridge marks the step done itself (runs.py _owner_receipt), no Claude run.
+// run, the owner's word is the receipt; the bridge marks the step done itself (runsowner.py _owner_receipt), no Claude run.
 export const sendOwnerReceipt = (plan: Plan, stepId: string, note: string) => {
   const id = newId();
   return setDoc(doc(db, "commands", id), {

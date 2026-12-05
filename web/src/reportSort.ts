@@ -1,5 +1,5 @@
 // The run report card's fields (the owner's pick, 2026-11-15: "A + exact report fields"; the owner's words: "I want
-// better report but not losing data"). A report made with the fields (bridge inbox.py clean_report) shows them as they
+// better report but not losing data"). A report made with the fields (bridge reportdata.py clean_report) shows them as they
 // are. An older report has only its free reply: each of its lines is placed in exactly one field by the rules below and
 // the card says "read from the reply"; the reply stays whole beside it. Pure, so it is tested without a browser.
 import type { StepReport } from "./data";

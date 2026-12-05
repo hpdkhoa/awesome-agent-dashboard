@@ -128,7 +128,7 @@ def main(argv: list[str] | None = None) -> None:
 
         slog = StartLog(data_dir() / "inbox-start.log", os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
         slog.step("python")
-        from .inbox import server
+        from .inboxserver import server
 
         slog.step("inbox-code")
         server(slog)
@@ -246,7 +246,7 @@ def main(argv: list[str] | None = None) -> None:
 
         # step i5: a plan from a session pauses before a page that does not fit in the 5-hour window
         runs.budget = Budget(data_dir() / "budget.json", lambda: claude_usage(default_creds_path()), data_dir() / "runs" / "plans")
-        # A and B (liveturn.py, runs.py _fork_turn; the owner, 2026-12-02: "Build A + B, with Beside guards"; "Commit and push A now and B after the guards"): on unless .env says off
+        # A and B (liveturn.py, runslive.py _fork_turn; the owner, 2026-12-02: "Build A + B, with Beside guards"; "Commit and push A now and B after the guards"): on unless .env says off
         runs.live_input = os.environ.get("LIVE_INPUT", "on").lower() != "off"
         runs.fork_turns = os.environ.get("FORK_TURNS", "on").lower() != "off"  # B: warm fork + join back
         for line in patient("runs left running", runs.forget_lost):

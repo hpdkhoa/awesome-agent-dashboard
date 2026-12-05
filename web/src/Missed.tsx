@@ -1,5 +1,5 @@
 // s8 missed-expectation log (plan 6ac2e964; the owner's pick 2026-12-05 "Build now"): after a review, one line on what
-// the result missed; the bridge (runs.py _missed) keeps it as a KB find that the edge-case round reads. Open by itself
+// the result missed; the bridge (runsowner.py _missed) keeps it as a KB find that the edge-case round reads. Open by itself
 // when the review failed or carries a note (how a miss is usually flagged); folded on a plain ok.
 import { useState } from "react";
 import { Section } from "./Section";

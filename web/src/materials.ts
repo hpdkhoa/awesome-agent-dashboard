@@ -38,7 +38,7 @@ export function fullPath(ref: string, cwd: string): string {
   return p.replace(/\//g, "\\");
 }
 
-// (family key, version): the folder and the file name without its -vN, and N (0 when none); bridge inbox.py material_family
+// (family key, version): the folder and the file name without its -vN, and N (0 when none); bridge plandata.py material_family
 export function family(m: { name: string; path?: string }, real: (p: string) => string = (p) => p): [string, number] {
   const parts = real(m.path ?? "").split(SEP);
   const base = parts[parts.length - 1] || m.name;
