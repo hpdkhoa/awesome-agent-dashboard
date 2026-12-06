@@ -18,6 +18,7 @@ from pathlib import Path
 from .auth import Session, sign_in
 from .config import Config, data_dir
 from .firestore import Firestore
+from . import pendingfiles
 from .deliver import deliver, find_claude, settle_cancels
 from .runs import Runs
 from .sync import run
@@ -354,6 +355,9 @@ def main(argv: list[str] | None = None) -> None:
                 if store is not None:
                     inbox = status.feeds.inbox.current() if a.cmd == "watch" and status.feeds is not None else None
                     for line in deliver(store, cfg.machine, claude, inbox):
+                        print(f"{stamp()} inbox {line}", flush=True)
+                    # an item that no longer waits loses its file in the project folder (pendingfiles.py)
+                    for line in pendingfiles.sweep(data_dir() / "pending", inbox or [], lambda i: store.get(f"inbox/{i}")):
                         print(f"{stamp()} inbox {line}", flush=True)
             if a.cmd == "watch" and status.feeds is not None:
                 for line in settle_cancels(store, cfg.machine, status.feeds.inbox.current() or []):

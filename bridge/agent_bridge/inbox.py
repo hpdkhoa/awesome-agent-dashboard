@@ -42,6 +42,7 @@ from datetime import datetime, timedelta, timezone
 
 from .aggregate import work_type_of
 from .boardrules import check_board
+from . import pendingfiles
 from .redact import mask, redact
 from .restate import clean_restate
 from .filelinks import refuse_dead_links
@@ -936,6 +937,8 @@ class Inbox:
         self.waiting: dict[str, int] = {}
         # the reviews whose answers this session took live (parent_of): its next result updates them
         self.parents: list[str] = []
+        # where the markers of the waiting files live (pendingfiles.py), set by the server; None: no file is written
+        self.pending_dir: Path | None = None
 
     def open_plan(self) -> dict | None:
         """This session's plan: the newest, open or closed. Closed is only a label the owner sets on the page; it never
@@ -1415,7 +1418,9 @@ class Inbox:
         return ok
 
     def post(self, kind: str, title: str, text: str, options: list[dict] | None = None,
-             recommended: int | None = None, files: list[str] | None = None, extra: dict | None = None) -> str:
+             recommended: int | None = None, files: list[str] | None = None, extra: dict | None = None,
+             full: str = "") -> str:
+        """full: the text before any cut by the caller, for the item's waiting file (pendingfiles.py)."""
         item_id = uuid.uuid4().hex[:20]
         extra = dict(extra or {})
         if kind == "question" and "planId" not in extra:
@@ -1448,6 +1453,7 @@ class Inbox:
         if extra.get("route", "owner") != "owner":
             raise ValueError("Only owner items go to the owner's inbox; a coordinator question goes to the plan's session.")
         extra.update(route="owner", topic=extra.get("topic") or ("hook" if extra.get("via") == "hook" else kind))
+        created = now_iso()
         self.store.put_many({f"inbox/{item_id}": {
             "id": item_id,
             "kind": kind,
@@ -1461,10 +1467,20 @@ class Inbox:
             "recommended": recommended,
             "files": [redact(f, 300) for f in item_files(files, text)],
             "status": "open",
-            "createdAt": now_iso(),
+            "createdAt": created,
             "answer": None,
             **extra,
         }})
+        if self.pending_dir is not None:
+            # the whole item as a file in the project folder (the owner, 2026-12-07: "mỗi đề xuất hay điều cần được
+            # duyệt thì phải có 1 thư mục với file riêng biệt"); a file that cannot be written never stops the ask
+            try:
+                pendingfiles.write(self.pending_dir, self.cwd, {
+                    "id": item_id, "kind": kind, "title": title, "text": full or text, "options": options or [],
+                    "recommended": recommended, "files": item_files(files, text), "createdAt": created,
+                    "sessionId": self.session_id})
+            except OSError:
+                pass
         if extra.get("planId"):
             self.store.update(f"plans/{extra['planId']}", {"updatedAt": now_iso()})
         if self.push is not None and kind in PUSH_TITLE:
@@ -1694,6 +1710,13 @@ class Inbox:
         text = redact(f"Redrew {', '.join(changed)}." + (f" {note.strip()}" if note.strip() else ""), 600)
         update["thread"] = list(item.get("thread") or []) + [{"who": "session", "kind": "redraw", "text": text, "at": at}]
         self.store.update(f"inbox/{item_id}", update)
+        if self.pending_dir is not None:
+            try:
+                pendingfiles.rewrite(self.pending_dir, item_id, {
+                    **({"text": question} if "text" in update else {}), **({"options": options} if options is not None else {}),
+                    **({"recommended": update["recommended"]} if "recommended" in update else {})})
+            except OSError:
+                pass
         return ""
 
     def beat(self) -> None:
@@ -1940,6 +1963,9 @@ def server(slog=None):
     step("database")
     push = pusher(store, cfg.owner_email)
     inbox = Inbox(store, box_name(cfg.machine), cfg.roots, os.environ.get("CLAUDE_CODE_SESSION_ID", ""), os.getcwd(), push)
+    from .config import data_dir as _data_dir
+
+    inbox.pending_dir = _data_dir() / "pending"
 
     def beat_forever():
         while True:
@@ -2198,6 +2224,7 @@ def server(slog=None):
         item_id = await asyncio.to_thread(
             inbox.post, "approval", f"Allow {tool_name}?", json.dumps(input, indent=1, ensure_ascii=False)[:3500],
             [{"label": "Allow", "detail": "run this call"}, {"label": "Deny", "detail": "the session is told it was denied"}],
+            None, None, None, json.dumps(input, indent=1, ensure_ascii=False),
         )
         what = input.get("command") or input.get("description") or input.get("file_path") or json.dumps(input, ensure_ascii=False)
         await asyncio.to_thread(push.notify, f"Approval needed: {tool_name}", str(what)[:160], f"/?item={item_id}", item_id)
