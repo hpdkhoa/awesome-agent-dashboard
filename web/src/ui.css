@@ -371,3 +371,40 @@ span[data-state], b[data-state], p[data-state], .board-feat[data-state] .board-k
 .quote-text .ck-k { color: #ff7b72; } .quote-text .ck-s { color: #a5d6ff; } .quote-text .ck-f { color: #d2a8ff; }
 .quote-text .ck-c { color: #8b949e; font-style: italic; }
 .quote-text { margin: 0.25rem 0 0.5rem; padding: 0.5rem; max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 0.88rem; line-height: 1.4; background: #111; border: 1px solid #333; border-left: 4px solid #6fa83a; border-radius: 6px; }
+
+/* Office tab (OfficeView.tsx): the room is a canvas drawn by code; its own fixed colours, the same in light and dark */
+.office select { width: auto; max-width: 100%; }
+.of-hud { display: flex; flex-wrap: wrap; gap: 0.375rem; font-size: 0.75rem; margin: 0.25rem 0 0.5rem; }
+.of-chip { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 0.125rem 0.5rem; }
+.of-chip b { color: var(--muted); font-weight: 600; margin-right: 0.4em; }
+.of-chip.plan { flex: 1 1 100%; overflow-wrap: anywhere; }
+.of-chip.hot { border-color: var(--wait-fg); color: var(--wait-fg); }
+.of-pbar { display: block; height: 0.375rem; background: var(--line); border-radius: 3px; margin: 0.25rem 0 0.125rem; overflow: hidden; }
+.of-pbar i { display: block; height: 100%; background: var(--live); }
+.of-room { position: relative; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: #000; max-width: 62rem; }
+.of-room canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; image-rendering: crisp-edges; cursor: pointer; }
+.of-labs { position: absolute; inset: 0; pointer-events: none; }
+.of-tag { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, 0.72); color: #2fbf9b; font-size: 0.625rem; line-height: 1.3; padding: 2px 8px; border-radius: 4px; border: 1px solid #2fbf9b; }
+.of-cap { position: absolute; transform: translate(-50%, -50%); color: #f8f8f8; font-weight: 700; font-size: 0.5625rem; line-height: 1; white-space: nowrap; pointer-events: none; }
+.of-lab { position: absolute; transform: translateX(-50%); text-align: center; line-height: 1.25; font-size: 0.6875rem; cursor: pointer; overflow: hidden; white-space: nowrap; pointer-events: auto; color: #d8d8e4; }
+.of-lab[hidden] { display: none; }
+.of-lab b, .of-lab span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.of-lab.working b { color: #2fbf9b; }
+.of-lab.needs b { color: #e0a33a; }
+.of-lab.lead b { color: #fff; }
+.of-lab.sel b { text-decoration: underline; }
+.of-empty { position: absolute; left: 50%; top: 66%; transform: translate(-50%, -50%); color: #a8a8a8; font-size: 0.8125rem; white-space: nowrap; }
+.of-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.5rem 0 0; }
+.of-bar select { margin: 0; }
+.of-bar input[type="range"] { flex: 1 1 12rem; min-width: 8rem; }
+.of-when { font-size: 0.8125rem; margin: 0.25rem 0; }
+.of-legend { list-style: none; margin: 0.25rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.125rem 1rem; font-size: 0.75rem; color: var(--muted); }
+.of-pick { margin: 0.5rem 0 0; padding: 0.375rem 0.625rem; background: var(--card); border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; }
+.of-row { padding: 0.375rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.of-dot { display: inline-block; width: 0.6em; height: 0.6em; border-radius: 50%; margin-right: 0.4em; background: #666; }
+.of-dot.working, .of-dot.done { background: #2fbf9b; }
+.of-dot.needs, .of-dot.review { background: #e0a33a; }
+.of-dot.failed { background: #e0605a; }
+.of-dot.todo { background: #4c9be8; }
+.of-dot.checking { background: #8f84e8; }
+.of-scroll { overflow-x: auto; }

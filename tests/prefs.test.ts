@@ -32,3 +32,10 @@ describe("browser settings", () => {
     expect(diff({ ...DEFAULTS, size: 18, tabular: true })).toEqual({ size: 18, tabular: true });
   });
 });
+
+describe("the Office tab", () => {
+  it("can be the tab this browser opens on, and cannot be hidden", () => {
+    expect(normalize({ startTab: "office" }).startTab).toBe("office");
+    expect(normalize({ hiddenTabs: ["office"] }).hiddenTabs).toEqual([]);
+  });
+});

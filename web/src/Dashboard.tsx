@@ -3,6 +3,7 @@ import { SelectAsk } from "./SelectAsk";
 import { QUOTE_EVENT, type QuoteAsk } from "./quote";
 import { DEFAULT_LAYOUT, clampWidth, gridColumns, loadLayout, saveLayout, type Layout } from "./layout";
 import { SettingsSide, SettingsView } from "./Settings";
+import { OfficeView } from "./OfficeView";
 import { useSettings, type TabId } from "./prefs";
 import { signOut } from "firebase/auth";
 import { auth } from "./firebase";
@@ -270,6 +271,9 @@ export function Dashboard() {
           <button className={tab === "records" ? "tab on" : "tab"} onClick={() => setTab("records")} title="Records with ids: decisions, attempts, lessons, rules, findings">
             Records
           </button>
+          <button className={tab === "office" ? "tab on" : "tab"} onClick={() => setTab("office")} title="The plan's sessions as a pixel art office: who works, who waits for you">
+            Office
+          </button>
           {shownTab("money") && (
           <button className={tab === "money" ? "tab on" : "tab"} onClick={() => setTab("money")}>
             Money
@@ -303,6 +307,11 @@ export function Dashboard() {
           <div className="pad">
             <StartForm machines={machines ?? []} />
           </div>
+        ) : tab === "office" ? (
+          <>
+            <PlanList plans={shownPlans} items={inbox} picked={plan?.id} onPick={setPickedPlan} />
+            <ul className="list"><MoreRow pager={morePlans} what="plans" /></ul>
+          </>
         ) : tab === "plans" ? (
           <>
             <div className="pad">
@@ -374,6 +383,8 @@ export function Dashboard() {
             {moreRuns.rows.length > 0 && <RunList runs={moreRuns.rows.filter((r) => onBox(r) && !(liveRuns ?? []).some((x) => x.id === r.id))} title={runBox ? `Older runs on ${runBox}` : "Older runs"} />}
             <ul className="list"><MoreRow pager={moreRuns} what="runs" /></ul>
           </>
+        ) : tab === "office" ? (
+          plan ? <OfficeView key={plan.id} plan={plan} /> : <p className="muted">{toShow === "reading" || !plans ? "Loading" : "No plans yet."}</p>
         ) : tab === "plans" ? (
           plan ? (
             <>
