@@ -56,6 +56,18 @@ def render(src: dict) -> str:
            f"- Phiên: {src.get('sessionId', '')}",
            "- File này chỉ để đọc. Trả lời trên trang inbox; khi đã duyệt, file tự xóa.",
            "", "## Nội dung", "", str(src.get("text", "")).strip(), ""]
+    for ls in src.get("lists") or []:  # the lists the question asks the owner to approve, whole
+        rows = ls.get("rows") or []
+        out += [f"## Danh sách cần duyệt: {ls.get('title', '')} ({len(rows)})", ""]
+        if ls.get("file"):
+            out += [f"- File: {ls['file']}", ""]
+        cell = lambda c: str(c).replace("|", "\\|").replace("\n", " ")  # noqa: E731
+        if ls.get("columns"):
+            out += ["| " + " | ".join(cell(c) for c in ls["columns"]) + " |", "|" + " --- |" * len(ls["columns"]),
+                    *["| " + " | ".join(cell(c) for c in r.get("c") or []) + " |" for r in rows]]
+        else:
+            out += [f"{k + 1}. " + "; ".join(str(c) for c in r.get("c") or []) for k, r in enumerate(rows)]
+        out.append("")
     options = src.get("options") or []
     if options:
         out += ["## Lựa chọn", ""]

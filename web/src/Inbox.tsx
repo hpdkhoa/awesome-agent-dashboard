@@ -238,6 +238,33 @@ export function ResultReportView({ item, items }: { item: InboxItem; items: Inbo
 export function quoteRows(item: Pick<InboxItem, "changes">) {
   return (item.changes ?? []).filter((c) => c.quote?.trim()).sort((a, b) => a.file.localeCompare(b.file));
 }
+// The lists a question asks the owner to approve, inside the question, folded, each with its row count (the owner,
+// 2026-12-07: "sửa luôn dashboard để câu hỏi cần duyệt như thế này thì show cái list cho tôi duyệt trong collapsed
+// section đi, câu hỏi không có trích dẫn list thì tôi không duyệt được").
+export function ApproveLists({ q }: { q: InboxItem }) {
+  const lists = q.lists ?? [];
+  if (lists.length === 0) return null;
+  const total = lists.reduce((n, x) => n + x.rows.length, 0);
+  return (
+    <div className="lists-part" data-lists>
+      <Section id={`inbox.lists.${q.id}`} title="Lists to approve" extra={`${lists.length} lists, ${total} rows`} open={false}>
+        {lists.map((x, n) => (
+          <Section key={n} id={`inbox.lists.${q.id}.${n}`} title={x.title} extra={x.rows.length} open={false}>
+            {x.file && <p className="muted small" title={x.file}>From {fileName(x.file)}</p>}
+            {x.columns.length > 0 ? (
+              <table className="list-table">
+                <thead><tr><th>#</th>{x.columns.map((c, k) => <th key={k}>{c}</th>)}</tr></thead>
+                <tbody>{x.rows.map((r, k) => <tr key={k}><td className="muted">{k + 1}</td>{r.c.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
+              </table>
+            ) : (
+              <ol className="list-plain">{x.rows.map((r, k) => <li key={k}>{r.c.join("; ")}</li>)}</ol>
+            )}
+          </Section>
+        ))}
+      </Section>
+    </div>
+  );
+}
 export function QuoteWork({ item }: { item: InboxItem }) {
   const rows = quoteRows(item);
   if (rows.length === 0) return null;
@@ -352,6 +379,7 @@ function QuestionCard({ q, batch, k, onSaved, titled }: { q: InboxItem; batch: I
       {/* one question: its title is the page's title already, so it is not shown twice */}
       {(batch.length > 1 || titled) && <b>{batch.length > 1 ? `${k + 1}. ` : ""}{q.title}</b>}{q.redrawn && <span className="tag">Redrawn {ago(q.redrawn)}{(q.revisions?.length ?? 0) > 1 ? ` · ${q.revisions!.length}x` : ""}</span>}
       {q.text && q.text !== q.title && <Md text={q.text} cwd={q.cwd} />}
+      <ApproveLists q={q} />
       {q.options.length > 0 && (
         <div className={q.options.some((o) => o.example) ? "options wide" : "options"}>
           {q.options.map((o, n) => {

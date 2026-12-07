@@ -746,6 +746,46 @@ WRITTEN_KINDS = (".md", ".txt")
 WRITTEN_MAX = 20000  # characters per result, all parts together (a card keeps 20 versions); over it is refused, never cut
 
 
+# The lists a question asks the owner to approve (the owner, 2026-12-07: "sửa luôn dashboard để câu hỏi cần duyệt như
+# thế này thì show cái list cho tôi duyệt trong collapsed section đi, câu hỏi không có trích dẫn list thì tôi không
+# duyệt được"): the question carries the rows themselves, the page shows them in a folded section inside the question.
+LISTS_MAX, LIST_ROWS, LIST_CELL, LIST_COLUMNS = 12, 400, 600, 12
+
+
+def clean_lists(lists: list[dict] | None) -> list[dict]:
+    """A question's lists: [{title, columns?, rows, file?}] in. rows: one string per row (a plain list), or one list
+    of cells per row (a table, as many cells as columns). Out: [{title, columns, rows: [{"c": [cell, ...]}], file}]
+    (a row is an object, because the store keeps no list inside a list). Raises ValueError with the reason."""
+    out = []
+    if lists is not None and not isinstance(lists, list):
+        raise ValueError("lists must be a list of {title, columns, rows}.")
+    if len(lists or []) > LISTS_MAX:
+        raise ValueError(f"lists holds {len(lists)} lists, over {LISTS_MAX}.")
+    for n, x in enumerate(lists or []):
+        if not isinstance(x, dict):
+            raise ValueError(f"lists[{n}] must be {{title, columns, rows}}.")
+        title = str(x.get("title") or "").strip()
+        rows = x.get("rows")
+        if not title or not isinstance(rows, list) or not rows:
+            raise ValueError(f"lists[{n}] needs title (what the list is) and rows (the list itself, not a pointer to it).")
+        if len(rows) > LIST_ROWS:
+            raise ValueError(f"lists[{n}] has {len(rows)} rows, over {LIST_ROWS}: split it into lists by group.")
+        columns = [redact(str(c), 80) for c in x.get("columns") or []]
+        if len(columns) > LIST_COLUMNS:
+            raise ValueError(f"lists[{n}] has {len(columns)} columns, over {LIST_COLUMNS}.")
+        clean = []
+        for k, r in enumerate(rows):
+            cells = r if isinstance(r, list) else [r]
+            if columns and len(cells) != len(columns):
+                raise ValueError(f"lists[{n}] row {k + 1} has {len(cells)} cells, the list has {len(columns)} columns.")
+            if not any(str(c).strip() for c in cells):
+                raise ValueError(f"lists[{n}] row {k + 1} is empty.")
+            clean.append({"c": [redact(str(c), LIST_CELL) for c in cells]})
+        out.append({"title": redact(title, 160), "columns": columns, "rows": clean,
+                    **({"file": redact(str(x["file"]), 300)} if x.get("file") else {})})
+    return out
+
+
 def missing_written(changes: list[dict] | None, written: list[dict] | None) -> list[str]:
     """The writing files in changes with no written part. A file that no longer exists needs none."""
     have = {str(w.get("file") or "") for w in written or [] if isinstance(w, dict)}
@@ -1419,10 +1459,15 @@ class Inbox:
 
     def post(self, kind: str, title: str, text: str, options: list[dict] | None = None,
              recommended: int | None = None, files: list[str] | None = None, extra: dict | None = None,
-             full: str = "") -> str:
-        """full: the text before any cut by the caller, for the item's waiting file (pendingfiles.py)."""
+             full: str = "", lists: list[dict] | None = None) -> str:
+        """full: the text before any cut by the caller, for the item's waiting file (pendingfiles.py). lists: the lists
+        a question asks the owner to approve (clean_lists), shown folded inside the question."""
         item_id = uuid.uuid4().hex[:20]
         extra = dict(extra or {})
+        shown = clean_lists(lists) if kind == "question" else []
+        if shown:
+            extra["lists"] = shown
+            files = [*(files or []), *[x["file"] for x in shown if x.get("file")]]
         if kind == "question" and "planId" not in extra:
             plan, step = self.asking_on()
             if plan:
@@ -1478,7 +1523,7 @@ class Inbox:
                 pendingfiles.write(self.pending_dir, self.cwd, {
                     "id": item_id, "kind": kind, "title": title, "text": full or text, "options": options or [],
                     "recommended": recommended, "files": item_files(files, text), "createdAt": created,
-                    "sessionId": self.session_id})
+                    "sessionId": self.session_id, "lists": shown})
             except OSError:
                 pass
         if extra.get("planId"):
@@ -1650,9 +1695,12 @@ class Inbox:
         entry on the page, answered together. Each question keeps its own record, so rounds and answers stay per
         question. questions: [{"title", "text", "options", "recommended", "extra"}]."""
         batch = uuid.uuid4().hex[:12]
+        for q in questions:  # every list is checked before the first question is stored: a batch is whole or absent
+            clean_lists(q.get("lists"))
         return [self.post("question", q.get("title") or q.get("text", "")[:80], q.get("text", ""), q.get("options"),
                           q.get("recommended"), q.get("files"), extra={**(q.get("extra") or {}), **({"via": via} if via else {}),
-                                                       "batchId": batch, "batchIndex": k, "batchSize": len(questions)})
+                                                       "batchId": batch, "batchIndex": k, "batchSize": len(questions)},
+                          lists=q.get("lists"))
                 for k, q in enumerate(questions)]
 
     def ask_back(self, item_id: str) -> dict | None:
@@ -2095,9 +2143,16 @@ def server(slog=None):
     async def inbox_ask(question: str, ctx: Context, title: str = "", options: list[dict] | None = None,
                         recommended: int | None = None, context: str = "", wait_minutes: float = MAX_WAIT_MINUTES,
                         more_questions: list[dict] | None = None, route: str = "",
-                        files: list[str] | None = None, review: str = "") -> str:
+                        files: list[str] | None = None, review: str = "", lists: list[dict] | None = None) -> str:
         """Ask the owner on the dashboard and wait for the answer. Draw before you write: the owner reads pictures
         faster than words.
+
+        lists (required when the question asks the owner to approve, keep or change a list or a table: names, numbers,
+        rows of a data file, a draft table): the list itself, quoted in the question, [{"title": what the list is,
+        "columns": [column names] (leave out for a plain list), "rows": [one string per row, or one list of cells per
+        row], "file": full path of the file it comes from}]. The page shows each list folded inside its question, with
+        its row count. A pointer to a file is not enough (the owner, 2026-12-07: "câu hỏi không có trích dẫn list thì
+        tôi không duyệt được"). Up to 12 lists, 400 rows each. Each of more_questions may give its own "lists".
 
         options: a list of {"label": short choice, "detail": one line, "differs": what is different about this
         option, a few words on the same point for every option, "example": {...}}. Each option needs a drawing
@@ -2134,7 +2189,7 @@ def server(slog=None):
         from . import coordinator as co
         try:
             party, ids = await asyncio.to_thread(co.ask, inbox, question, title, options, recommended, context,
-                                                 more_questions, route, files, review)
+                                                 more_questions, route, files, review, lists)
         except ValueError as e:
             return f"Not asked: {e}"
         if party == co.COORDINATOR:

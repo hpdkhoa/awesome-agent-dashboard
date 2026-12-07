@@ -361,6 +361,12 @@ span[data-state], b[data-state], p[data-state], .board-feat[data-state] .board-k
 .written-part > .sec.open + .written-names { display: none; }
 .held-note ul { margin: 0.25rem 0; }
 .quote-part > .sec { background: color-mix(in srgb, #4f8fd6 10%, var(--card)); }
+/* the lists a question asks the owner to approve (the owner, 2026-12-07): folded, inside the question */
+.lists-part { margin: 0.5rem 0; }
+.lists-part > .sec { background: color-mix(in srgb, var(--c-amber, #d6a44f) 12%, var(--card)); }
+.list-table { width: auto; max-width: 100%; display: block; overflow-x: auto; font-size: 0.85em; }
+.list-table th, .list-table td { text-align: left; vertical-align: top; padding: 0.25rem 0.625rem 0.25rem 0; border-bottom: 1px solid var(--line); }
+.list-plain { margin: 0; padding-left: 1.5rem; }
 .qfile { padding: 0 0.5rem; border-radius: 6px; background: color-mix(in srgb, #4f8fd6 45%, var(--card)); color: var(--fg); }
 .quote-text .ck-k { color: #ff7b72; } .quote-text .ck-s { color: #a5d6ff; } .quote-text .ck-f { color: #d2a8ff; }
 .quote-text .ck-c { color: #8b949e; font-style: italic; }

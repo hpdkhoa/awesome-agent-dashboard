@@ -71,6 +71,9 @@ export type InboxItem = {
   options: { label: string; detail: string; differs?: string; example?: Example }[]; // differs: what is different
   recommended: number | null;
   files: string[];
+  // the lists a question asks the owner to approve, quoted by the session (bridge inbox.py clean_lists; the owner,
+  // 2026-12-07: "show cái list cho tôi duyệt trong collapsed section"); no columns: a plain list, one cell per row
+  lists?: { title: string; columns: string[]; rows: { c: string[] }[]; file?: string }[];
   // a result's per file lines (bridge inbox.py clean_changes; the owner's pick 2026-11-27 "A: per file lines")
   // quote: the exact changed text of the file, checked by the bridge to be in it (the owner, 2026-11-28)
   changes?: { file: string; changed: string; check: string; quote?: string }[];
