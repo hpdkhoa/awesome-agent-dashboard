@@ -42,7 +42,7 @@ from datetime import datetime, timedelta, timezone
 
 from .aggregate import work_type_of
 from .boardrules import check_board
-from . import pendingfiles
+from . import ledger, pendingfiles
 from .redact import mask, redact
 from .restate import clean_restate
 from .filelinks import refuse_dead_links
@@ -1067,6 +1067,7 @@ class Inbox:
                                                  "pagesDir": c.get("pagesDir", ""), "pages": c.get("pages") or []})
                 self.store.update(f"commands/{source}", {"planId": plan_id})
         self.store.put_many({f"plans/{plan_id}": doc})
+        ledger.open_for(self.store, plan_id, str((parts or {}).get("goal") or text))  # s6: the idea's fixed slots
         if parts is not None or text.strip():
             self.plan_version(plan_id, text, note, parts=parts, harness=harness)
         return plan_id
@@ -1143,6 +1144,13 @@ class Inbox:
             raise ValueError("Only the owner moves a phase. Move it when the owner orders it, and give the owner's "
                              "words as order.")
         current = int(plan.get("current", 0))
+        if phase != was and phase == "build":
+            # plan 744e27b6 s6, the owner's pick "3 gates": Build stays locked until every slot is closed or waived by
+            # the owner (gate 1) and the owner approved the spec line of each feature (gate 2)
+            locks = ledger.build_blocks(self.store, plan_id, (self.store.get(f"planVersions/{plan_id}_v{current}") or {}).get("parts"))
+            if locks:
+                raise ValueError("Build is locked by the idea ledger (the owner's pick \"3 gates\"): " + "; ".join(locks)
+                                 + ". Only the owner closes these, on the plan page. Nothing was saved.")
         parent = current if parent is None else parent
         if not 0 <= parent <= current:
             raise ValueError(f"plan {plan_id} has no version {parent}")
@@ -1423,12 +1431,20 @@ class Inbox:
         """full: the text before any cut by the caller, for the item's waiting file (pendingfiles.py)."""
         item_id = uuid.uuid4().hex[:20]
         extra = dict(extra or {})
+        slot, own = str(extra.pop("slot", "") or "").strip(), False
         if kind == "question" and "planId" not in extra:
             plan, step = self.asking_on()
             if plan:
+                own = True  # the session's own question on its plan: a question of the round
                 extra.update(planId=plan["id"], round=int(plan.get("current", 0)))
                 if step:
                     extra["stepId"] = step
+        led = ledger.get(self.store, extra.get("planId", "")) if kind == "question" and extra.get("via") != "hook" else None
+        if led:  # s6: a round asks only about open slots
+            ledger.check_ask(self.store, extra["planId"], [slot], own and not extra.get("reviewId"),
+                             (self.store.get(f"plans/{extra['planId']}") or {}).get("phase") or PHASES[0])
+            if slot:
+                extra["ledgerSlot"] = slot
         if kind == "question" and extra.get("planId"):
             bad = [f'"{o.get("label", "")}": {why}' for o in options or [] if (why := check_example(o.get("example")))]
             if not options or bad:
@@ -1481,6 +1497,9 @@ class Inbox:
                     "sessionId": self.session_id})
             except OSError:
                 pass
+        if extra.get("ledgerSlot"):
+            n = ledger.asked(self.store, extra["planId"], slot, item_id, extra.get("batchId") or item_id)
+            self.store.update(f"inbox/{item_id}", {"ledgerRound": n})
         if extra.get("planId"):
             self.store.update(f"plans/{extra['planId']}", {"updatedAt": now_iso()})
         if self.push is not None and kind in PUSH_TITLE:
@@ -1649,6 +1668,10 @@ class Inbox:
         instead of current flow is 3 questions from the same batch/session/message became 3 items in inbox"): one inbox
         entry on the page, answered together. Each question keeps its own record, so rounds and answers stay per
         question. questions: [{"title", "text", "options", "recommended", "extra"}]."""
+        plan, _ = self.asking_on()
+        if plan and via != "hook" and all("planId" not in (q.get("extra") or {}) for q in questions):
+            ledger.check_ask(self.store, plan["id"], [str((q.get("extra") or {}).get("slot") or "").strip() for q in questions],
+                             not any((q.get("extra") or {}).get("reviewId") for q in questions), plan.get("phase") or PHASES[0])
         batch = uuid.uuid4().hex[:12]
         return [self.post("question", q.get("title") or q.get("text", "")[:80], q.get("text", ""), q.get("options"),
                           q.get("recommended"), q.get("files"), extra={**(q.get("extra") or {}), **({"via": via} if via else {}),
@@ -1782,6 +1805,7 @@ class Inbox:
             take(self.store, item)
         except OSError:
             pass
+        ledger.close_from_item(self.store, item)  # s6: the answer closes its slot and becomes a KB decision
         self.store.update(f"inbox/{item_id}", {"status": "delivered", "deliveredAt": now_iso(), "deliveredVia": "live"})
         return answer_text(item, self.store)
 
@@ -2095,7 +2119,7 @@ def server(slog=None):
     async def inbox_ask(question: str, ctx: Context, title: str = "", options: list[dict] | None = None,
                         recommended: int | None = None, context: str = "", wait_minutes: float = MAX_WAIT_MINUTES,
                         more_questions: list[dict] | None = None, route: str = "",
-                        files: list[str] | None = None, review: str = "") -> str:
+                        files: list[str] | None = None, review: str = "", slot: str = "") -> str:
         """Ask the owner on the dashboard and wait for the answer. Draw before you write: the owner reads pictures
         faster than words.
 
@@ -2130,11 +2154,15 @@ def server(slog=None):
         on several reviews, name the one. Left out with no parent: it joins the open card this run posted (this turn,
         or the step run's own card; the owner, 2026-12-02), several such cards: name the one. review="none": a
         separate question, its own inbox message.
+        slot: on a plan with an idea ledger (the ledger tool shows it), the slot this question is about: goal,
+        done_means, limits, out_of_scope, edge_cases or walls; each of more_questions gives its own "slot". A round
+        asks only about open slots, one question per slot, one batch; in Explore, while a slot is open, a question
+        with no slot is refused. The owner's answer closes the slot and is saved as a KB decision by the bridge.
         """
         from . import coordinator as co
         try:
             party, ids = await asyncio.to_thread(co.ask, inbox, question, title, options, recommended, context,
-                                                 more_questions, route, files, review)
+                                                 more_questions, route, files, review, slot)
         except ValueError as e:
             return f"Not asked: {e}"
         if party == co.COORDINATOR:
@@ -2500,6 +2528,32 @@ def server(slog=None):
         except ValueError as e:
             return str(e)
         return f"Saved {id} v{n}."
+
+    @mcp.tool(name="ledger")
+    async def ledger_tool(op: str = "get", slot: str = "", text: str = "", feature: str = "", plan_id: str = "") -> str:
+        """The plan's idea ledger: the fixed slots of the idea (goal, done_means, limits, out_of_scope, edge_cases,
+        walls), each open, answered (the owner's words), assumed or waived; the rounds asked; each feature's spec
+        line; what still locks the Build move. op: get (read it); assume (fill the open slot with your own assumption
+        in text: it waits for the owner's tick and does not close the slot); spec (write feature's spec line in text:
+        what the feature must do; the owner approves it on the page; a changed line loses its approval). Only the
+        owner waives a slot, ticks an assumption or approves a spec line. plan_id: this session's plan when empty."""
+        def work() -> dict:
+            pid = plan_id or (inbox.open_plan() or {}).get("id", "")
+            if not pid:
+                raise ValueError("No plan in this session.")
+            plan = inbox.store.get(f"plans/{pid}") or {}
+            parts = (inbox.store.get(f"planVersions/{pid}_v{plan.get('current', 0)}") or {}).get("parts")
+            if op == "assume":
+                ledger.assume(inbox.store, pid, slot, text)
+            elif op == "spec":
+                ledger.spec_set(inbox.store, pid, feature, text, parts)
+            elif op != "get":
+                raise ValueError("op is get, assume or spec")
+            return ledger.view(inbox.store, pid, parts)
+        try:
+            return json.dumps(await asyncio.to_thread(work), ensure_ascii=False)
+        except ValueError as e:
+            return f"Not done: {e}"
 
     @mcp.tool()
     async def plan_get(plan_id: str = "", part: str = "") -> str:

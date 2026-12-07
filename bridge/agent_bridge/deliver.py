@@ -122,6 +122,10 @@ def deliver(store, machine: str, claude: str | None, rows: list[dict] | None = N
     log += claim_own_sessions(store, machine, [*by("answered"), *by("open")])
     log += settle_cancels(store, machine, by("answered"))
     for item in by("answered"):
+        if item.get("ledgerSlot") and item.get("machine") == machine:  # s6: the answer closes its slot, once
+            from .ledger import close_from_item
+            if close_from_item(store, item):
+                log.append(f"{item['id']}: ledger slot {item['ledgerSlot']} closed")
         if item.get("reviewId") or review_verdict(item) == "failed":  # rows may be older than the pass above
             fresh = store.get(f"inbox/{item['id']}") or {}
             if fresh.get("closedWhy") == CANCELLED and fresh.get("status") == "answered":  # answered as it closed

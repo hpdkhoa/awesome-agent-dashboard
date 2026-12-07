@@ -61,7 +61,7 @@ def turn_cards(inbox) -> list[str]:
 
 def ask(inbox, question: str, title: str = "", options: list[dict] | None = None, recommended: int | None = None,
         context: str = "", more_questions: list[dict] | None = None, route: str = "",
-        files: list[str] | None = None, review: str = "") -> tuple[str, list[str]]:
+        files: list[str] | None = None, review: str = "", slot: str = "") -> tuple[str, list[str]]:
     """inbox_ask's routing: every question names its route; one batch goes to one party. Owner topics go to the
     owner's inbox (inbox/, as before, the item stamped with its topic); coordinator questions go to coordinator/ and
     the plan's session. Returns (party "owner" | "coordinator", ids); raises ValueError when it refuses."""
@@ -104,12 +104,14 @@ def ask(inbox, question: str, title: str = "", options: list[dict] | None = None
     why = repeat_of(inbox.store, (plan or {}).get("id", ""), [q[0] for q in [first, *rest]])
     if why:
         raise ValueError(why.removeprefix("Not asked: "))
+    slots = [slot] + [str((q or {}).get("slot") or "") for q in more_questions or []]  # s6: the ledger slot of each
     if rest:
         own = [files] + [(q or {}).get("files") for q in more_questions or []]
-        batch = [{"title": t, "text": x, "options": o, "recommended": r, "files": f, "extra": {"topic": topic, **tie}}
-                 for (t, x, o, r), topic, f in zip([first, *rest], routes, own)]
+        batch = [{"title": t, "text": x, "options": o, "recommended": r, "files": f,
+                  "extra": {"topic": topic, **tie, **({"slot": sl} if sl else {})}}
+                 for (t, x, o, r), topic, f, sl in zip([first, *rest], routes, own, slots)]
         return "owner", inbox.post_batch(batch)
-    return "owner", [inbox.post("question", *first, files, {"topic": routes[0], **tie})]
+    return "owner", [inbox.post("question", *first, files, {"topic": routes[0], **tie, **({"slot": slot} if slot else {})})]
 
 
 def post(inbox, title: str, text: str, options: list[dict] | None, recommended: int | None) -> str:
