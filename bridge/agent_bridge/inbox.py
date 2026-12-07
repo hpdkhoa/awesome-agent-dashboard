@@ -1471,7 +1471,7 @@ class Inbox:
             "answer": None,
             **extra,
         }})
-        if self.pending_dir is not None:
+        if self.pending_dir is not None and kind != "result":  # a result's file: result() below, with its report
             # the whole item as a file in the project folder (the owner, 2026-12-07: "mỗi đề xuất hay điều cần được
             # duyệt thì phải có 1 thư mục với file riêng biệt"); a file that cannot be written never stops the ask
             try:
@@ -1576,8 +1576,25 @@ class Inbox:
         if files and (rid or (old or {}).get("resultId")):
             from . import results
             results.add_files(self.store, rid or old["resultId"], [f for f in files if os.path.isfile(f)])
+        def to_file(item_id: str, n: int, at: str = "") -> None:
+            """The result as a waiting file, whole (pendingfiles.py; the owner, 2026-12-07: "Thêm thẻ kết quả
+            (inbox_result) không có file"). An edit writes it again; a file that cannot be written stops nothing."""
+            if self.pending_dir is None:
+                return
+            item = self.store.get(f"inbox/{item_id}") or {}
+            try:
+                pendingfiles.write(self.pending_dir, self.cwd, {
+                    "id": item_id, "kind": "result", "title": title, "text": text, "files": files or [],
+                    "changes": changes if changes and ex["changes"] == ch else ex["changes"],
+                    "written": ex["written"], "report": ex.get("report"), "createdAt": item.get("createdAt", ""),
+                    "editedAt": at, "version": n, "sessionId": self.session_id})
+            except OSError:
+                pass
+
         if not old:
-            return self.post("result", title, text, files=files, extra=ex), 1
+            item_id = self.post("result", title, text, files=files, extra=ex)
+            to_file(item_id, 1)
+            return item_id, 1
         if report and old.get("changes"):
             # a step report never wipes the work the session posted on the card (the owner, 2026-11-27: "không thấy gì
             # thay đổi với s3p cả": the done report after inbox_result replaced the samples with the report lines)
@@ -1604,6 +1621,7 @@ class Inbox:
         if self.push is not None:
             first = next((line for line in text.splitlines() if line.strip()), "")
             self.push.notify(f"Result edited (v{n}): {title}", first[:200] or title, f"/?item={old['id']}", old["id"])
+        to_file(old["id"], n, at)
         return old["id"], n
 
     def withdraw(self, item_id: str, reason: str) -> str:

@@ -6,7 +6,8 @@ The owner's picks the same day: "Bridge tự ghi"; "Trong từng dự án", with
 "thư mục dự án"\\"chờ duyệt"\\"ngày--tên"; "File chỉ để đọc"; "Chỉ xóa file".
 
 - write: the session's inbox server writes <project folder>/chờ duyệt/<date>--<title>.md for each question,
-  suggestion and approval it posts, with the whole text: nothing is cut (the inbox card cuts the text at 4,000
+  suggestion, approval and result it posts (results: the owner, 2026-12-07, on review d61c6822: "Thêm thẻ kết quả
+  (inbox_result) không có file"; an edited result gets its file again, under its title of now), with the whole text: nothing is cut (the inbox card cuts the text at 4,000
   characters and an option's detail at 400). Secrets are masked as everywhere else.
 - The file is only for reading: the owner answers on the page. The bridge never reads an answer from it.
 - sweep: the bridge removes the file once its item no longer waits (answered, withdrawn, closed or deleted). Only
@@ -25,7 +26,8 @@ from pathlib import Path
 from .redact import mask
 
 FOLDER = "chờ duyệt"
-KINDS = {"question": "Câu hỏi", "suggestion": "Đề xuất", "approval": "Duyệt lệnh"}
+KINDS = {"question": "Câu hỏi", "suggestion": "Đề xuất", "approval": "Duyệt lệnh", "result": "Kết quả"}
+REPORT = (("created", "Đã tạo"), ("updated", "Đã sửa"), ("sent", "Đã gửi"), ("decisions", "Tự quyết"))
 SETTLE_SECONDS = 60  # an item younger than this may not be in the bridge's rows yet: its file stays
 BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -49,7 +51,8 @@ def render(src: dict) -> str:
     kind = KINDS.get(src.get("kind", ""), src.get("kind", ""))
     out = [f"# {kind}: {src.get('title', '')}", "",
            f"- Thẻ inbox: {src.get('id', '')}",
-           f"- Ngày hỏi: {local(str(src.get('createdAt', '')))}",
+           f"- Ngày gửi: {local(str(src.get('editedAt') or src.get('createdAt', '')))}",
+           *([f"- Bản: v{src['version']}"] if src.get("version") else []),
            f"- Phiên: {src.get('sessionId', '')}",
            "- File này chỉ để đọc. Trả lời trên trang inbox; khi đã duyệt, file tự xóa.",
            "", "## Nội dung", "", str(src.get("text", "")).strip(), ""]
@@ -79,6 +82,29 @@ def render(src: dict) -> str:
                        f"{'đo thật' if b.get('measured') else 'ước tính'}"
                        + (f", nguồn {b['source']}" if b.get("source") else ""))
         out.append("")
+    rr = src.get("report") or {}
+    if rr:
+        out += ["## Báo cáo", "", f"- Trạng thái: {rr.get('status', '')}", f"- Tóm lại: {rr.get('bottom_line', '')}"]
+        for key, label in REPORT:
+            out += [f"- {label}: " + ("không" if not rr.get(key) else ""), *[f"  - {x}" for x in rr.get(key) or []]]
+        out += ["- Bỏ qua: " + ("không" if not rr.get("skipped") else "")]
+        for x in rr.get("skipped") or []:
+            x = x if isinstance(x, dict) else {"item": x}
+            out += [f"  - {x.get('item', '')}", *([f"    - Cách xử lý: {x['fix']}"] if x.get("fix") else [])]
+        out += [f"- Tiếp theo: {rr.get('next', '')}", ""]
+    if src.get("changes"):
+        out += ["## Thay đổi theo file", ""]
+    for c in src.get("changes") or []:
+        out += [f"### {c.get('file', '')}", "", f"- Đã đổi: {c.get('changed', '')}", f"- Cần xem: {c.get('check', '')}"]
+        if c.get("quote"):
+            out += ["", "```", str(c["quote"]).rstrip(), "```"]
+        out.append("")
+    if src.get("written"):
+        out += ["## Đã viết", ""]
+    for w in src.get("written") or []:
+        out += [f"### {w.get('title', '')}", "", f"- File: {w.get('file', '')}, dòng {w.get('from', '')} đến {w.get('to', '')}", ""]
+        if w.get("text"):
+            out += [str(w["text"]).rstrip(), ""]
     if src.get("files"):
         out += ["## File liên quan", "", *[f"- {f}" for f in src["files"]], ""]
     return mask("\n".join(out))
@@ -89,9 +115,11 @@ def write(pending: Path, cwd: str, src: dict) -> str:
     no file or cwd is not a folder. src: id, kind, title, text, options, recommended, files, createdAt, sessionId."""
     if src.get("kind") not in KINDS or not cwd or not os.path.isdir(cwd):
         return ""
+    if (pending / f"{src['id']}.json").exists():  # an edited result: its earlier file goes, the new one takes its place
+        remove(pending / f"{src['id']}.json")
     folder = Path(cwd) / FOLDER
     folder.mkdir(exist_ok=True)
-    base = file_name(local(str(src.get("createdAt", "")))[:10], src.get("title", ""))
+    base = file_name(local(str(src.get("editedAt") or src.get("createdAt", "")))[:10], src.get("title", ""))
     path = folder / f"{base}.md"
     if path.exists():  # another item with the same day and title: each item keeps its own file
         path = folder / f"{base} ({str(src.get('id', ''))[:4]}).md"

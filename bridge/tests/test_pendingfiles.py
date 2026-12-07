@@ -43,13 +43,12 @@ def test_a_question_gets_its_whole_file_in_the_project_folder(tmp_path):
     assert "### 2. B (đề nghị)" in text and "nháp B" in text and i in text
 
 
-def test_suggestion_and_approval_get_a_file_a_result_does_not(tmp_path):
+def test_suggestion_and_approval_get_a_file(tmp_path):
     store, cwd, pending, inbox = make(tmp_path)
     inbox.post("suggestion", "Ý tưởng", "làm x")
     inbox.post("approval", "Allow Bash?", "cut", full="the whole call")
-    inbox.post("result", "Xong", "kết quả")
     names = files(cwd)
-    assert len(names) == 2 and not any("Xong" in n for n in names)
+    assert len(names) == 2
     assert "the whole call" in (cwd / pendingfiles.FOLDER / [n for n in names if "Allow" in n][0]).read_text(encoding="utf-8")
 
 
@@ -107,3 +106,21 @@ def test_a_redraw_writes_the_file_again_whole(tmp_path):
     assert inbox.redraw(i, "", question="mới " + LONG, options=[{"label": "C", "differs": "c"}]) == ""
     text = (cwd / pendingfiles.FOLDER / files(cwd)[0]).read_text(encoding="utf-8")
     assert len(files(cwd)) == 1 and LONG.strip() in text and "### 1. C" in text and "### 2. B" not in text
+
+
+def test_a_result_gets_its_whole_file_and_an_edit_writes_it_again(tmp_path):
+    """The owner, 2026-12-07, on review d61c6822: "Thêm thẻ kết quả (inbox_result) không có file"."""
+    store, cwd, pending, inbox = make(tmp_path)
+    report = {"status": "Completed", "bottom_line": "Xong việc.", "created": ["a.py"], "updated": [], "sent": [],
+              "decisions": ["tự chọn x"], "skipped": [{"item": "chưa thử", "fix": "thử sau"}], "next": "không"}
+    i, n = inbox.result("Kết quả một", LONG, result_report=report, new=True)
+    assert n == 1 and len(files(cwd)) == 1 and "Kết quả một" in files(cwd)[0]
+    text = (cwd / pendingfiles.FOLDER / files(cwd)[0]).read_text(encoding="utf-8")
+    assert LONG.strip() in text and "Tóm lại: Xong việc." in text and "Cách xử lý: thử sau" in text and "tự chọn x" in text
+    owner_answers(store, i, "Reviewed, see note", "thêm y")
+    assert len(sweep(store, pending)) == 1 and files(cwd) == []  # reviewed: only the file goes
+    j, n = inbox.result("Kết quả hai", "đã thêm y", edit_of=i)
+    assert (j, n) == (i, 2) and len(files(cwd)) == 1 and "Kết quả hai" in files(cwd)[0]  # open again: its file is back
+    assert "đã thêm y" in (cwd / pendingfiles.FOLDER / files(cwd)[0]).read_text(encoding="utf-8")
+    inbox.result("Kết quả ba", "lần ba", edit_of=i)
+    assert len(files(cwd)) == 1 and "Kết quả ba" in files(cwd)[0] and len(list(pending.glob("*.json"))) == 1  # one file per card
