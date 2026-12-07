@@ -1,6 +1,7 @@
 import { needsNote, type OwnNeeds } from "./needs";
 import type { Phase } from "./phases";
 import { checkHash, itemHash, type HarnessItem, type HarnessTicks } from "./harness";
+import type { Ledger, LedgerOp } from "./ledger";
 import type { Base, Format, Kind } from "./planCheck";
 import type { Intent } from "./IntentBox";
 import type { MissedKind } from "./Missed";
@@ -781,6 +782,29 @@ export function useHarness(planId: string | undefined): HarnessTicks | null {
 export const tickHarness = (planId: string, h: HarnessItem, ok: boolean, v: number) =>
   setDoc(doc(db, "planHarness", planId),
     { planId, items: { [h.id]: { ok, at: new Date().toISOString(), hash: itemHash(h), v } } }, { merge: true });
+
+// The plan's idea ledger (ledger.ts; bridge ledger.py): planLedgers/<plan id>, written by the bridge only. undefined: not
+// read yet; null: the plan has none (opened before the ledger), so nothing of it locks Build.
+export function useLedger(planId: string | undefined): Ledger | null | undefined {
+  const [l, setL] = useState<{ id: string; led: Ledger | null } | null>(null);
+  const active = useActive();
+  useEffect(() => {
+    if (!planId || !active) return;
+    return onSnapshot(doc(db, "planLedgers", planId), (s) => setL({ id: planId, led: (s.data() as Ledger | undefined) ?? null }));
+  }, [planId, active]);
+  return l && l.id === planId ? l.led : undefined;
+}
+// The owner's press on the ledger (Waive, Tick, Ask again, Approve): a command the plan's bridge runs itself (runs.py
+// _ledger), no Claude run; it goes when done, or stays failed with why. The page never writes the ledger. words: the
+// owner's words kept with the move. Returns the command's id.
+export const sendLedger = async (plan: Pick<Plan, "id" | "machine">, op: LedgerOp, on: { slot?: string; feature?: string }, words: string) => {
+  const id = newId();
+  await setDoc(doc(db, "commands", id), {
+    id, action: "ledger", machine: plan.machine, planId: plan.id, op, slot: on.slot ?? "", feature: on.feature ?? "",
+    ownerText: words, status: "new", createdAt: new Date().toISOString(),
+  });
+  return id;
+};
 
 // Per-step picks (the owner's pick, 2026-11-16: "Bar + per-step picks table"; the owner's words: "choosing what runner
 // and model and effort for each step when run"): one small record per plan, planPicks/<plan id>, never a plan version.

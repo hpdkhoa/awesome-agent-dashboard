@@ -304,3 +304,48 @@ def test_a_plan_with_no_ledger_is_never_locked(monkeypatch):
     store, ib, pid = start()
     assert store.get(f"planLedgers/{pid}") is None and build(ib, pid) == 2
     assert ledger.view(store, pid) == {"plan": pid, "ledger": None}
+
+
+# -- s7: the page's presses ------------------------------------------------------------------------------------------
+
+def test_the_pages_waive_tick_and_approve_each_change_the_store_and_build_passes_after_the_last(tmp_path, monkeypatch):
+    """Plan 744e27b6 s7's check: "a press of Waive, Tick and Approve each changes the store through the ledger command,
+    and the Build move passes after the last one." The commands are the ones the page writes (web/src/data.ts sendLedger
+    and sendPhaseOrder), field for field."""
+    from test_runs import cmd, setup
+    store, runs, work = setup(tmp_path, monkeypatch)
+    ib = Inbox(store, "PC", [], "s1", str(work))
+    pid = ib.plan_start("p", parts=PARTS)
+    ids = ib.post_batch([q(s) for s in ("goal", "done_means", "limits", "edge_cases")])
+    for i in ids:
+        owner_answers(store, i, "A")
+        ib.take_answer(i)
+    ledger.assume(store, pid, "walls", "No wall beyond the global rules")
+    ledger.spec_set(store, pid, "Late list", "Lists every invoice later than 30 days, newest first.", PARTS)
+
+    def press(cid, op, slot_="", feature=""):
+        cmd(store, cid, action="ledger", planId=pid, op=op, slot=slot_, feature=feature,
+            ownerText={"waive": "Waive", "tick": "Tick", "reopen": "Ask again", "approve_spec": "Approve"}[op])
+        runs.step()
+        assert f"commands/{cid}" not in store.docs, store.get(f"commands/{cid}")
+
+    def move(cid):
+        cmd(store, cid, action="phase", planId=pid, phase="build", ownerText="Move the plan to phase Build.", phaseOrder=True)
+        runs.step()
+        return store.get(f"commands/{cid}")
+
+    refused = move("m1")
+    assert refused["status"] == "failed" and "gate 1" in refused["error"] and store.get(f"plans/{pid}")["phase"] == "explore"
+    press("w1", "waive", "out_of_scope")
+    assert slot(store, pid, "out_of_scope")["state"] == "waived" and slot(store, pid, "out_of_scope")["waived"]["words"] == "Waive"
+    press("t1", "tick", "walls")
+    assert slot(store, pid, "walls")["ticked"]["words"] == "Tick" and ledger.counts(store.get(f"planLedgers/{pid}"))["open"] == 0
+    refused = move("m2")
+    assert refused["status"] == "failed" and "gate 1" not in refused["error"] and "gate 2" in refused["error"]
+    press("a1", "approve_spec", feature="Late list")
+    assert store.get(f"planLedgers/{pid}")["spec"]["late list"]["approved"]["words"] == "Approve"
+    assert move("m3") is None and store.get(f"plans/{pid}")["phase"] == "build"  # the command went: the move passed
+    # Ask again on a closed slot opens it, and the ledger says Build would be locked again
+    press("r1", "reopen", "goal")
+    assert slot(store, pid, "goal")["state"] == "open" and slot(store, pid, "goal")["history"][0]["words"] == "A"
+    assert ledger.view(store, pid, PARTS)["buildLocked"] == ["gate 1, slots not closed or waived by the owner: goal (open)"]

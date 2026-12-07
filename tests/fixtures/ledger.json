@@ -1,0 +1,1238 @@
+[
+ {
+  "stage": "fresh: six open slots",
+  "features": [
+   "Late list",
+   "Export  CSV"
+  ],
+  "ledger": {
+   "id": "e1408f9d3dea4bef8163",
+   "planId": "e1408f9d3dea4bef8163",
+   "idea": "284bde8275747e54",
+   "slots": [
+    {
+     "id": "goal",
+     "name": "Goal",
+     "asks": "What is this idea for, and what result should it give?",
+     "state": "open"
+    },
+    {
+     "id": "done_means",
+     "name": "Done means",
+     "asks": "What will you look at to say it is done?",
+     "state": "open"
+    },
+    {
+     "id": "limits",
+     "name": "Limits",
+     "asks": "What must it stay inside: cost, time, tools, places it may touch?",
+     "state": "open"
+    },
+    {
+     "id": "out_of_scope",
+     "name": "Out of scope",
+     "asks": "What is left out on purpose?",
+     "state": "open"
+    },
+    {
+     "id": "edge_cases",
+     "name": "Edge cases",
+     "asks": "Which edge cases must it handle?",
+     "state": "open"
+    },
+    {
+     "id": "walls",
+     "name": "Walls",
+     "asks": "Which rules may never be broken, scored or traded?",
+     "state": "open"
+    }
+   ],
+   "rounds": [],
+   "spec": {},
+   "openedAt": "2026-12-07T10:00:00+00:00"
+  },
+  "counts": {
+   "open": 6,
+   "answered": 0,
+   "assumed": 0,
+   "ticked": 0,
+   "waived": 0
+  },
+  "buildLocked": [
+   "gate 1, slots not closed or waived by the owner: goal (open), done_means (open), limits (open), out_of_scope (open), edge_cases (open), walls (open)",
+   "gate 2, features with no spec line: Late list, Export  CSV"
+  ]
+ },
+ {
+  "stage": "round 1 asked, no answer yet",
+  "features": [
+   "Late list",
+   "Export  CSV"
+  ],
+  "ledger": {
+   "id": "e1408f9d3dea4bef8163",
+   "planId": "e1408f9d3dea4bef8163",
+   "idea": "284bde8275747e54",
+   "slots": [
+    {
+     "id": "goal",
+     "name": "Goal",
+     "asks": "What is this idea for, and what result should it give?",
+     "state": "open",
+     "itemId": "5736111227654f41ae23",
+     "askedRound": 1
+    },
+    {
+     "id": "done_means",
+     "name": "Done means",
+     "asks": "What will you look at to say it is done?",
+     "state": "open",
+     "itemId": "d4af90f88d3c4fc1b97e",
+     "askedRound": 1
+    },
+    {
+     "id": "limits",
+     "name": "Limits",
+     "asks": "What must it stay inside: cost, time, tools, places it may touch?",
+     "state": "open",
+     "itemId": "cae873e380e74b41952b",
+     "askedRound": 1
+    },
+    {
+     "id": "out_of_scope",
+     "name": "Out of scope",
+     "asks": "What is left out on purpose?",
+     "state": "open"
+    },
+    {
+     "id": "edge_cases",
+     "name": "Edge cases",
+     "asks": "Which edge cases must it handle?",
+     "state": "open",
+     "itemId": "29fe63417c484fe7abb6",
+     "askedRound": 1
+    },
+    {
+     "id": "walls",
+     "name": "Walls",
+     "asks": "Which rules may never be broken, scored or traded?",
+     "state": "open"
+    }
+   ],
+   "rounds": [
+    {
+     "n": 1,
+     "batch": "f5d94ab04039",
+     "asked": [
+      "goal",
+      "done_means",
+      "limits",
+      "edge_cases"
+     ],
+     "openBefore": 6,
+     "openAfter": 6,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   ],
+   "spec": {},
+   "openedAt": "2026-12-07T10:00:00+00:00",
+   "updatedAt": "2026-12-07T10:00:00+00:00"
+  },
+  "counts": {
+   "open": 6,
+   "answered": 0,
+   "assumed": 0,
+   "ticked": 0,
+   "waived": 0
+  },
+  "buildLocked": [
+   "gate 1, slots not closed or waived by the owner: goal (open), done_means (open), limits (open), out_of_scope (open), edge_cases (open), walls (open)",
+   "gate 2, features with no spec line: Late list, Export  CSV"
+  ]
+ },
+ {
+  "stage": "round 1 answered: open 6 -> 2",
+  "features": [
+   "Late list",
+   "Export  CSV"
+  ],
+  "ledger": {
+   "id": "e1408f9d3dea4bef8163",
+   "planId": "e1408f9d3dea4bef8163",
+   "idea": "284bde8275747e54",
+   "slots": [
+    {
+     "id": "goal",
+     "name": "Goal",
+     "asks": "What is this idea for, and what result should it give?",
+     "state": "answered",
+     "itemId": "5736111227654f41ae23",
+     "askedRound": 1,
+     "words": "B; note: only invoices over 30 days",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "done_means",
+     "name": "Done means",
+     "asks": "What will you look at to say it is done?",
+     "state": "answered",
+     "itemId": "d4af90f88d3c4fc1b97e",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "limits",
+     "name": "Limits",
+     "asks": "What must it stay inside: cost, time, tools, places it may touch?",
+     "state": "answered",
+     "itemId": "cae873e380e74b41952b",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "out_of_scope",
+     "name": "Out of scope",
+     "asks": "What is left out on purpose?",
+     "state": "open"
+    },
+    {
+     "id": "edge_cases",
+     "name": "Edge cases",
+     "asks": "Which edge cases must it handle?",
+     "state": "answered",
+     "itemId": "29fe63417c484fe7abb6",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "walls",
+     "name": "Walls",
+     "asks": "Which rules may never be broken, scored or traded?",
+     "state": "open"
+    }
+   ],
+   "rounds": [
+    {
+     "n": 1,
+     "batch": "f5d94ab04039",
+     "asked": [
+      "goal",
+      "done_means",
+      "limits",
+      "edge_cases"
+     ],
+     "openBefore": 6,
+     "openAfter": 2,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   ],
+   "spec": {},
+   "openedAt": "2026-12-07T10:00:00+00:00",
+   "updatedAt": "2026-12-07T10:00:00+00:00"
+  },
+  "counts": {
+   "open": 2,
+   "answered": 4,
+   "assumed": 0,
+   "ticked": 0,
+   "waived": 0
+  },
+  "buildLocked": [
+   "gate 1, slots not closed or waived by the owner: out_of_scope (open), walls (open)",
+   "gate 2, features with no spec line: Late list, Export  CSV"
+  ]
+ },
+ {
+  "stage": "walls assumed, not ticked",
+  "features": [
+   "Late list",
+   "Export  CSV"
+  ],
+  "ledger": {
+   "id": "e1408f9d3dea4bef8163",
+   "planId": "e1408f9d3dea4bef8163",
+   "idea": "284bde8275747e54",
+   "slots": [
+    {
+     "id": "goal",
+     "name": "Goal",
+     "asks": "What is this idea for, and what result should it give?",
+     "state": "answered",
+     "itemId": "5736111227654f41ae23",
+     "askedRound": 1,
+     "words": "B; note: only invoices over 30 days",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "done_means",
+     "name": "Done means",
+     "asks": "What will you look at to say it is done?",
+     "state": "answered",
+     "itemId": "d4af90f88d3c4fc1b97e",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "limits",
+     "name": "Limits",
+     "asks": "What must it stay inside: cost, time, tools, places it may touch?",
+     "state": "answered",
+     "itemId": "cae873e380e74b41952b",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "out_of_scope",
+     "name": "Out of scope",
+     "asks": "What is left out on purpose?",
+     "state": "open"
+    },
+    {
+     "id": "edge_cases",
+     "name": "Edge cases",
+     "asks": "Which edge cases must it handle?",
+     "state": "answered",
+     "itemId": "29fe63417c484fe7abb6",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "walls",
+     "name": "Walls",
+     "asks": "Which rules may never be broken, scored or traded?",
+     "state": "assumed",
+     "assumed": "No wall beyond the global rules",
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   ],
+   "rounds": [
+    {
+     "n": 1,
+     "batch": "f5d94ab04039",
+     "asked": [
+      "goal",
+      "done_means",
+      "limits",
+      "edge_cases"
+     ],
+     "openBefore": 6,
+     "openAfter": 2,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   ],
+   "spec": {},
+   "openedAt": "2026-12-07T10:00:00+00:00",
+   "updatedAt": "2026-12-07T10:00:00+00:00"
+  },
+  "counts": {
+   "open": 1,
+   "answered": 4,
+   "assumed": 1,
+   "ticked": 0,
+   "waived": 0
+  },
+  "buildLocked": [
+   "gate 1, slots not closed or waived by the owner: out_of_scope (open), walls (assumed, not ticked)",
+   "gate 2, features with no spec line: Late list, Export  CSV"
+  ]
+ },
+ {
+  "stage": "one spec line written, one feature with none",
+  "features": [
+   "Late list",
+   "Export  CSV"
+  ],
+  "ledger": {
+   "id": "e1408f9d3dea4bef8163",
+   "planId": "e1408f9d3dea4bef8163",
+   "idea": "284bde8275747e54",
+   "slots": [
+    {
+     "id": "goal",
+     "name": "Goal",
+     "asks": "What is this idea for, and what result should it give?",
+     "state": "answered",
+     "itemId": "5736111227654f41ae23",
+     "askedRound": 1,
+     "words": "B; note: only invoices over 30 days",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "done_means",
+     "name": "Done means",
+     "asks": "What will you look at to say it is done?",
+     "state": "answered",
+     "itemId": "d4af90f88d3c4fc1b97e",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "limits",
+     "name": "Limits",
+     "asks": "What must it stay inside: cost, time, tools, places it may touch?",
+     "state": "answered",
+     "itemId": "cae873e380e74b41952b",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "out_of_scope",
+     "name": "Out of scope",
+     "asks": "What is left out on purpose?",
+     "state": "open"
+    },
+    {
+     "id": "edge_cases",
+     "name": "Edge cases",
+     "asks": "Which edge cases must it handle?",
+     "state": "answered",
+     "itemId": "29fe63417c484fe7abb6",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "walls",
+     "name": "Walls",
+     "asks": "Which rules may never be broken, scored or traded?",
+     "state": "assumed",
+     "assumed": "No wall beyond the global rules",
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   ],
+   "rounds": [
+    {
+     "n": 1,
+     "batch": "f5d94ab04039",
+     "asked": [
+      "goal",
+      "done_means",
+      "limits",
+      "edge_cases"
+     ],
+     "openBefore": 6,
+     "openAfter": 2,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   ],
+   "spec": {
+    "late list": {
+     "feature": "Late list",
+     "line": "Lists every invoice later than 30 days, newest first.",
+     "approved": null,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   },
+   "openedAt": "2026-12-07T10:00:00+00:00",
+   "updatedAt": "2026-12-07T10:00:00+00:00"
+  },
+  "counts": {
+   "open": 1,
+   "answered": 4,
+   "assumed": 1,
+   "ticked": 0,
+   "waived": 0
+  },
+  "buildLocked": [
+   "gate 1, slots not closed or waived by the owner: out_of_scope (open), walls (assumed, not ticked)",
+   "gate 2, features with no spec line: Export  CSV",
+   "gate 2, spec lines the owner has not approved: Late list"
+  ]
+ },
+ {
+  "stage": "out_of_scope waived",
+  "features": [
+   "Late list",
+   "Export  CSV"
+  ],
+  "ledger": {
+   "id": "e1408f9d3dea4bef8163",
+   "planId": "e1408f9d3dea4bef8163",
+   "idea": "284bde8275747e54",
+   "slots": [
+    {
+     "id": "goal",
+     "name": "Goal",
+     "asks": "What is this idea for, and what result should it give?",
+     "state": "answered",
+     "itemId": "5736111227654f41ae23",
+     "askedRound": 1,
+     "words": "B; note: only invoices over 30 days",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "done_means",
+     "name": "Done means",
+     "asks": "What will you look at to say it is done?",
+     "state": "answered",
+     "itemId": "d4af90f88d3c4fc1b97e",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "limits",
+     "name": "Limits",
+     "asks": "What must it stay inside: cost, time, tools, places it may touch?",
+     "state": "answered",
+     "itemId": "cae873e380e74b41952b",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "out_of_scope",
+     "name": "Out of scope",
+     "asks": "What is left out on purpose?",
+     "state": "waived",
+     "waived": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Waive"
+     }
+    },
+    {
+     "id": "edge_cases",
+     "name": "Edge cases",
+     "asks": "Which edge cases must it handle?",
+     "state": "answered",
+     "itemId": "29fe63417c484fe7abb6",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "walls",
+     "name": "Walls",
+     "asks": "Which rules may never be broken, scored or traded?",
+     "state": "assumed",
+     "assumed": "No wall beyond the global rules",
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   ],
+   "rounds": [
+    {
+     "n": 1,
+     "batch": "f5d94ab04039",
+     "asked": [
+      "goal",
+      "done_means",
+      "limits",
+      "edge_cases"
+     ],
+     "openBefore": 6,
+     "openAfter": 2,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   ],
+   "spec": {
+    "late list": {
+     "feature": "Late list",
+     "line": "Lists every invoice later than 30 days, newest first.",
+     "approved": null,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   },
+   "openedAt": "2026-12-07T10:00:00+00:00",
+   "updatedAt": "2026-12-07T10:00:00+00:00"
+  },
+  "counts": {
+   "open": 0,
+   "answered": 4,
+   "assumed": 1,
+   "ticked": 0,
+   "waived": 1
+  },
+  "buildLocked": [
+   "gate 1, slots not closed or waived by the owner: walls (assumed, not ticked)",
+   "gate 2, features with no spec line: Export  CSV",
+   "gate 2, spec lines the owner has not approved: Late list"
+  ]
+ },
+ {
+  "stage": "walls ticked: gate 1 passes",
+  "features": [
+   "Late list",
+   "Export  CSV"
+  ],
+  "ledger": {
+   "id": "e1408f9d3dea4bef8163",
+   "planId": "e1408f9d3dea4bef8163",
+   "idea": "284bde8275747e54",
+   "slots": [
+    {
+     "id": "goal",
+     "name": "Goal",
+     "asks": "What is this idea for, and what result should it give?",
+     "state": "answered",
+     "itemId": "5736111227654f41ae23",
+     "askedRound": 1,
+     "words": "B; note: only invoices over 30 days",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "done_means",
+     "name": "Done means",
+     "asks": "What will you look at to say it is done?",
+     "state": "answered",
+     "itemId": "d4af90f88d3c4fc1b97e",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "limits",
+     "name": "Limits",
+     "asks": "What must it stay inside: cost, time, tools, places it may touch?",
+     "state": "answered",
+     "itemId": "cae873e380e74b41952b",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "out_of_scope",
+     "name": "Out of scope",
+     "asks": "What is left out on purpose?",
+     "state": "waived",
+     "waived": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Waive"
+     }
+    },
+    {
+     "id": "edge_cases",
+     "name": "Edge cases",
+     "asks": "Which edge cases must it handle?",
+     "state": "answered",
+     "itemId": "29fe63417c484fe7abb6",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "walls",
+     "name": "Walls",
+     "asks": "Which rules may never be broken, scored or traded?",
+     "state": "assumed",
+     "assumed": "No wall beyond the global rules",
+     "at": "2026-12-07T10:00:00+00:00",
+     "ticked": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Tick"
+     }
+    }
+   ],
+   "rounds": [
+    {
+     "n": 1,
+     "batch": "f5d94ab04039",
+     "asked": [
+      "goal",
+      "done_means",
+      "limits",
+      "edge_cases"
+     ],
+     "openBefore": 6,
+     "openAfter": 2,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   ],
+   "spec": {
+    "late list": {
+     "feature": "Late list",
+     "line": "Lists every invoice later than 30 days, newest first.",
+     "approved": null,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   },
+   "openedAt": "2026-12-07T10:00:00+00:00",
+   "updatedAt": "2026-12-07T10:00:00+00:00"
+  },
+  "counts": {
+   "open": 0,
+   "answered": 4,
+   "assumed": 0,
+   "ticked": 1,
+   "waived": 1
+  },
+  "buildLocked": [
+   "gate 2, features with no spec line: Export  CSV",
+   "gate 2, spec lines the owner has not approved: Late list"
+  ]
+ },
+ {
+  "stage": "one spec line approved, one waits",
+  "features": [
+   "Late list",
+   "Export  CSV"
+  ],
+  "ledger": {
+   "id": "e1408f9d3dea4bef8163",
+   "planId": "e1408f9d3dea4bef8163",
+   "idea": "284bde8275747e54",
+   "slots": [
+    {
+     "id": "goal",
+     "name": "Goal",
+     "asks": "What is this idea for, and what result should it give?",
+     "state": "answered",
+     "itemId": "5736111227654f41ae23",
+     "askedRound": 1,
+     "words": "B; note: only invoices over 30 days",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "done_means",
+     "name": "Done means",
+     "asks": "What will you look at to say it is done?",
+     "state": "answered",
+     "itemId": "d4af90f88d3c4fc1b97e",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "limits",
+     "name": "Limits",
+     "asks": "What must it stay inside: cost, time, tools, places it may touch?",
+     "state": "answered",
+     "itemId": "cae873e380e74b41952b",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "out_of_scope",
+     "name": "Out of scope",
+     "asks": "What is left out on purpose?",
+     "state": "waived",
+     "waived": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Waive"
+     }
+    },
+    {
+     "id": "edge_cases",
+     "name": "Edge cases",
+     "asks": "Which edge cases must it handle?",
+     "state": "answered",
+     "itemId": "29fe63417c484fe7abb6",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "walls",
+     "name": "Walls",
+     "asks": "Which rules may never be broken, scored or traded?",
+     "state": "assumed",
+     "assumed": "No wall beyond the global rules",
+     "at": "2026-12-07T10:00:00+00:00",
+     "ticked": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Tick"
+     }
+    }
+   ],
+   "rounds": [
+    {
+     "n": 1,
+     "batch": "f5d94ab04039",
+     "asked": [
+      "goal",
+      "done_means",
+      "limits",
+      "edge_cases"
+     ],
+     "openBefore": 6,
+     "openAfter": 2,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   ],
+   "spec": {
+    "late list": {
+     "feature": "Late list",
+     "line": "Lists every invoice later than 30 days, newest first.",
+     "approved": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Approve",
+      "line": "Lists every invoice later than 30 days, newest first."
+     },
+     "at": "2026-12-07T10:00:00+00:00"
+    },
+    "export csv": {
+     "feature": "Export  CSV",
+     "line": "Exports the late list as a CSV file.",
+     "approved": null,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   },
+   "openedAt": "2026-12-07T10:00:00+00:00",
+   "updatedAt": "2026-12-07T10:00:00+00:00"
+  },
+  "counts": {
+   "open": 0,
+   "answered": 4,
+   "assumed": 0,
+   "ticked": 1,
+   "waived": 1
+  },
+  "buildLocked": [
+   "gate 2, spec lines the owner has not approved: Export  CSV"
+  ]
+ },
+ {
+  "stage": "all approved: nothing locks Build",
+  "features": [
+   "Late list",
+   "Export  CSV"
+  ],
+  "ledger": {
+   "id": "e1408f9d3dea4bef8163",
+   "planId": "e1408f9d3dea4bef8163",
+   "idea": "284bde8275747e54",
+   "slots": [
+    {
+     "id": "goal",
+     "name": "Goal",
+     "asks": "What is this idea for, and what result should it give?",
+     "state": "answered",
+     "itemId": "5736111227654f41ae23",
+     "askedRound": 1,
+     "words": "B; note: only invoices over 30 days",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "done_means",
+     "name": "Done means",
+     "asks": "What will you look at to say it is done?",
+     "state": "answered",
+     "itemId": "d4af90f88d3c4fc1b97e",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "limits",
+     "name": "Limits",
+     "asks": "What must it stay inside: cost, time, tools, places it may touch?",
+     "state": "answered",
+     "itemId": "cae873e380e74b41952b",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "out_of_scope",
+     "name": "Out of scope",
+     "asks": "What is left out on purpose?",
+     "state": "waived",
+     "waived": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Waive"
+     }
+    },
+    {
+     "id": "edge_cases",
+     "name": "Edge cases",
+     "asks": "Which edge cases must it handle?",
+     "state": "answered",
+     "itemId": "29fe63417c484fe7abb6",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "walls",
+     "name": "Walls",
+     "asks": "Which rules may never be broken, scored or traded?",
+     "state": "assumed",
+     "assumed": "No wall beyond the global rules",
+     "at": "2026-12-07T10:00:00+00:00",
+     "ticked": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Tick"
+     }
+    }
+   ],
+   "rounds": [
+    {
+     "n": 1,
+     "batch": "f5d94ab04039",
+     "asked": [
+      "goal",
+      "done_means",
+      "limits",
+      "edge_cases"
+     ],
+     "openBefore": 6,
+     "openAfter": 2,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   ],
+   "spec": {
+    "late list": {
+     "feature": "Late list",
+     "line": "Lists every invoice later than 30 days, newest first.",
+     "approved": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Approve",
+      "line": "Lists every invoice later than 30 days, newest first."
+     },
+     "at": "2026-12-07T10:00:00+00:00"
+    },
+    "export csv": {
+     "feature": "Export  CSV",
+     "line": "Exports the late list as a CSV file.",
+     "approved": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Approve",
+      "line": "Exports the late list as a CSV file."
+     },
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   },
+   "openedAt": "2026-12-07T10:00:00+00:00",
+   "updatedAt": "2026-12-07T10:00:00+00:00"
+  },
+  "counts": {
+   "open": 0,
+   "answered": 4,
+   "assumed": 0,
+   "ticked": 1,
+   "waived": 1
+  },
+  "buildLocked": []
+ },
+ {
+  "stage": "a changed spec line loses its approval",
+  "features": [
+   "Late list",
+   "Export  CSV"
+  ],
+  "ledger": {
+   "id": "e1408f9d3dea4bef8163",
+   "planId": "e1408f9d3dea4bef8163",
+   "idea": "284bde8275747e54",
+   "slots": [
+    {
+     "id": "goal",
+     "name": "Goal",
+     "asks": "What is this idea for, and what result should it give?",
+     "state": "answered",
+     "itemId": "5736111227654f41ae23",
+     "askedRound": 1,
+     "words": "B; note: only invoices over 30 days",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "done_means",
+     "name": "Done means",
+     "asks": "What will you look at to say it is done?",
+     "state": "answered",
+     "itemId": "d4af90f88d3c4fc1b97e",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "limits",
+     "name": "Limits",
+     "asks": "What must it stay inside: cost, time, tools, places it may touch?",
+     "state": "answered",
+     "itemId": "cae873e380e74b41952b",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "out_of_scope",
+     "name": "Out of scope",
+     "asks": "What is left out on purpose?",
+     "state": "waived",
+     "waived": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Waive"
+     }
+    },
+    {
+     "id": "edge_cases",
+     "name": "Edge cases",
+     "asks": "Which edge cases must it handle?",
+     "state": "answered",
+     "itemId": "29fe63417c484fe7abb6",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "walls",
+     "name": "Walls",
+     "asks": "Which rules may never be broken, scored or traded?",
+     "state": "assumed",
+     "assumed": "No wall beyond the global rules",
+     "at": "2026-12-07T10:00:00+00:00",
+     "ticked": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Tick"
+     }
+    }
+   ],
+   "rounds": [
+    {
+     "n": 1,
+     "batch": "f5d94ab04039",
+     "asked": [
+      "goal",
+      "done_means",
+      "limits",
+      "edge_cases"
+     ],
+     "openBefore": 6,
+     "openAfter": 2,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   ],
+   "spec": {
+    "late list": {
+     "feature": "Late list",
+     "line": "Lists every invoice later than 60 days.",
+     "approved": null,
+     "at": "2026-12-07T10:00:00+00:00"
+    },
+    "export csv": {
+     "feature": "Export  CSV",
+     "line": "Exports the late list as a CSV file.",
+     "approved": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Approve",
+      "line": "Exports the late list as a CSV file."
+     },
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   },
+   "openedAt": "2026-12-07T10:00:00+00:00",
+   "updatedAt": "2026-12-07T10:00:00+00:00"
+  },
+  "counts": {
+   "open": 0,
+   "answered": 4,
+   "assumed": 0,
+   "ticked": 1,
+   "waived": 1
+  },
+  "buildLocked": [
+   "gate 2, spec lines the owner has not approved: Late list"
+  ]
+ },
+ {
+  "stage": "goal asked again: open",
+  "features": [
+   "Late list",
+   "Export  CSV"
+  ],
+  "ledger": {
+   "id": "e1408f9d3dea4bef8163",
+   "planId": "e1408f9d3dea4bef8163",
+   "idea": "284bde8275747e54",
+   "slots": [
+    {
+     "id": "goal",
+     "name": "Goal",
+     "asks": "What is this idea for, and what result should it give?",
+     "state": "open",
+     "at": "x",
+     "history": [
+      {
+       "state": "answered",
+       "words": "B; note: only invoices over 30 days",
+       "round": 1,
+       "record": "dec:1",
+       "itemId": "5736111227654f41ae23",
+       "reopened": {
+        "at": "2026-12-07T10:00:00+00:00",
+        "words": "Ask again"
+       }
+      }
+     ]
+    },
+    {
+     "id": "done_means",
+     "name": "Done means",
+     "asks": "What will you look at to say it is done?",
+     "state": "answered",
+     "itemId": "d4af90f88d3c4fc1b97e",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "limits",
+     "name": "Limits",
+     "asks": "What must it stay inside: cost, time, tools, places it may touch?",
+     "state": "answered",
+     "itemId": "cae873e380e74b41952b",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "out_of_scope",
+     "name": "Out of scope",
+     "asks": "What is left out on purpose?",
+     "state": "waived",
+     "waived": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Waive"
+     }
+    },
+    {
+     "id": "edge_cases",
+     "name": "Edge cases",
+     "asks": "Which edge cases must it handle?",
+     "state": "answered",
+     "itemId": "29fe63417c484fe7abb6",
+     "askedRound": 1,
+     "words": "A",
+     "round": 1,
+     "at": "x",
+     "record": "dec:1"
+    },
+    {
+     "id": "walls",
+     "name": "Walls",
+     "asks": "Which rules may never be broken, scored or traded?",
+     "state": "assumed",
+     "assumed": "No wall beyond the global rules",
+     "at": "2026-12-07T10:00:00+00:00",
+     "ticked": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Tick"
+     }
+    }
+   ],
+   "rounds": [
+    {
+     "n": 1,
+     "batch": "f5d94ab04039",
+     "asked": [
+      "goal",
+      "done_means",
+      "limits",
+      "edge_cases"
+     ],
+     "openBefore": 6,
+     "openAfter": 2,
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   ],
+   "spec": {
+    "late list": {
+     "feature": "Late list",
+     "line": "Lists every invoice later than 60 days.",
+     "approved": null,
+     "at": "2026-12-07T10:00:00+00:00"
+    },
+    "export csv": {
+     "feature": "Export  CSV",
+     "line": "Exports the late list as a CSV file.",
+     "approved": {
+      "at": "2026-12-07T10:00:00+00:00",
+      "words": "Approve",
+      "line": "Exports the late list as a CSV file."
+     },
+     "at": "2026-12-07T10:00:00+00:00"
+    }
+   },
+   "openedAt": "2026-12-07T10:00:00+00:00",
+   "updatedAt": "2026-12-07T10:00:00+00:00"
+  },
+  "counts": {
+   "open": 1,
+   "answered": 3,
+   "assumed": 0,
+   "ticked": 1,
+   "waived": 1
+  },
+  "buildLocked": [
+   "gate 1, slots not closed or waived by the owner: goal (open)",
+   "gate 2, spec lines the owner has not approved: Late list"
+  ]
+ }
+]

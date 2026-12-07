@@ -1,0 +1,78 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { buildLocked, closed, counts, featureRows, ledgerExtra, roundLine, slotOps, slotRow, type Ledger } from "../web/src/ledger";
+
+// Plan 744e27b6 s7, the step's check: "the counts match the store". The fixture is written by the bridge's own code
+// (bridge/scripts/ledger_fixture.py: ledger.py on a store, one record per stage of a run), with the bridge's counts and
+// its view's buildLocked beside each record. The page must give the same numbers and the same lock lines.
+type Stage = { stage: string; features: string[]; ledger: Ledger; counts: Record<string, number>; buildLocked: string[] };
+const stages = JSON.parse(readFileSync(new URL("./fixtures/ledger.json", import.meta.url), "utf8")) as Stage[];
+const at = (name: string) => stages.find((s) => s.stage.startsWith(name))!;
+
+describe("the ledger's numbers on the page are the store's", () => {
+  it("has every stage of the bridge's run", () => expect(stages.length).toBe(11));
+  for (const s of stages) {
+    it(`counts and lock lines, ${s.stage}`, () => {
+      expect(counts(s.ledger)).toEqual(s.counts);
+      expect(buildLocked(s.ledger, s.features)).toEqual(s.buildLocked);
+    });
+  }
+  it("says the count per round as the step words it", () => {
+    expect(roundLine(at("round 1 answered").ledger.rounds[0])).toBe("open 6 -> 2");
+    expect(roundLine(at("round 1 asked").ledger.rounds[0])).toBe("open 6 -> 6");
+  });
+});
+
+describe("a slot's row", () => {
+  const led = at("one spec line approved").ledger;
+  const slot = (id: string, l = led) => l.slots.find((s) => s.id === id)!;
+  it("shows the owner's words and the round that closed it", () => {
+    expect(slotRow(slot("goal"))).toEqual({ state: "answered", words: "B; note: only invoices over 30 days", whose: "owner", closedBy: "round 1" });
+    expect(slotRow(slot("out_of_scope"))).toEqual({ state: "waived", words: "Waive", whose: "owner", closedBy: "your Waive" });
+  });
+  it("never shows a session's assumption as the owner's words", () => {
+    const waits = slot("walls", at("walls assumed").ledger);
+    expect(slotRow(waits)).toMatchObject({ state: "assumed, waits for your tick", whose: "session", closedBy: "" });
+    expect(closed(waits)).toBe(false);
+    expect(slotRow(slot("walls"))).toMatchObject({ state: "assumed, ticked", whose: "session", closedBy: "your Tick" });
+  });
+  it("says an open slot that was asked is still open", () => {
+    expect(slotRow(slot("goal", at("round 1 asked").ledger)).state).toBe("open, asked in round 1");
+    expect(slotRow(slot("walls", at("fresh").ledger)).state).toBe("open");
+  });
+  it("offers only the moves the bridge takes on that state", () => {
+    expect(slotOps(slot("walls", at("fresh").ledger))).toEqual(["waive"]);
+    expect(slotOps(slot("walls", at("walls assumed").ledger))).toEqual(["tick", "waive"]);
+    expect(slotOps(slot("walls"))).toEqual(["reopen"]);
+    expect(slotOps(slot("goal"))).toEqual(["reopen"]);
+    expect(slotOps(slot("out_of_scope"))).toEqual(["reopen"]);
+  });
+});
+
+describe("a feature's row", () => {
+  it("is approved only while the approved line is the line it has now", () => {
+    const ok = at("all approved"), changed = at("a changed spec line");
+    expect(featureRows(ok.ledger, ok.features).map((r) => r.approved)).toEqual([true, true]);
+    expect(featureRows(changed.ledger, changed.features)).toMatchObject([
+      { feature: "Late list", line: "Lists every invoice later than 60 days.", approved: false },
+      { feature: "Export  CSV", approved: true },
+    ]);
+  });
+  it("finds the spec line whatever the feature's letter case or spaces", () => {
+    const s = at("all approved");
+    expect(featureRows(s.ledger, ["  export   csv "])[0]).toMatchObject({ line: "Exports the late list as a CSV file.", approved: true });
+  });
+  it("has no line for a feature the session has not written", () => {
+    const s = at("one spec line written");
+    expect(featureRows(s.ledger, s.features)[1]).toEqual({ feature: "Export  CSV", line: "", approved: false, at: "" });
+  });
+});
+
+describe("the section's header", () => {
+  it("says the store's numbers and whether Build is locked", () => {
+    const a = at("round 1 answered"), b = at("all approved"), c = at("walls assumed");
+    expect(ledgerExtra(a.ledger, a.features)).toBe("4 of 6 slots closed · open 2 · 0 of 2 spec lines approved · Build locked");
+    expect(ledgerExtra(c.ledger, c.features)).toBe("4 of 6 slots closed · open 1 · to tick 1 · 0 of 2 spec lines approved · Build locked");
+    expect(ledgerExtra(b.ledger, b.features)).toBe("6 of 6 slots closed · open 0 · 2 of 2 spec lines approved · Build not locked");
+  });
+});

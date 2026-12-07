@@ -28,6 +28,7 @@ import { StepResults } from "./StepResults";
 import { ForkSection } from "./Forks";
 import { usePlanCopies, usePlanMoves, usePlanResults, type PlanCopy, type PlanResult } from "./data";
 import { HarnessSection } from "./HarnessView";
+import { LedgerSection } from "./LedgerView";
 import { GeneratedSection } from "./GeneratedView";
 import { buildNote } from "./harness";
 import { directNeeds, needsLabel, needsOf, optionalOf, optionalState, selectedState, type OwnNeeds } from "./needs";
@@ -1182,6 +1183,8 @@ export function PartsView({ plan, versions, items, runs, runsRead, itemsRead, on
       <LeftoverSection plan={plan} v={v} steps={steps} />
 
       <DecisionsSection plan={plan} versions={versions} asked={asked} onOpenItem={onOpenItem} />
+
+      <LedgerSection plan={plan} v={v} />
 
       <HarnessSection plan={plan} v={v} parent={parent} stale={staleMark(stale, "harness")} />
 

@@ -7,6 +7,7 @@ import { chooseVersion, isClosed, reopenItem, setPlanStatus, sendApproveGenerate
 import { approvals, approvedFiles, checkGenerate, compareBase, FORMATS, generateFolder, generatePrompt, relPath, versionFolderOf, kindName, lastOrder, ownKind, PICK, resumePrompt, type Base, type Format, type GenerateCheck, type Kind } from "./planCheck";
 import { openFile } from "./FileView";
 import { HarnessSection } from "./HarnessView";
+import { LedgerSection } from "./LedgerView";
 import { GeneratedSection } from "./GeneratedView";
 import { PHASES, phaseName, phaseOf, phaseOrder, phaseStarts } from "./phases";
 import { MoreMenu } from "./MoreMenu";
@@ -350,7 +351,7 @@ export function PlanView({ plan, items, session, runs = [], runsRead = true, ite
       <GenerateBox plan={plan} items={items} runs={runs} versions={versions} />
       {versions && plan.kind !== "parts" && (() => {
         const cur = versions.find((x) => x.n === plan.current);
-        return cur ? <HarnessSection plan={plan} v={cur} parent={versions.find((x) => x.n === (cur.parent ?? cur.n - 1))} /> : null;
+        return cur ? <><LedgerSection plan={plan} v={cur} /><HarnessSection plan={plan} v={cur} parent={versions.find((x) => x.n === (cur.parent ?? cur.n - 1))} /></> : null;
       })()}
       {versions === null && <PlanReading what={["versions"]} stuck={source.stuck} />}
       {versions && view === "parts" && <PartsView plan={plan} versions={versions} items={items} runs={runs} runsRead={runsRead} itemsRead={itemsRead} onOpenItem={onOpenItem} />}
