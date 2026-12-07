@@ -54,10 +54,11 @@ export function slotRow(s: LedgerSlot): { state: string; words: string; whose: "
   return { state: s.askedRound ? `open, asked in round ${s.askedRound}` : "open", words: "", whose: "", closedBy: "" };
 }
 
-// The buttons a slot offers (the bridge refuses any other: ledger.py owner).
+// The buttons a slot offers (the bridge refuses any other: ledger.py owner). An assumption that waits may also be
+// asked again (the owner, 2026-12-07, review adc1607a: "add ask again"): the assumption goes into the slot's history.
 export function slotOps(s: LedgerSlot): LedgerOp[] {
   if (s.state === "open") return ["waive"];
-  if (s.state === "assumed" && !s.ticked) return ["tick", "waive"];
+  if (s.state === "assumed" && !s.ticked) return ["tick", "waive", "reopen"];
   return ["reopen"];
 }
 

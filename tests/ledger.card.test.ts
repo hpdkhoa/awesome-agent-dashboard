@@ -42,7 +42,7 @@ describe("the Ledger section", () => {
     const html = draw("walls assumed");
     expect([...html.matchAll(/data-press="waive:([a-z_]+)"/g)].map((m) => m[1])).toEqual(["out_of_scope", "walls"]);
     expect([...html.matchAll(/data-press="tick:([a-z_]+)"/g)].map((m) => m[1])).toEqual(["walls"]);
-    expect([...html.matchAll(/data-ask="([a-z_]+)"/g)].map((m) => m[1])).toEqual(["goal", "done_means", "limits", "edge_cases"]);
+    expect([...html.matchAll(/data-ask="([a-z_]+)"/g)].map((m) => m[1])).toEqual(["goal", "done_means", "limits", "edge_cases", "walls"]); // also the assumption that waits
     expect(row(html, 'data-slot="walls"')).toContain("The session assumes: </span>“No wall beyond the global rules”");
   });
   it("has one row per feature with its spec line, and Approve only on a line that waits", () => {

@@ -349,3 +349,13 @@ def test_the_pages_waive_tick_and_approve_each_change_the_store_and_build_passes
     press("r1", "reopen", "goal")
     assert slot(store, pid, "goal")["state"] == "open" and slot(store, pid, "goal")["history"][0]["words"] == "A"
     assert ledger.view(store, pid, PARTS)["buildLocked"] == ["gate 1, slots not closed or waived by the owner: goal (open)"]
+
+
+def test_ask_again_on_an_assumption_that_waits_opens_the_slot_and_keeps_the_assumption_in_its_history():
+    """The owner, 2026-12-07 (review adc1607a, s7): "add ask again": the page offers it on an assumed slot not ticked."""
+    store, ib, pid = start()
+    ledger.assume(store, pid, "walls", "No wall beyond the global rules")
+    assert ledger.owner(store, pid, "reopen", slot="walls", words="Ask again") == "slot walls: reopen"
+    s = slot(store, pid, "walls")
+    assert s["state"] == "open" and "assumed" not in s and s["history"][0]["assumed"] == "No wall beyond the global rules"
+    assert ib.post("question", "Walls?", "pick", OPTS, 0, extra={"slot": "walls"})  # open again: it may be asked

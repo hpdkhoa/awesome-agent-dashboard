@@ -18,6 +18,7 @@ export const COLLECTIONS: { name: string; label: string; order?: string; bridge?
   { name: "planFolders", label: "Plan folders", show: ["planId", "folders", "updatedAt"] },
   { name: "planCopies", label: "Runs' folder copies", order: "createdAt", show: ["planId", "stepId", "run", "state", "path"] },
   { name: "planHarness", label: "Harness ticks", show: ["planId"] },
+  { name: "planLedgers", label: "Idea ledgers", show: ["planId", "idea", "updatedAt"] },
   { name: "planPicks", label: "Per-step picks", show: ["planId"] },
   { name: "planRevises", label: "Plan revises", order: "at", show: ["planId", "after", "round", "change", "at"] },
   { name: "boardSeen", label: "Board last look", show: ["planId", "at"] },

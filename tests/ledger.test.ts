@@ -42,7 +42,7 @@ describe("a slot's row", () => {
   });
   it("offers only the moves the bridge takes on that state", () => {
     expect(slotOps(slot("walls", at("fresh").ledger))).toEqual(["waive"]);
-    expect(slotOps(slot("walls", at("walls assumed").ledger))).toEqual(["tick", "waive"]);
+    expect(slotOps(slot("walls", at("walls assumed").ledger))).toEqual(["tick", "waive", "reopen"]); // the owner: "add ask again"
     expect(slotOps(slot("walls"))).toEqual(["reopen"]);
     expect(slotOps(slot("goal"))).toEqual(["reopen"]);
     expect(slotOps(slot("out_of_scope"))).toEqual(["reopen"]);
