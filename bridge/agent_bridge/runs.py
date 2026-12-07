@@ -781,6 +781,7 @@ class Runs:
                     else self._plan(c) if action == "plan" else self._approve_generated(c) if action == "approve_generated"
                     else self._delete_plan_files(c) if action == "delete_plan_files"
                     else self._phase(c) if action == "phase"
+                    else self._ledger(c) if action == "ledger"
                     else self._owner_receipt(c) if action == "owner_receipt"
                     else self._step_gate(c) if action == "step_gate"
                     else self._missed(c) if action == "missed"
@@ -1936,6 +1937,21 @@ class Runs:
             return f"{c['id']}: phase refused, {e}"
         self.store.delete(path)
         return f"{c['id']}: plan {pid} moved to {c.get('phase')} as v{n}"
+
+    def _ledger(self, c: dict) -> str:
+        """The owner's ledger buttons on the plan page (ledger.owner; plan 744e27b6 s6): waive a slot, tick an
+        assumption, open a slot again, approve a spec line. Bridge work only, no Claude run. Done, the command goes;
+        refused, it stays failed with why, for the page to show."""
+        from . import ledger
+        path, pid = f"commands/{c['id']}", str(c.get("planId") or "")
+        try:
+            said = ledger.owner(self.store, pid, str(c.get("op") or ""), str(c.get("slot") or ""),
+                                str(c.get("feature") or ""), str(c.get("ownerText") or c.get("note") or ""))
+        except ValueError as e:
+            self.store.update(path, {"status": "failed", "endedAt": now_iso(), "error": str(e)})
+            return f"{c['id']}: ledger refused, {e}"
+        self.store.delete(path)
+        return f"{c['id']}: plan {pid} ledger, {said}"
 
     def _owner_receipt(self, c: dict) -> str:
         """The owner's "I checked it" button on a step (stepcheck.owner_confirm): bridge work only, no Claude run.
