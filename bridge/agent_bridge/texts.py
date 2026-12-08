@@ -234,8 +234,9 @@ def replies_of(path: Path, item_id: str) -> list[str]:
 
 
 class Texts:
-    def __init__(self, logs: Path | None, out_dir: Path | None, local=None, store=None):
+    def __init__(self, logs: Path | None, out_dir: Path | None, local=None, store=None, on_pictures=None):
         self.logs, self.out_dir = logs, out_dir
+        self.on_pictures = on_pictures  # the file viewer's allow_made: a listed picture outside WORK_ROOTS is served
         self.local = local  # localsearch.LocalSearch (step i6), or None
         self.store = store  # the records' search and human copy (plan bf73af63 F1)
 
@@ -281,6 +282,8 @@ class Texts:
         except ValueError:
             start = getattr(st, "st_birthtime", st.st_ctime)
         every = pictures_of(path.read_text(encoding="utf-8", errors="replace"), start - 2, max(st.st_mtime, start) + 5)
+        if self.on_pictures:
+            self.on_pictures([p["path"] for p in every[:PIC_MAX]])
         return {"pictures": every[:PIC_MAX], "of": len(every)}
 
     def live(self, run_id: str) -> dict:

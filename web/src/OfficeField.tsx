@@ -13,6 +13,7 @@ import { ACTS, TurnRow } from "./OfficeView";
 import { GUEST_DAYS, NO_PLAN, fieldOf, guestCopy, guestNumbers, guestSince, windowPlans, type Order, type Room, type Worker } from "./field";
 import { dur, type OAsk } from "./office";
 import { Section } from "./Section";
+import { SEND_KEY_HINT, onSendKey } from "./sendKey";
 
 const hm = (iso: string) => { const d = new Date(iso); return Number.isNaN(+d) ? "" : d.toTimeString().slice(0, 8); };
 const ago = (iso: string, now: number) => { const t = Date.parse(iso); return Number.isFinite(t) ? dur(Math.max(0, now - t / 1000)) + " ago" : "never"; };
@@ -42,6 +43,7 @@ function WorkerCard({ w, room, now }: { w: Worker; room: Room; now: number }) {
   const [armed, setArmed] = useState(false);
   const [note, setNote] = useState("");
   const run = async (f: () => Promise<unknown>, ok: string) => { try { await f(); setNote(ok); } catch (e) { setNote(String((e as { code?: string }).code ?? e)); } };
+  const sendMsg = () => run(() => sendMessage(w.machine, w.sessionId, w.cwd, text.trim()), "Message sent: it reaches the session after its current turn.").then(() => setText(""));
   return (
     <>
       <h3>Session {w.s} · {room.title}{w.step ? " · " + w.step : ""}</h3>
@@ -60,8 +62,8 @@ function WorkerCard({ w, room, now }: { w: Worker; room: Room; now: number }) {
         {w.runId && <button data-act="stop" onClick={() => (armed ? run(() => stopRun(w.machine, w.runId), "Stop sent.") : setArmed(true))}>{armed ? "Press again to stop this run" : "Stop this run"}</button>}
       </div>
       {askId && <AskAnswer id={askId} />}
-      <textarea rows={2} value={text} placeholder="A message to this session" onChange={(e) => setText(e.target.value)} />
-      <div className="of-acts"><button data-act="msg" disabled={!text.trim()} onClick={() => run(() => sendMessage(w.machine, w.sessionId, w.cwd, text.trim()), "Message sent: it reaches the session after its current turn.").then(() => setText(""))}>Send a message</button></div>
+      <textarea rows={2} value={text} placeholder={`A message to this session (${SEND_KEY_HINT})`} onChange={(e) => setText(e.target.value)} onKeyDown={onSendKey(sendMsg, !text.trim())} />
+      <div className="of-acts"><button data-act="msg" disabled={!text.trim()} onClick={sendMsg} title={SEND_KEY_HINT}>Send a message</button></div>
       {note && <p className="muted small">{note}</p>}
     </>
   );

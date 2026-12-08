@@ -12,6 +12,7 @@ import { Md } from "./Markdown";
 import { LiveText, PcText, RunPictures } from "./FileView";
 import { MoreMenu } from "./MoreMenu";
 import { Section } from "./Section";
+import { SEND_KEY_HINT, onSendKey } from "./sendKey";
 import IntentBox, { filledIntent, useIntent } from "./IntentBox";
 import { dt, tm, ago } from "./fmt";
 
@@ -384,7 +385,8 @@ export function MessageBox({ s, runs }: { s: Session; runs: Run[] }) {
         ref={box}
         rows={3}
         value={text}
-        placeholder="What should the session do next? (markdown works)"
+        placeholder={`What should the session do next? (markdown works; ${SEND_KEY_HINT})`}
+        onKeyDown={onSendKey(send, busy)}
         onChange={(e) => {
           setText(e.target.value);
           setError("");

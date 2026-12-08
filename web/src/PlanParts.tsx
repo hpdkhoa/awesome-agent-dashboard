@@ -52,6 +52,7 @@ import { CoverageBar } from "./Coverage";
 import { Chunks, GlanceTest, RulesBox } from "./BoardRules";
 import { saveBoardSeen, useBoardSeen } from "./data";
 import { liveResult, onceEach, runningNow } from "./cardLive";
+import { SEND_KEY_HINT, onSendKey } from "./sendKey";
 
 // A plan with six parts (plan from a session; the owner's words, 2026-11-03, in cc/dashboard/SESSION_PLAN.md).
 // Plan versions change only with the plan's data; each step shows its own versions, the last reply like a message.
@@ -122,7 +123,8 @@ function PlanMessage({ plan }: { plan: Plan }) {
           <button key={k} className={kind === k ? "chip on" : "chip"} onClick={() => setKind(k)}>{name}</button>
         ))}
       </div>
-      <textarea ref={box} rows={3} value={text} placeholder={HINT[kind]} onChange={(e) => (setText(e.target.value), setError(""))} />
+      <textarea ref={box} rows={3} value={text} placeholder={HINT[kind]} onChange={(e) => (setText(e.target.value), setError(""))}
+        onKeyDown={onSendKey(send, busy)} />
       <IntentBox id={`plan.${plan.id}.message`} value={intent} set={setIntent} />
       {on && (
         <p className="small muted">
@@ -142,7 +144,7 @@ function PlanMessage({ plan }: { plan: Plan }) {
         <p className="muted small">It goes to the plan's session with the same wait rule as any message.</p>
       )}
       <RunWithPicker value={w} onChange={setW} fresh />{" "}
-      <button className="primary" disabled={busy} onClick={send}>Send as {KIND_NAME[kind]}</button>
+      <button className="primary" disabled={busy} onClick={send} title={SEND_KEY_HINT}>Send as {KIND_NAME[kind]}</button>
     </Section>
   );
 }

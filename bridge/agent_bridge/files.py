@@ -119,6 +119,7 @@ class Files:
         self.attached = attached  # () -> the paths reports attached (evidence pictures, result files)
         self._att: set[str] = set()
         self._att_at = float("-inf")
+        self.made: set[str] = set()  # the exact pictures a run made, as the bridge itself listed them (allow_made)
         self.tickets: dict[str, tuple[str, float]] = {}  # ticket -> (root, expiry)
         self.lock = threading.Lock()
 
@@ -127,13 +128,24 @@ class Files:
         if root and root not in self.roots:
             self.roots.append(root)
 
+    def allow_made(self, paths) -> None:
+        """The pictures a run made are served by their exact path, as an attached file is (the owner, 2026-12-08, asked
+        "Should it also serve the exact pictures a run made?": "serve for pictures too"). Only the bridge's own
+        listing (texts.py pictures_of) reaches here, never a path the page sends; pictures only, secret names never."""
+        from .texts import PIC_EXTS
+
+        with self.lock:
+            self.made.update(_norm(p) for p in paths if os.path.isabs(p) and p.lower().endswith(PIC_EXTS) and not secret(p))
+
     def is_attached(self, full: str) -> bool:
         """The exact file a report attached (the owner's pick "Phục vụ đúng ảnh đã đính kèm", widened to every file kind
         on 2026-11-17). The list is read
         again on a miss, at most every ATTACHED_REFRESH seconds, so a report just sent is found."""
-        if self.attached is None or secret(full):
+        if secret(full) or (self.attached is None and not self.made):
             return False
         key = _norm(full)
+        if key in self.made:
+            return True
         if key not in self._att and self.clock() - self._att_at >= ATTACHED_REFRESH:
             att = set()
             try:

@@ -141,3 +141,33 @@ def test_a_run_lists_the_pictures_it_made_and_not_the_ones_it_only_read(tmp_path
         assert False
     except ValueError as e:
         assert "no record" in str(e)
+
+
+def test_a_listed_run_picture_outside_the_work_folders_is_served_alone(tmp_path):
+    # the owner, 2026-12-08, "serve for pictures too": the exact pictures the bridge listed for a run, nothing beside
+    import time
+
+    root, shots, out = tmp_path / "work", tmp_path / "shots", tmp_path / "runs"
+    for d in (root, shots, out):
+        d.mkdir()
+    (shots / "made.png").write_bytes(b"\x89PNG made")
+    (shots / "notes.txt").write_text("no")
+    ev = [{"type": "system", "subtype": "init", "cwd": str(root)},
+          {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": f"shot {shots / 'made.png'}"}}]}}]
+    (out / "run1.out").write_text("\n".join(json.dumps(e) for e in ev), encoding="utf-8")
+    files = Files([("work", str(root))], verify)
+    srv = serve(files, ["https://agent.example.com"], 0, texts=Texts(None, out, on_pictures=files.allow_made))
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+    try:
+        assert call(base, "/ticket", {"path": str(shots / "made.png")})[0] == 400  # not listed yet: outside WORK_ROOTS
+        st, _, body = call(base, "/text", {"pictures": "run1", "since": since})
+        got = json.loads(body)
+        assert st == 200 and [p["name"] for p in got["pictures"]] == ["made.png"]
+        st, _, body = call(base, "/ticket", {"path": got["pictures"][0]["path"], "cwd": ""})
+        assert st == 200 and call(base, json.loads(body)["url"])[2] == b"\x89PNG made"
+        assert call(base, "/ticket", {"path": str(shots / "notes.txt")})[0] == 400  # beside it, not a listed picture
+        files.allow_made([str(shots / "notes.txt"), str(shots / "id_rsa.png"), "rel.png"])  # never: not a picture, a secret name, not a full path
+        assert files.made == {p for p in files.made if p.endswith("made.png")}
+    finally:
+        srv.shutdown()
