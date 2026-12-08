@@ -384,7 +384,7 @@ export function Dashboard() {
             <ul className="list"><MoreRow pager={moreRuns} what="runs" /></ul>
           </>
         ) : tab === "office" ? (
-          plan ? <OfficeView key={plan.id} plan={plan} /> : <p className="muted">{toShow === "reading" || !plans ? "Loading" : "No plans yet."}</p>
+          plan ? <OfficeView key={plan.id} plan={plan} onOpenItem={openItem} /> : <p className="muted">{toShow === "reading" || !plans ? "Loading" : "No plans yet."}</p>
         ) : tab === "plans" ? (
           plan ? (
             <>

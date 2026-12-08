@@ -1,10 +1,16 @@
 // The Office tab (the owner, 2026-12-07, review 9474945f: "start do this and add it to another tab on mu dashboard"):
 // preview v4 of the pixel art office, on the plan's own records as the page reads them. The room is drawn by code on a
-// canvas (small filled rectangles, no art file); the text sits over it as plain HTML so it stays sharp. Read only:
-// nothing here writes a record or starts a run. The model is office.ts.
+// canvas (small filled rectangles, no art file); the text sits over it as plain HTML so it stays sharp. The model is
+// office.ts.
+// Answer and Approve (the owner, 2026-12-08: "Answer and Approve buttons, and XP ... I'll need this next"): on Now, each
+// line of Your turn carries its buttons. They write what the Inbox tab writes (saveDraft for a question, so a batch
+// still goes together; answerItem "Approve" for a result, which the bridge reads as verdict done). A replay is the
+// past: it has no button. Nothing here starts a run.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isRead, usePlanInbox, usePlanRuns, usePlanSteps, usePlanVersions, type Plan } from "./data";
-import { WALK, buildPlan, dur, scenesOf, stateAt, timeAt, timeline, word, type Agent, type OfficePlan, type OfficeState, type Scene, type Timeline } from "./office";
+import { answerItem, batchOf, isRead, saveDraft, usePlanInbox, usePlanRuns, usePlanSteps, usePlanVersions, type InboxItem, type Plan } from "./data";
+import { ApproveLists, generatedApproval } from "./Inbox";
+import { Md } from "./Markdown";
+import { WALK, XP_BUILD, XP_CHECK, XP_FIRST, XP_LEVEL, buildPlan, dur, level, scenesOf, stateAt, timeAt, timeline, word, type Agent, type OAsk, type OfficePlan, type OfficeState, type Scene, type Timeline } from "./office";
 import { getSettings } from "./prefs";
 import { Section } from "./Section";
 
@@ -22,12 +28,79 @@ const fmt = (t: number) => {
 const hash = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; };
 
 /** The tab's main view for one plan: reads that plan's versions, steps, runs and inbox items, only while it is open. */
-export function OfficeView({ plan }: { plan: Plan }) {
+export function OfficeView({ plan, onOpenItem }: { plan: Plan; onOpenItem?: (id: string) => void }) {
   const versions = usePlanVersions(plan.id), steps = usePlanSteps(plan.id), runs = usePlanRuns(plan.id), inbox = usePlanInbox(plan.id);
   const ready = !!versions && !!steps && isRead(runs) && isRead(inbox);
   const p = useMemo(() => (ready ? buildPlan(plan, versions!, steps!, runs, inbox, Date.now() / 1000) : null), [ready, plan, versions, steps, runs, inbox]);
   if (!p) return <p className="muted">Loading</p>;
-  return <OfficeRoom p={p} />;
+  return <OfficeRoom p={p} turn={{ items: inbox, plan, onOpen: onOpenItem, acts: ACTS }} />;
+}
+
+// What the buttons of Your turn do, and what they need. The tab passes the real writes; a check passes its own.
+export type TurnActs = { answer: (q: InboxItem, batch: InboxItem[], choice: string) => Promise<unknown>; approve: (r: InboxItem) => Promise<unknown> };
+export type Turn = { items: InboxItem[]; plan: Plan; onOpen?: (id: string) => void; acts: TurnActs };
+const ACTS: TurnActs = { answer: (q, batch, choice) => saveDraft(q, batch, choice, ""), approve: (r) => answerItem(r.id, "Approve", "") };
+
+/** One line of Your turn on Now, with its buttons. A pick is sent only by its own Send press; Approve takes two presses. */
+function TurnRow({ x, T, turn }: { x: OAsk; T: number; turn: Turn }) {
+  const item = turn.items.find((i) => i.id === x.id);
+  const [pick, setPick] = useState("");
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const head = x.kind === "result" ? <><span className="of-dot review" />Review{x.step ? " of " + x.step : ""}: {x.title} · waits {dur(T - x.a)}</>
+    : <><span className="of-dot needs" />Question{x.step ? " on " + x.step : ""}: {x.title} · waits {dur(T - x.a)}</>;
+  if (!item || item.status !== "open") return <div className="of-row" data-turn={x.id}>{head}{item && item.status !== "open" && <span className="muted small"> · answered, on its way to the session</span>}</div>;
+  const run = async (f: () => Promise<unknown>) => {
+    setBusy(true); setError("");
+    try { await f(); } catch (e) { setError(String((e as { code?: string }).code ?? e)); }
+    setBusy(false);
+  };
+  const open = turn.onOpen && <button disabled={busy} onClick={() => turn.onOpen!(item.id)}>Open in Inbox</button>;
+  if (x.kind === "result") {
+    const inInbox = !!generatedApproval(item, turn.plan); // that approval also keeps the generated files: the Inbox card does it
+    return (
+      <div className="of-row" data-turn={x.id}>
+        {head}
+        <div className="of-acts">
+          {!inInbox && <button className="primary" disabled={busy} data-act="approve" onClick={() => (armed ? run(() => turn.acts.approve(item)) : setArmed(true))}>{armed ? "Press again to approve" : "Approve"}</button>}
+          {armed && <button disabled={busy} onClick={() => setArmed(false)}>Not yet</button>}
+          {open}
+        </div>
+        {inInbox && <p className="muted small">This result holds generated files: approve it in the Inbox, where the files to keep are listed.</p>}
+        {error && <p className="bad small">{error}</p>}
+      </div>
+    );
+  }
+  const batch = batchOf(item, turn.items), saved = item.draft?.choice ?? "";
+  const left = batch.filter((q) => q.status === "open" && !q.draft && q.id !== item.id).length;
+  const plain = item.options.length > 0 && !item.multi; // several picks or a written answer: in the Inbox
+  return (
+    <div className="of-row" data-turn={x.id}>
+      {head}
+      <details className="of-more">
+        <summary>Details ({item.options.length} option{item.options.length === 1 ? "" : "s"})</summary>
+        {item.text && item.text !== item.title && <Md text={item.text} cwd={item.cwd} />}
+        <ApproveLists q={item} />
+        {item.options.map((o, n) => (
+          <div key={n} className="small"><b>({String.fromCharCode(97 + n)}) {o.label}</b>{o.detail ? " · " + o.detail : ""}{o.differs ? " · ≠ " + o.differs : ""}{o.example ? " · drawing in the Inbox" : ""}</div>
+        ))}
+      </details>
+      <div className="of-acts">
+        {plain && item.options.map((o, n) => (
+          <button key={n} className={(pick || saved) === o.label ? "of-opt on" : "of-opt"} disabled={busy} data-act="pick" onClick={() => setPick(pick === o.label ? "" : o.label)}>
+            ({String.fromCharCode(97 + n)}) {o.label}{item.recommended === n && <span className="tag">Recommended</span>}
+          </button>
+        ))}
+        {plain && pick && <button className="primary" disabled={busy} data-act="send" onClick={() => run(() => turn.acts.answer(item, batch, pick)).then(() => setPick(""))}>{left ? "Save answer" : "Send answer"}: {pick}</button>}
+        {open}
+      </div>
+      {!plain && <p className="muted small">{item.multi ? "This question takes several picks" : "This question takes a written answer"}: answer it in the Inbox.</p>}
+      {saved && <p className="muted small">Saved: {saved}.{left ? ` ${left} more question${left > 1 ? "s" : ""} of this batch wait${left > 1 ? "" : "s"} for an answer; all go together.` : ""}</p>}
+      {plain && pick && left > 0 && <p className="muted small">This question is 1 of {batch.length} asked together: the answers go when every one has an answer ({left} left after this).</p>}
+      {error && <p className="bad small">{error}</p>}
+    </div>
+  );
 }
 
 type Anim = { s: string; slot: number; t: number; dir: number; shirt: string; hair: string; d: Agent; gone?: boolean; wantPaper?: string };
@@ -36,7 +109,7 @@ type View = { T: number; S: OfficeState; pp: number; playing: boolean; walkers: 
 // what the frame loop reads; the component keeps it current
 type Live = { p: OfficePlan; sc: Scene | null; tl: Timeline | null; speed: number; playing: boolean; pp: number; selected: string | null; snap: boolean };
 
-export function OfficeRoom({ p }: { p: OfficePlan }) {
+export function OfficeRoom({ p, turn }: { p: OfficePlan; turn?: Turn }) {
   const scenes = useMemo(() => scenesOf(p), [p]);
   // the scene picked, by its start time: the list is rebuilt when a record changes, the pick stays
   const [pick, setPick] = useState<number | null>(null);
@@ -226,7 +299,7 @@ export function OfficeRoom({ p }: { p: OfficePlan }) {
       papers = papers.filter((p) => (p.t += dt) < 1);
       draw(now);
       const walkers = Object.values(anim).filter((a) => !seated(a)).length;
-      const ns = [L.playing, Math.round(L.pp * 4), Math.round(T / 30), walkers, S.agents.map((a) => a.s + a.st + a.step + a.text).join(), S.done, S.review.length, S.asks.length, Object.values(S.st).join("")].join("|");
+      const ns = [L.playing, Math.round(L.pp * 4), Math.round(T / 30), walkers, S.agents.map((a) => a.s + a.st + a.step + a.text).join(), S.done, S.review.length, S.asks.length, S.teamXp, Object.values(S.st).join("")].join("|");
       uiAcc += dt;
       if (ns !== sig && (uiAcc > 0.2 || !L.playing)) { sig = ns; uiAcc = 0; setView({ T, S, pp: L.pp, playing: L.playing, walkers }); }
     }
@@ -250,6 +323,8 @@ export function OfficeRoom({ p }: { p: OfficePlan }) {
   const jump = (pp: number) => { L.playing = false; L.pp = pp; L.snap = true; };
   const seen = tl ? tl.ev.filter((e) => e.t <= T) : [];
   const sel = selected ? S.agents.find((a) => a.s === selected) : undefined;
+  const isNow = !sc; // Now: the buttons act on what waits today
+  const xpRows = Object.entries(S.xp).sort((a, b) => b[1].xp - a[1].xp || a[0].localeCompare(b[0]));
   const bySession = useMemo(() => {
     const by: Record<string, { n: number; sec: number; cost: number; steps: Set<string> }> = {};
     for (const c of p.cmds) {
@@ -286,6 +361,7 @@ export function OfficeRoom({ p }: { p: OfficePlan }) {
           <div className="of-chip"><b>First pass</b>{S.done ? `${S.firstPass} of ${S.done}` : "none yet"}</div>
           <div className="of-chip"><b>Run time</b>{dur(S.minutes * 60)}</div>
           <div className="of-chip"><b>Cost</b>${S.cost.toFixed(2)}</div>
+          <div className="of-chip" data-team-xp={S.teamXp}><b>Team XP</b>{S.teamXp}</div>
         </div>
         <div className="of-room" ref={roomRef}>
           <canvas ref={cvRef} width={320} height={140} onClick={(e) => setSelected(hit.current(e.clientX, e.clientY))} />
@@ -320,7 +396,7 @@ export function OfficeRoom({ p }: { p: OfficePlan }) {
           {sel ? (
             <>
               <span className={"of-dot " + sel.st} />
-              <b>Session {sel.s} · {sel.step ? "step " + sel.step : "plan talk"} · {sel.st === "needs" ? "asks you" : sel.role === "check" ? "checks" : "works"} · for {dur(T - sel.since)}</b>
+              <b>Session {sel.s} · {sel.step ? "step " + sel.step : "plan talk"} · {sel.st === "needs" ? "asks you" : sel.role === "check" ? "checks" : "works"} · for {dur(T - sel.since)} · level {level(S.xp[sel.s]?.xp ?? 0)} · {S.xp[sel.s]?.xp ?? 0} XP</b>
               <br />{sel.text}
             </>
           ) : "Tap an avatar to see its work."}
@@ -337,9 +413,31 @@ export function OfficeRoom({ p }: { p: OfficePlan }) {
       )}
 
       <Section id="office.turn" title="Your turn at this time" extra={String(turnN)}>
-        {S.asks.map((x) => <div key={x.id} className="of-row"><span className="of-dot needs" />Question{x.step ? " on " + x.step : ""}: {x.title} · waits {dur(T - x.a)}</div>)}
-        {S.review.map((x) => <div key={x.id} className="of-row"><span className="of-dot review" />Review{x.step ? " of " + x.step : ""}: {x.title} · waits {dur(T - x.a)}</div>)}
+        {isNow && turn
+          ? [...S.asks, ...S.review].map((x) => <TurnRow key={x.id} x={x} T={T} turn={turn} />)
+          : <>
+              {S.asks.map((x) => <div key={x.id} className="of-row"><span className="of-dot needs" />Question{x.step ? " on " + x.step : ""}: {x.title} · waits {dur(T - x.a)}</div>)}
+              {S.review.map((x) => <div key={x.id} className="of-row"><span className="of-dot review" />Review{x.step ? " of " + x.step : ""}: {x.title} · waits {dur(T - x.a)}</div>)}
+            </>}
         {turnN === 0 && <p className="muted">Nothing waits for you on this plan at this time.</p>}
+        {!isNow && turnN > 0 && <p className="muted small">A replay shows the past, so it has no button. Pick "Now" in the scene list to answer what waits today.</p>}
+      </Section>
+
+      <Section id="office.xp" title="XP" extra={`${S.teamXp} team XP`} open={false}>
+        <p className="muted small">
+          XP comes only from work you approved. A result you approve gives its session {XP_BUILD} XP. A check run of that step by another session gives that session {XP_CHECK} XP.
+          First pass (the step never failed before you approved) gives {XP_FIRST} more to each. A result you review with a note gives nothing, and busy time gives nothing. A level is {XP_LEVEL} XP.
+        </p>
+        {xpRows.length === 0 ? <p className="muted">No approved result on this plan at this time.</p> : (
+          <div className="of-scroll">
+            <table>
+              <thead><tr><td>Session</td><td>Level</td><td>XP</td><td>Approved results</td><td>First pass</td><td>Checks that counted</td></tr></thead>
+              <tbody>
+                {xpRows.map(([k, r]) => <tr key={k} data-xp={k}><td>{k}</td><td>{level(r.xp)}</td><td>{r.xp}</td><td>{r.approved || ""}</td><td>{r.first || ""}</td><td>{r.checks || ""}</td></tr>)}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Section>
 
       <Section id="office.steps" title="Steps" extra={String(total)} open={false}>

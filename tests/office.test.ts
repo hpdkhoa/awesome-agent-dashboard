@@ -101,3 +101,61 @@ describe("office: the pace of a scene", () => {
     expect(tl.ev.some((e) => e.text === "s2: session bbbbbb ends its run (done, 7 min, $1.00)")).toBe(true);
   });
 });
+
+// XP (the owner, 2026-12-08: "Answer and Approve buttons, and XP ... I'll need this next"; preview v2's rule: "XP comes
+// only from work you approved. First pass work earns more. Busy time earns nothing.")
+import { XP_BUILD, XP_CHECK, XP_FIRST, approved, level, xpAt } from "../web/src/office";
+describe("office: XP", () => {
+  const res = (id: string, sessionId: string, stepId: string | undefined, a: number, b: number | null, more: Record<string, unknown> = {}) =>
+    ({ id, planId: "p1", kind: "result", sessionId, stepId, title: id, createdAt: iso(a), answer: b === null ? null : { choice: "Approve", text: "", at: iso(b) }, status: b === null ? "open" : "closed", ...more });
+  const stepsX = [
+    { planId: "p1", stepId: "s1", versions: [{ state: "failed", at: iso(300) }, { state: "done", at: iso(900) }] },
+    { planId: "p1", stepId: "s2", versions: [{ state: "done", at: iso(900) }] },
+  ] as unknown as PlanStep[];
+  const runsX = [
+    run("a", "aaaaaa11", 0, 600, { stepId: "s1" }),
+    run("b", "bbbbbb22", 100, 500, { stepId: "s2", action: "check" }), // a check of s2 by another session
+    run("b2", "aaaaaa11", 100, 500, { stepId: "s2", action: "check" }), // a check by the builder itself: nothing
+    run("b3", "cccccc33", 2100, 2200, { stepId: "s2", action: "check" }), // ended after the approval: nothing yet
+    run("long", "dddddd44", 0, 90000), // 25 hours of busy time, nothing approved
+  ];
+  const inboxX = [
+    res("r1", "aaaaaa11", "s1", 950, 1000), // approved, the step had failed: no first pass
+    res("r2", "aaaaaa11", "s2", 950, 2000), // approved, first pass, checked by bbbbbb
+    res("r3", "aaaaaa11", "s2", 950, 3000, { answer: { choice: "Reviewed, see note", text: "do it again", at: iso(3000) } }), // sent back
+    res("r4", "eeeeee55", undefined, 950, 4000, { answer: { choice: "", text: "ok", at: iso(4000) }, verdict: "done" }), // a bare ok, no step
+    res("r5", "eeeeee55", "s2", 950, 5000, { answer: { choice: "", text: "cancel", at: iso(5000) }, verdict: "failed" }),
+    res("r6", "eeeeee55", "s2", 950, null), // still waits
+    { id: "q", planId: "p1", kind: "question", sessionId: "dddddd44", title: "q", createdAt: iso(10), answer: { choice: "Approve", text: "", at: iso(20) }, status: "delivered" },
+  ] as unknown as InboxItem[];
+  const px = buildPlan(plan, versions, stepsX, runsX, inboxX, T0 + 100000);
+
+  it("approved is the Approve button, a bare ok (verdict done) or a note that starts with approved; never a question", () => {
+    expect(inboxX.map((i) => approved(i))).toEqual([true, true, false, true, false, false, false]);
+    expect(approved({ kind: "result", verdict: null, answer: { choice: "Reviewed, see note", text: "Approved, and add a test", at: "" } })).toBe(true);
+  });
+  it("nothing approved yet: no XP, whatever the run time", () => {
+    expect(xpAt(px, T0 + 999)).toEqual({});
+    expect(stateAt(px, T0 + 999).teamXp).toBe(0);
+  });
+  it("an approved result gives its session XP_BUILD; first pass gives XP_FIRST more; a failed step has no first pass", () => {
+    expect(xpAt(px, T0 + 1000).aaaaaa).toEqual({ xp: XP_BUILD, approved: 1, first: 0, checks: 0 });
+    expect(xpAt(px, T0 + 2000).aaaaaa).toEqual({ xp: XP_BUILD + XP_BUILD + XP_FIRST, approved: 2, first: 1, checks: 0 });
+  });
+  it("a check run of the step by another session, ended before the approval, gives XP_CHECK plus first pass", () => {
+    const x = xpAt(px, T0 + 100000);
+    expect(x.bbbbbb).toEqual({ xp: XP_CHECK + XP_FIRST, approved: 0, first: 0, checks: 1 });
+    expect(x.cccccc).toBeUndefined(); // its check ended after the only approval of s2
+  });
+  it("a result sent back, cancelled or still waiting gives nothing; a bare ok with no step gives the base only; busy time gives nothing", () => {
+    const x = xpAt(px, T0 + 100000);
+    expect(x.eeeeee).toEqual({ xp: XP_BUILD, approved: 1, first: 0, checks: 0 });
+    expect(x.dddddd).toBeUndefined();
+    expect(stateAt(px, T0 + 100000).teamXp).toBe(25 + 10 + 10);
+  });
+  it("XP never goes down as time goes on, and a level is 30 XP", () => {
+    let last = 0;
+    for (let t = 0; t <= 6000; t += 250) { const n = stateAt(px, T0 + t).teamXp; expect(n).toBeGreaterThanOrEqual(last); last = n; }
+    expect([0, 29, 30, 65].map(level)).toEqual([1, 1, 2, 3]);
+  });
+});

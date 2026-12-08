@@ -9,6 +9,13 @@
 //   a check run                          = a purple paper on the desk
 //   an inbox question                    = the "!" bubble, from post time to the owner's answer
 //   an inbox result                      = a paper on the review shelf, from post time to the owner's answer
+//
+// XP (the owner, 2026-12-08: "Answer and Approve buttons, and XP ... I'll need this next"; the rule of preview v2: "XP
+// comes only from work you approved. First pass work earns more. Busy time earns nothing."), with v2's numbers:
+//   a result the owner approved = XP_BUILD to the session that posted it; nothing for a result reviewed with a note
+//   a check run of that step by another session, ended before the approval = XP_CHECK to that session
+//   first pass (the step never failed before the approval) = XP_FIRST more to each; a result with no step has no first pass
+//   level = 1 + whole part of XP / XP_LEVEL
 import type { InboxItem, Plan, PlanStep, PlanVersion, Run } from "./data";
 
 export const MIN_RUN = 30; // seconds: a shorter run (a step check) shows no avatar; its cost still counts
@@ -17,12 +24,18 @@ export const MIN_GAP = 3.5; // play seconds every event stays on screen at least
 export const MAX_GAP = 8; // play seconds a long real gap gets at most
 export const WALK = 1.2; // play seconds from the door to the desk, whatever the distance
 export const STALE_HOURS = 6; // a run still marked running after this long is not shown as work
+export const XP_BUILD = 10, XP_CHECK = 5, XP_FIRST = 5, XP_LEVEL = 30;
+export const level = (xp: number) => 1 + Math.floor(xp / XP_LEVEL);
+// Approved, as the bridge reads a review answer (inbox.py verdict): the Approve button with no note, a bare "ok" or
+// "approved" (verdict done), or a note that starts with "approve" / "approved" (Inbox.tsx approvesNote)
+export const approved = (x: Pick<InboxItem, "kind" | "verdict" | "answer">) =>
+  x.kind === "result" && (x.verdict === "done" || (!!x.answer && x.verdict !== "failed" && (x.answer.choice === "Approve" || /^\s*approved?\b/i.test(x.answer.text ?? ""))));
 const CHECK_ACTIONS = new Set(["evidence", "step_check", "check"]);
 
 export type OStep = { id: string; title: string };
 export type OEv = { step: string; state: string; at: number };
 export type OCmd = { id: string; s: string; step?: string; role: "work" | "check"; a: number; b: number | null; status: string; now: string; cost: number };
-export type OAsk = { id: string; kind: "result" | "question"; s: string; step?: string; a: number; b: number | null; title: string };
+export type OAsk = { id: string; kind: "result" | "question"; s: string; step?: string; a: number; b: number | null; title: string; ok: boolean };
 export type OfficePlan = { id: string; title: string; phase: string; steps: OStep[]; ev: OEv[]; cmds: OCmd[]; asks: OAsk[]; stale: number };
 
 const ts = (v: unknown): number | null => {
@@ -71,7 +84,7 @@ export function buildPlan(plan: Plan, versions: PlanVersion[], steps: PlanStep[]
     if (x.planId !== plan.id || a === null) continue;
     let b = ts(x.answer?.at);
     if (b === null && (x.status === "closed" || x.withdrawn)) b = ts(x.withdrawn?.at) ?? ts(x.deliveredAt) ?? a;
-    asks.push({ id: x.id, kind: x.kind === "result" ? "result" : "question", s: short(x.sessionId), step: x.stepId || undefined, a, b, title: x.title });
+    asks.push({ id: x.id, kind: x.kind === "result" ? "result" : "question", s: short(x.sessionId), step: x.stepId || undefined, a, b, title: x.title, ok: approved(x) });
   }
   asks.sort((x, y) => x.a - y.a);
   return { id: plan.id, title: plan.title, phase: plan.phase ?? "", steps: list, ev, cmds, asks, stale };
@@ -154,8 +167,28 @@ export function timeAt(tl: Timeline, pp: number): number {
 // The plan at time t, from the records only. Only an active session is in agents (the owner's rule: "which active will
 // show up on the screen"): its run goes at t, or its question waits for the owner at t.
 export type Agent = { s: string; st: "working" | "needs"; step?: string; role: "work" | "check"; text: string; since: number; asks: number };
+export type XpRow = { xp: number; approved: number; first: number; checks: number };
 export type OfficeState = { st: Record<string, string>; agents: Agent[]; review: OAsk[]; asks: OAsk[]; cost: number; minutes: number;
-  done: number; firstPass: number; failedOnce: Record<string, true> };
+  done: number; firstPass: number; failedOnce: Record<string, true>; xp: Record<string, XpRow>; teamXp: number };
+
+/** XP per session at time t: only from results the owner approved by then (see the rule on top). */
+export function xpAt(p: OfficePlan, t: number): Record<string, XpRow> {
+  const xp: Record<string, XpRow> = {}, last: Record<string, number> = {};
+  const row = (s: string) => (xp[s] ??= { xp: 0, approved: 0, first: 0, checks: 0 });
+  const oks = p.asks.filter((x) => x.kind === "result" && x.ok && x.b !== null && x.b <= t).sort((x, y) => x.b! - y.b!);
+  for (const x of oks) {
+    const first = !!x.step && !p.ev.some((e) => e.step === x.step && e.state === "failed" && e.at <= x.b!);
+    const r = row(x.s);
+    r.xp += XP_BUILD + (first ? XP_FIRST : 0); r.approved++; if (first) r.first++;
+    if (!x.step) continue;
+    // each check run counts once: for the first approval of its step after it ended
+    const from = last[x.step] ?? -Infinity;
+    const checkers = new Set(p.cmds.filter((c) => c.role === "check" && c.step === x.step && c.s !== x.s && c.b !== null && c.b > from && c.b <= x.b!).map((c) => c.s));
+    for (const s of checkers) { const k = row(s); k.xp += XP_CHECK + (first ? XP_FIRST : 0); k.checks++; }
+    last[x.step] = x.b!;
+  }
+  return xp;
+}
 export function stateAt(p: OfficePlan, t: number): OfficeState {
   const st: Record<string, string> = {}, failedOnce: Record<string, true> = {}, ag: Record<string, Agent> = {};
   const review: OAsk[] = [], asks: OAsk[] = [];
@@ -174,9 +207,9 @@ export function stateAt(p: OfficePlan, t: number): OfficeState {
     const a = (ag[x.s] ??= { s: x.s, st: "needs", step: x.step, role: "work", text: "", since: x.a, asks: 0 });
     a.st = "needs"; a.text = x.title; a.asks++;
   }
-  const done = p.steps.filter((s) => st[s.id] === "done");
+  const done = p.steps.filter((s) => st[s.id] === "done"), xp = xpAt(p, t);
   return { st, agents: Object.keys(ag).sort().map((k) => ag[k]), review, asks, cost, minutes, done: done.length,
-    firstPass: done.filter((s) => !failedOnce[s.id]).length, failedOnce };
+    firstPass: done.filter((s) => !failedOnce[s.id]).length, failedOnce, xp, teamXp: Object.values(xp).reduce((n, r) => n + r.xp, 0) };
 }
 
 /** How long each avatar of a scene sits at its desk, in play seconds at 1x: the pace check (no avatar under 2 s). */
