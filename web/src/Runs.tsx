@@ -1,3 +1,5 @@
+import { BoxTag, useLooks } from "./boxLook";
+import { lookFor } from "./look";
 import { useEffect, useRef, useState } from "react";
 import { useKept } from "./kept";
 import { forSession, QUOTE_EVENT, takeQuote } from "./quote";
@@ -569,7 +571,7 @@ export function RunList({ runs, title = "Runs from the dashboard", paged = false
                 : "new session"}
               {r.archive ? ` · ${ARCHIVE_LABEL[r.archive] ?? r.archive}${r.archiveNote ? ": " + r.archiveNote : ""}` : ""}
               {r.quotes ? ` · quotes ${r.quotes.checked} checked, ${r.quotes.marked} marked` : ""}{" "}
-              · {r.workType ?? ""} · {r.machine} ·{" "}
+              · {r.workType ?? ""} · <BoxTag name={r.machine} /> ·{" "}
               {r.permissionMode === "auto" && <>auto · </>}
               {r.noSession && <>one-off · </>}
               {r.freshFrom && <>fresh with a handoff from {r.freshFrom.slice(0, 8)} ({num(r.contextTokens ?? 0)} tok) · </>}
@@ -772,6 +774,7 @@ function JobStop({ machine, id }: { machine: string; id: string }) {
 export function BoxChips({ boxes, runs, jobs = [], picked, onPick }: { boxes: string[]; runs: Run[]; jobs?: Job[]; picked: string; onPick: (b: string) => void }) {
   const names = [...new Set([...boxes, ...runs.map((r) => r.machine), ...jobs.map((j) => j.targetBox ?? "")].filter(Boolean))].sort();
   const live = jobs.filter((j) => j.state === "running" || j.state === "starting");
+  const looks = useLooks();
   const going = (b?: string) => runs.filter((r) => LIVE.has(r.status) && (!b || r.machine === b)).length
     + live.filter((j) => (b ? j.machine === b || j.targetBox === b : true)).length;
   return (
@@ -780,7 +783,7 @@ export function BoxChips({ boxes, runs, jobs = [], picked, onPick }: { boxes: st
       {names.map((b) => (
         <button key={b} className={"chip" + (picked === b ? " on" : "")} onClick={() => onPick(picked === b ? "" : b)}
           title={`Only the runs and jobs of ${b}; ${going(b)} going now, with the jobs of other boxes whose work runs on ${b}`}>
-          {b} · {going(b)}
+          <i className="box-dot" style={{ background: lookFor(looks, b).colour }} />{lookFor(looks, b).label} · {going(b)}
         </button>
       ))}
     </div>

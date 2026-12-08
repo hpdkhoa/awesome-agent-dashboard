@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { auth } from "./firebase";
-import { registry, setPlugged, type Box } from "./bridge";
+import { registry, setLook, setPlugged, type Box } from "./bridge";
+import { BoxTag, looksChanged, useLooks } from "./boxLook";
+import { BRIDGE_COLOURS, LABEL_MAX, cleanLabel, isColour, lookFor, type Look } from "./look";
 import { dataOf, otherName, pickOf, pinged, summary, wordOf, type States } from "./bridgeHealth";
 import { reloadBoxes, useSource } from "./fs";
 import { dt, tm } from "./fmt";
@@ -90,6 +92,7 @@ export type Bridges = {
   states: States;
   restart: (b: Box, why: "restart" | "update") => Promise<{ at: string; pull?: string }>;
   plug: (b: Box, plugged: boolean) => Promise<void>;
+  look: (b: Box, label: string, color: string) => Promise<void>; // its shown name and colour, the owner's
   refresh: () => Promise<void>;
 };
 
@@ -159,6 +162,7 @@ export function useBridges(): Bridges {
   };
   const take = async (boxes: Box[]) => {
     setList(boxes);
+    looksChanged(boxes);
     await reloadBoxes();
     kick.current();
   };
@@ -168,7 +172,8 @@ export function useBridges(): Bridges {
     setStates(({ [b.name]: _, ...rest }) => rest); // plugged in again: checking, never an old answer
     await take(boxes);
   };
-  return { list, states, restart, plug, refresh: async () => take(await registry(true)) };
+  const look = async (b: Box, label: string, color: string) => take(await setLook(b.name, label, color));
+  return { list, states, restart, plug, look, refresh: async () => take(await registry(true)) };
 }
 
 const ago = (iso?: string) => {
@@ -213,6 +218,7 @@ export function HealthPanel({ b, jobs = [] }: { b: Bridges; jobs?: Job[] }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { source } = useSource();
+  const looks = useLooks();
   const box = pickOf(b.list ?? [], b.states, picked);
   const pick = (name: string) => {
     setPicked(name);
@@ -238,7 +244,7 @@ export function HealthPanel({ b, jobs = [] }: { b: Bridges; jobs?: Job[] }) {
             const w = wordOf(x, b.states[x.name]);
             return (
               <button key={x.name} className={x.name === box?.name ? "chip on" : "chip"} aria-pressed={x.name === box?.name} data-bridge={x.name} data-state={w} onClick={() => pick(x.name)}>
-                <span className={"dot inline " + DOT[w]} /> {x.name} · {w}
+                <span className={"dot inline " + DOT[w]} /> <i className="box-dot" style={{ background: lookFor(looks, x.name).colour }} />{lookFor(looks, x.name).label} · {w}
               </button>
             );
           })}
@@ -247,6 +253,9 @@ export function HealthPanel({ b, jobs = [] }: { b: Bridges; jobs?: Job[] }) {
       {box && (
         <BridgeDetail key={box.name} box={box} list={b.list ?? []} st={box.plugged === false ? undefined : b.states[box.name]}
           restart={b.restart} busy={busy} plug={(on) => act(b.plug(box, on))} work={workOn(box.name, jobs)} />
+      )}
+      {box && (
+        <LookEditor key={"look." + box.name + "." + (box.label ?? "") + "." + (box.color ?? "")} box={box} look={lookFor(looks, box.name)} busy={busy} save={(l, c) => act(b.look(box, l, c))} />
       )}
       {error && <p className="bad-text small">{error}</p>}
       <p className="small muted">
@@ -258,6 +267,34 @@ export function HealthPanel({ b, jobs = [] }: { b: Bridges; jobs?: Job[] }) {
         Add a box: install the bridge there, sign in, set its FILES_URL (its own tunnel address), run <code>python -m agent_bridge init-local</code>, start it. It shows here by itself.
       </p>
     </div>
+  );
+}
+
+// The bridge's shown name and colour (the owner, 2026-12-08: "the bridge need a name and each bridge need a color, via
+// that color then which agent run on which bridge will need to have that bridge color"). Saved in its registry entry;
+// the registered name stays its id. Auto: the next free colour of the palette.
+function LookEditor({ box, look, busy, save }: { box: Box; look: Look; busy: boolean; save: (label: string, color: string) => void }) {
+  const [label, setLabel] = useState(box.label ?? "");
+  const [color, setColor] = useState(isColour(box.color) ? box.color.toLowerCase() : "");
+  const same = cleanLabel(label) === cleanLabel(box.label ?? "") && color === (isColour(box.color) ? box.color.toLowerCase() : "");
+  return (
+    <Section id="health.look" title="Name and colour" extra={look.label}>
+      <div className="look-edit" data-look={box.name}>
+        <label className="small">Shown name{" "}
+          <input value={label} maxLength={LABEL_MAX} placeholder={box.name} onChange={(e) => setLabel(e.target.value)} data-look-name />
+        </label>
+        <div className="look-swatches" role="group" aria-label="Colour">
+          <button className={color ? "chip second" : "chip on"} aria-pressed={!color} onClick={() => setColor("")} title="The next free colour of the palette">Auto</button>
+          {BRIDGE_COLOURS.map((c) => (
+            <button key={c} className={"swatch" + (color === c ? " on" : "")} aria-pressed={color === c} aria-label={"Colour " + c} data-swatch={c} style={{ background: c }} onClick={() => setColor(c)} />
+          ))}
+        </div>
+        <p className="small">Shows as <BoxTag name={box.name} looks={{ [box.name]: { name: box.name, label: cleanLabel(label) || box.name, colour: color || look.colour, own: !!color } }} /> on its runs, its sessions and its workers in the Office.{" "}
+          <button className="primary" disabled={busy || same} data-look-save onClick={() => save(cleanLabel(label), color)}>Save</button>
+        </p>
+        <p className="small muted">The registered name {box.name} stays its id in the data; only the shown name changes.</p>
+      </div>
+    </Section>
   );
 }
 

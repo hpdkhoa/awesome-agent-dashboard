@@ -38,7 +38,7 @@ export function OfficeView({ plan, onOpenItem, replay }: { plan: Plan; onOpenIte
 
 // What the buttons of Your turn do, and what they need. The tab passes the real writes; a check passes its own.
 export type TurnActs = { answer: (q: InboxItem, batch: InboxItem[], choice: string) => Promise<unknown>; approve: (r: InboxItem) => Promise<unknown> };
-export type Turn = { items: InboxItem[]; plan?: Plan; onOpen?: (id: string) => void; acts: TurnActs };
+export type Turn = { items: InboxItem[]; plan?: Plan; onOpen?: (id: string) => void; onDetails?: (id: string) => void; acts: TurnActs };
 export const ACTS: TurnActs = { answer: (q, batch, choice) => saveDraft(q, batch, choice, ""), approve: (r) => answerItem(r.id, "Approve", "") };
 
 /** One line of Your turn on Now, with its buttons. A pick is sent only by its own Send press; Approve takes two presses. */
@@ -56,7 +56,12 @@ export function TurnRow({ x, T, turn }: { x: OAsk; T: number; turn: Turn }) {
     try { await f(); } catch (e) { setError(String((e as { code?: string }).code ?? e)); }
     setBusy(false);
   };
-  const open = turn.onOpen && <button disabled={busy} onClick={() => turn.onOpen!(item.id)}>Open in Inbox</button>;
+  // Details (the owner, 2026-12-08: "make a \"Details\" button which clicked will show a popup with full details of the inbox
+  // like in the inbox screen"): the popup holds the Inbox screen's own card of this item.
+  const open = <>
+    {turn.onDetails && <button disabled={busy} data-act="details" onClick={() => turn.onDetails!(item.id)}>Details</button>}
+    {turn.onOpen && <button disabled={busy} onClick={() => turn.onOpen!(item.id)}>Open in Inbox</button>}
+  </>;
   if (x.kind === "result") {
     const inInbox = !!generatedApproval(item, turn.plan); // that approval also keeps the generated files: the Inbox card does it
     return (

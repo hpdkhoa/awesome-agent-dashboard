@@ -1,3 +1,4 @@
+import { BoxTag } from "./boxLook";
 import { useState, type ReactNode } from "react";
 import { useKept } from "./kept";
 import { PcText } from "./FileView";
@@ -568,7 +569,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
       {/* phone: the questions come first, right under the title (the owner's pick "Full screen, Back to list") */}
       {phone && questions}
       <p className="meta">
-        {KIND[item.kind]} · {item.workType} · {item.machine} · {ago(item.createdAt)} · {item.withdrawn ? "withdrawn by the session" : statusText(item)}
+        {KIND[item.kind]} · {item.workType} · <BoxTag name={item.machine} /> · {ago(item.createdAt)} · {item.withdrawn ? "withdrawn by the session" : statusText(item)}
         {item.stepId && item.run && <span data-item-run={item.run}> · step {item.stepId} run {item.run}</span>}
         {(item.version ?? 1) > 1 && item.editedAt && <> · edited v{item.version} {ago(item.editedAt)}</>}
         <br />

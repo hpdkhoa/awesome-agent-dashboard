@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 import { CELLW, PAD, WALL, deskAt, layoutRooms, roomSize } from "./field";
 import { getSettings } from "./prefs";
 
-export type CWorker = { key: string; top: string; line: string; needs: boolean; kind: string };
+export type CWorker = { key: string; top: string; line: string; needs: boolean; kind: string; colour?: string }; // colour: its bridge's (the owner, 2026-12-08: "which agent run on which bridge will need to have that bridge color")
 export type CRoom = { key: string; name: string; lead: boolean; workers: CWorker[] };
 export type Hit = { t: "worker"; room: string; worker: string } | { t: "lead"; room: string } | { t: "main" } | { t: "review"; i: number };
 
@@ -30,7 +30,7 @@ export function FieldCanvas({ rooms, review, leadName, tag, onHit }: { rooms: CR
     const still = getSettings().reduceMotion;
     let raf = 0, seen: Record<string, 1> = {};
     const R = (x: number, y: number, w: number, h: number, c: string) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
-    const lab = (id: string, cls: string, top: string, bottom: string, x: number, y: number, w: number, W: number, H: number) => {
+    const lab = (id: string, cls: string, top: string, bottom: string, x: number, y: number, w: number, W: number, H: number, bc = "") => {
       let el = labels[id];
       if (!el) { el = labels[id] = document.createElement("div"); el.append(document.createElement("b"), document.createElement("span")); labs.appendChild(el); }
       const c = "of-lab " + cls;
@@ -38,6 +38,7 @@ export function FieldCanvas({ rooms, review, leadName, tag, onHit }: { rooms: CR
       el.hidden = false; el.style.width = (w / W) * 100 + "%"; el.style.left = (x / W) * 100 + "%"; el.style.top = (y / H) * 100 + "%";
       if (el.firstChild!.textContent !== top) el.firstChild!.textContent = top;
       if (el.lastChild!.textContent !== bottom) el.lastChild!.textContent = bottom;
+      if ((el.dataset.bc ?? "") !== bc) { el.dataset.bc = bc; if (bc) el.style.setProperty("--bc", bc); else el.style.removeProperty("--bc"); }
       seen[id] = 1;
     };
     const person = (x: number, y: number, shirt: string, cap: string, step: number) => {
@@ -91,9 +92,10 @@ export function FieldCanvas({ rooms, review, leadName, tag, onHit }: { rooms: CR
           R(d.x + 3, d.y + 1, 6, 7, a.kind === "write" ? "#4c9be8" : a.kind === "check" ? "#8f84e8" : "#e8e8ee");
           const h = hash(a.key), ax = d.cx - 4, ay = d.y + 12, bob = !still && !a.needs && Math.floor(now / 420 + j) % 2 ? 1 : 0;
           R(ax - 1, ay + 7, 10, 8, "#2a2a36"); R(ax, ay + bob, 8, 6, HAIRS[(h >> 4) % HAIRS.length]); R(ax + 2, ay + 6 + bob, 4, 1, "#e9b98f");
-          R(ax - 1, ay + 7 + bob, 10, 5 - bob, SHIRTS[h % SHIRTS.length]); R(ax, ay + 12, 8, 3, "#2a2a36");
+          R(ax - 1, ay + 7 + bob, 10, 5 - bob, a.colour ?? SHIRTS[h % SHIRTS.length]); R(ax, ay + 12, 8, 3, "#2a2a36");
+          if (a.colour) R(d.x, d.y + 7, 40, 2, a.colour); // the desk edge in the bridge's colour too, so it reads behind the screen
           hs.push({ x: d.x - 4, y: d.y - 12, w: 48, h: 44, hit: { t: "worker", room: r.key, worker: a.key } });
-          lab("w:" + r.key + ":" + a.key, a.needs ? "needs fast" : "working fast", a.top, a.line, d.cx, ay + 17, CELLW - 4, W, H);
+          lab("w:" + r.key + ":" + a.key, a.needs ? "needs fast" : "working fast", a.top, a.line, d.cx, ay + 17, CELLW - 4, W, H, a.colour ?? "");
         });
       });
       for (const k of Object.keys(labels)) if (!seen[k]) labels[k].hidden = true;

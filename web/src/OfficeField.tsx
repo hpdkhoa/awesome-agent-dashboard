@@ -5,10 +5,16 @@
 // items details popup when open it"). The model is field.ts, the drawing FieldCanvas.tsx.
 // What acts here: Ask (a fork answers, the run goes on), Send a message, Stop (two presses), the room lead switch,
 // Answer and Approve on Your turn. Everything else only shows.
+// Details (the owner, 2026-12-08: "make a \"Details\" button which clicked will show a popup with full details of the inbox
+// like in the inbox screen"): each Your turn line and each review paper has it; the popup holds the Inbox screen's own
+// card (InboxView), so it shows and does what the Inbox does.
 import { useEffect, useMemo, useState } from "react";
 import { sendAsk, sendMessage, setLead, stopRun, useCommand, useFieldOrders, useInbox, useInboxSince, useLeads, useRoomOrders, useRuns, useRunsSince, useTracks, type InboxItem, type Plan, type Run } from "./data";
 import { FieldCanvas, colourOf, type CRoom, type Hit } from "./FieldCanvas";
+import { BoxTag, useLooks } from "./boxLook";
+import { lookFor } from "./look";
 import { GuestView } from "./Guest";
+import { InboxView } from "./Inbox";
 import { ACTS, TurnRow } from "./OfficeView";
 import { GUEST_DAYS, NO_PLAN, fieldOf, guestCopy, guestNumbers, guestSince, windowPlans, type Order, type Room, type Worker } from "./field";
 import { dur, type OAsk } from "./office";
@@ -48,6 +54,7 @@ function WorkerCard({ w, room, now }: { w: Worker; room: Room; now: number }) {
     <>
       <h3>Session {w.s} · {room.title}{w.step ? " · " + w.step : ""}</h3>
       <div className="of-kv">
+        <b>Bridge</b><span><BoxTag name={w.machine} /></span>
         <b>Headline</b><span>{w.head || "none set"}{w.headAt && <span className="muted small"> (set by the session, {ago(w.headAt, now)})</span>}</span>
         <b>Next</b><span>{w.next || "not said"}</span>
         <b>Fast track</b><span className="of-fast">{w.line}</span>
@@ -105,13 +112,13 @@ function MainCard({ rooms, workers, turn, given }: { rooms: number; workers: num
   );
 }
 
-function PaperCard({ item, plan, items, now, onOpen, given }: { item: InboxItem; plan?: Plan; items: InboxItem[]; now: number; onOpen?: (id: string) => void; given?: Order[] }) {
+function PaperCard({ item, plan, items, now, onOpen, onDetails, given }: { item: InboxItem; plan?: Plan; items: InboxItem[]; now: number; onOpen?: (id: string) => void; onDetails?: (id: string) => void; given?: Order[] }) {
   const read = useRoomOrders(item.planId || undefined), orders = given ? given.filter((o) => o.planId === item.planId) : read;
   const why = (orders ?? []).filter((o) => item.stepId && o.stepId === item.stepId);
   return (
     <>
       <h3>Result for your review</h3>
-      <TurnRow x={oask(item)} T={now} turn={{ items, plan, onOpen, acts: ACTS }} />
+      <TurnRow x={oask(item)} T={now} turn={{ items, plan, onOpen, onDetails, acts: ACTS }} />
       <div className="of-kv"><b>Plan</b><span>{plan?.title ?? "none"}</span><b>Step</b><span>{item.stepId || "none"}</span><b>Session</b><span>{(item.sessionId ?? "").slice(0, 6)}</span></div>
       <Section id="office.card.why" title="Why it is here" extra={orders ? String(why.length) : ""} open={false}>
         <Orders rows={orders && why} empty={item.stepId ? "No order on this step in the log. The log starts when the bridge runs this version." : "This result names no step, so no order can be matched to it."} />
@@ -155,12 +162,13 @@ function GuestBox({ plans }: { plans: Plan[] }) {
   );
 }
 
-export type Open = { t: "worker"; room: string; worker: string } | { t: "lead"; room: string } | { t: "main" } | { t: "paper"; id: string } | null;
+export type Open = { t: "worker"; room: string; worker: string } | { t: "lead"; room: string } | { t: "main" } | { t: "paper"; id: string } | { t: "details"; id: string } | null;
 
 export function OfficeField({ plans, onOpenItem, onReplay, data }: {
   plans: Plan[]; onOpenItem?: (id: string) => void; onReplay?: (planId: string) => void;
   data?: { runs: Run[]; inbox: InboxItem[]; tracks: import("./field").Track[]; leads: Record<string, boolean>; orders?: Order[]; open?: Open }; // a check gives its own records
 }) {
+  const looks = useLooks();
   const liveRuns = useRuns(), liveInbox = useInbox(), liveTracks = useTracks(), liveLeads = useLeads();
   const runs = data?.runs ?? liveRuns, inbox = data?.inbox ?? liveInbox, tracks = data?.tracks ?? liveTracks, leads = data?.leads ?? liveLeads;
   const [now, setNow] = useState(() => Date.now() / 1000);
@@ -171,7 +179,7 @@ export function OfficeField({ plans, onOpenItem, onReplay, data }: {
   if (!runs || !inbox) return <p className="muted">Loading</p>;
 
   const rooms: CRoom[] = F.rooms.map((r) => ({ key: r.planId, name: r.title, lead: r.lead,
-    workers: r.workers.map((w) => ({ key: w.key, top: (w.step || "plan") + " · " + w.s + (w.asks > 1 ? ` · ${w.asks} asks` : ""), line: w.line, needs: w.st === "needs", kind: w.kind })) }));
+    workers: r.workers.map((w) => ({ key: w.key, top: (w.step || "plan") + " · " + w.s + (w.asks > 1 ? ` · ${w.asks} asks` : ""), line: w.line, needs: w.st === "needs", kind: w.kind, colour: lookFor(looks, w.machine).colour })) }));
   const onHit = (h: Hit) => setOpen(h.t === "review" ? (F.review[h.i] ? { t: "paper", id: F.review[h.i].id } : null) : h);
   const room = open && (open.t === "worker" || open.t === "lead") ? F.rooms.find((r) => r.planId === open.room) : undefined;
   const worker = open?.t === "worker" ? room?.workers.find((w) => w.key === open.worker) : undefined;
@@ -179,7 +187,9 @@ export function OfficeField({ plans, onOpenItem, onReplay, data }: {
   const feed = F.rooms.flatMap((r) => r.workers.flatMap((w) => w.last.map((x) => ({ ...x, room: r, w })))).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 14);
   const turn = [...F.asks, ...F.review];
   const planOf = (id?: string) => plans.find((p) => p.id === id);
-  const shown = (open?.t === "worker" && worker && room) || (open?.t === "lead" && room) || open?.t === "main" || (open?.t === "paper" && paper);
+  const onDetails = (id: string) => setOpen({ t: "details", id });
+  const detail = open?.t === "details" ? inbox.find((x) => x.id === open.id) : undefined;
+  const shown = (open?.t === "worker" && worker && room) || (open?.t === "lead" && room) || open?.t === "main" || (open?.t === "paper" && paper) || (open?.t === "details" && detail);
 
   return (
     <div className="office" data-office-field data-rooms={F.rooms.length} data-workers={F.workers}>
@@ -197,6 +207,7 @@ export function OfficeField({ plans, onOpenItem, onReplay, data }: {
           <li><span className="of-dot" style={{ background: "#fff" }} />white cap = the field lead (the bridge)</li>
           <li><span className="of-dot" style={{ background: colourOf(F.rooms[0]?.planId ?? "x") }} />coloured cap = a room's lead (the plan's session); a star = it picks the next step</li>
           <li><span className="of-dot working" />green = step and session</li>
+          <li data-legend-bridges>shirt and desk edge = the bridge it runs on:{" "}{[...new Set(F.rooms.flatMap((r) => r.workers.map((w) => w.machine)))].sort().map((m) => <BoxTag key={m} name={m} looks={looks} />)}{F.workers === 0 && "none at work"}</li>
           <li><span className="of-dot" style={{ background: "#9fd0ff" }} />blue line = what it does now (fast track)</li>
           <li><span className="of-dot needs" />"!" = it asks you</li>
           <li><span className="of-dot review" />amber paper = a result waits for your review</li>
@@ -210,7 +221,7 @@ export function OfficeField({ plans, onOpenItem, onReplay, data }: {
       </Section>
 
       <Section id="office.fieldturn" title="Your turn" extra={String(turn.length)}>
-        {turn.map((x) => <TurnRow key={x.id} x={oask(x)} T={now} turn={{ items: inbox, plan: planOf(x.planId), onOpen: onOpenItem, acts: ACTS }} />)}
+        {turn.map((x) => <TurnRow key={x.id} x={oask(x)} T={now} turn={{ items: inbox, plan: planOf(x.planId), onOpen: onOpenItem, onDetails, acts: ACTS }} />)}
         {turn.length === 0 && <p className="muted">Nothing waits for you.</p>}
       </Section>
 
@@ -218,11 +229,17 @@ export function OfficeField({ plans, onOpenItem, onReplay, data }: {
 
       {shown && (
         <div className="of-pop" data-pop={open!.t} onClick={(e) => e.target === e.currentTarget && setOpen(null)}>
-          <div className="of-card">
+          <div className={open!.t === "details" ? "of-card wide" : "of-card"}>
+            {open!.t === "details" && detail && (
+              <div data-details={detail.id}>
+                <div className="of-acts of-top"><button onClick={() => setOpen(null)}>Close</button>{onOpenItem && <button onClick={() => onOpenItem(detail.id)}>Open in Inbox</button>}</div>
+                <InboxView key={detail.id} item={detail} plan={planOf(detail.planId)} items={inbox} />
+              </div>
+            )}
             {open!.t === "worker" && worker && room && <WorkerCard key={worker.key} w={worker} room={room} now={now} />}
             {open!.t === "lead" && room && <LeadCard room={room} onReplay={onReplay} given={data?.orders} />}
             {open!.t === "main" && <MainCard rooms={F.rooms.length} workers={F.workers} turn={turn.length} given={data?.orders} />}
-            {open!.t === "paper" && paper && <PaperCard item={paper} plan={planOf(paper.planId)} items={inbox} now={now} onOpen={onOpenItem} given={data?.orders} />}
+            {open!.t === "paper" && paper && <PaperCard item={paper} plan={planOf(paper.planId)} items={inbox} now={now} onOpen={onOpenItem} onDetails={onDetails} given={data?.orders} />}
             <div className="of-acts"><button onClick={() => setOpen(null)}>Close</button></div>
           </div>
         </div>

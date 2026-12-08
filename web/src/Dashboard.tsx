@@ -1,3 +1,4 @@
+import { BoxTag } from "./boxLook";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SelectAsk } from "./SelectAsk";
 import { QUOTE_EVENT, type QuoteAsk } from "./quote";
@@ -452,7 +453,7 @@ function SessionView({ s, runs }: { s: Session; runs: Run[] }) {
     <article data-quote-session={s.id}>
       <h1>{s.title}</h1>
       <p className="meta">
-        {s.workType} · {s.machine} · {s.cwd}
+        {s.workType} · <BoxTag name={s.machine} /> · {s.cwd}
         <br />
         started {dt(s.startedAt)} · last {ago(s.lastAt)} · {s.prompts} prompts · {s.messages} replies ·{" "}
         {s.subagents} subagents · {Object.keys(s.models).join(", ")}

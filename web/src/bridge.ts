@@ -2,14 +2,14 @@
 // the bridge and data on dashboard will select directly from each bridge"; "make it in the way I can plug and play
 // another box in this dashboard, same with unplug").
 //
-// Firestore holds only the registry: one small document per box, bridges/<name> {name, url, db, seenAt, plugged}. A
+// Firestore holds only the registry: one small document per box, bridges/<name> {name, url, db, seenAt, plugged, label, color}. A
 // bridge writes its own (bridge/agent_bridge/registry.py); `plugged` belongs to the owner, set here on the page. The
 // registry is read at most every 10 minutes per browser and kept in localStorage, so a load costs no Firestore read.
 import { collection, doc, getDocs, setDoc } from "firebase/firestore";
 import type { FromBox } from "./eachBox";
 import { auth, db } from "./firebase";
 
-export type Box = { name: string; url: string; plugged: boolean; db?: string; dbHost?: string; seenAt?: string }; // db "host": it works on the database of the box at dbHost
+export type Box = { name: string; url: string; plugged: boolean; db?: string; dbHost?: string; seenAt?: string; label?: string; color?: string }; // db "host": it works on the database of the box at dbHost
 
 const KEY = "aad.boxes";
 const FRESH_MS = 10 * 60 * 1000;
@@ -59,6 +59,14 @@ export const filesUrl = async (): Promise<string | null> => (await boxes())[0]?.
 // takes it in again. Works while the box is off. The box's own data and bridge are not touched.
 export async function setPlugged(name: string, plugged: boolean): Promise<Box[]> {
   await setDoc(doc(db, "bridges", name), { plugged }, { merge: true });
+  return registry(true);
+}
+
+// A bridge's shown name and colour (the owner, 2026-12-08: "the bridge need a name and each bridge need a color"): the
+// owner's, like `plugged`; the bridge never writes them. An empty value takes the default back (the registered name, the
+// next free colour). See look.ts.
+export async function setLook(name: string, label: string, color: string): Promise<Box[]> {
+  await setDoc(doc(db, "bridges", name), { label, color }, { merge: true });
   return registry(true);
 }
 

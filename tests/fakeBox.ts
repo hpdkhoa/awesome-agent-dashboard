@@ -86,6 +86,6 @@ export function fakeBridge(state: { boxes: FakeBox[]; unplugged?: Set<string> })
       if (b.off) throw new FakeBridgeDown("off");
       return JSON.parse(JSON.stringify(r));
     },
-    bridgePost: async () => ({}), bridgePostAny: async () => ({ answer: {}, url: "" }), filesUrl: async () => null, registry: async () => [], setPlugged: async () => [],
+    bridgePost: async () => ({}), bridgePostAny: async () => ({ answer: {}, url: "" }), filesUrl: async () => null, registry: async () => [], setPlugged: async () => [], setLook: async () => [],
   };
 }
