@@ -40,6 +40,7 @@ import { Clamp } from "./Clamp";
 import { OwnerReceipt, ReceiptBox, ReceiptChip } from "./Receipt";
 import { ClaimChip, ClaimLine } from "./ClaimChip";
 import { usePhone } from "./phone";
+import { fitBox } from "./phoneBox";
 import { ResizeBox } from "./ResizeBox";
 import { StepEvidenceCard } from "./EvidenceView";
 import { keyNumber, openItems, sortCheck, sortReply, type Item, type Sorted } from "./reportSort";
@@ -1247,7 +1248,9 @@ function StepCheckBox({ plan, stepId, c, done }: { plan: Plan; stepId: string; c
   const grow = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const t = grow.current;
-    if (t) (t.style.height = "auto", t.style.height = t.scrollHeight + 2 + "px");
+    if (!t) return;
+    if (phone) fitBox(t); // phones: the shared fit, up to a share of the screen (phoneBox.ts)
+    else (t.style.height = "auto", t.style.height = t.scrollHeight + 2 + "px");
   }, [text, phone]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");

@@ -408,3 +408,18 @@ span[data-state], b[data-state], p[data-state], .board-feat[data-state] .board-k
 .of-dot.todo { background: #4c9be8; }
 .of-dot.checking { background: #8f84e8; }
 .of-scroll { overflow-x: auto; }
+
+/* Word wrap (the owner, 2026-12-08: "step box in the plan got a word overflow, in the report card and every textbox I
+   need you to check and add word wrap in there"). A long word with no space (a path, a link, a command) breaks inside
+   its box on every screen. The step card also shrinks to its column. Tables keep their own rule (whole words, the
+   table scrolls sideways), and a code block in markdown still scrolls sideways. */
+.main, .side, .usage, .modal { overflow-wrap: break-word; }
+.step-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); }
+.step-card { min-width: 0; overflow-wrap: anywhere; }
+.board-box, .run-report, .result-report, .stepcheck, .src-open, .file-change { overflow-wrap: anywhere; }
+textarea, .resize-box, .quote, .diff, .src-lines, .check-out, .viewer-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+textarea, input, select { max-width: 100%; }
+/* Phones draw no resize corner: phoneBox.ts sizes each text box to its text, up to 40% of the visible screen (the
+   owner, 2026-12-08: "on mobile the input textbox is not resize, I need to place it on the screen good enough to stay
+   on 1 screen with room for me to drag the page around the text box, use iphone 13 pro as default specs"). */
+@media (max-width: 560px) { textarea { resize: none; } }

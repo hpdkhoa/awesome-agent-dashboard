@@ -5,6 +5,7 @@ import { auth, google } from "./firebase";
 import { checkOwner } from "./owner";
 import { Dashboard } from "./Dashboard";
 import { Crash } from "./Crash";
+import { watchPhoneBoxes } from "./phoneBox";
 import "./styles.css";
 import "./ui.css";
 
@@ -12,6 +13,7 @@ type State = { kind: "loading" } | { kind: "out"; refused: boolean; error?: stri
 
 function App() {
   const [state, setState] = useState<State>({ kind: "loading" });
+  useEffect(() => watchPhoneBoxes(), []); // phones: every text box fits its text, up to a share of the screen
 
   useEffect(
     () =>
