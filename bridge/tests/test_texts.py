@@ -104,3 +104,40 @@ def test_thread_replies_come_whole_from_the_session_log(tmp_path):
         assert False
     except ValueError as e:
         assert "no such reply" in str(e)
+
+
+def test_a_run_lists_the_pictures_it_made_and_not_the_ones_it_only_read(tmp_path):
+    import os
+    import time
+
+    shots = tmp_path / "shots"
+    shots.mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    old, named, in_dir, rel, key = shots / "old.png", tmp_path / "named.png", shots / "closed.png", work / "rel.svg", shots / "id_rsa.png"
+    for f in (old, named, in_dir, rel, key):
+        f.write_bytes(b"x")
+    now = time.time()
+    os.utime(old, (now - 3600, now - 3600))  # read by the run, written an hour before it
+    out = tmp_path / "runs"
+    out.mkdir()
+    ev = [
+        {"type": "system", "subtype": "init", "cwd": str(work)},
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Bash", "input": {"command": f"python shot.py {shots.as_posix()} && echo ok"}},
+            {"type": "tool_use", "name": "Read", "input": {"file_path": str(old)}},
+            {"type": "tool_use", "name": "Write", "input": {"file_path": "./rel.svg", "content": "<svg/>"}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": [{"type": "text", "text": f"saved {named}."}]}]}},
+        {"type": "result", "result": "done, see missing.png"},
+    ]
+    (out / "run1.out").write_text("\n".join(json.dumps(e) for e in ev), encoding="utf-8")
+    t = Texts(None, out)
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 60))
+    got = t.answer({"pictures": "run1", "since": since})
+    assert sorted(p["name"] for p in got["pictures"]) == ["closed.png", "named.png", "rel.svg"] and got["of"] == 3
+    assert all(os.path.isabs(p["path"]) and p["size"] == 1 for p in got["pictures"])
+    try:
+        t.pictures("zzz")
+        assert False
+    except ValueError as e:
+        assert "no record" in str(e)

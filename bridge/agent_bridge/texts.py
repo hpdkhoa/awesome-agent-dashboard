@@ -12,7 +12,8 @@ streamed so far into the .out, with one line per tool it called, read from the P
 page asks every 2 s while the run is running; no Firestore write.
 
 The page asks POST /text on the file viewer (files.py) with {"session": id, "turn": n} (no turn: the last one),
-{"run": id}, or {"reply": {"session": id, "item": inbox item id, "k": n}} for the n-th (from 0) inbox_reply the session
+{"run": id}, or {"pictures": run id, "since": the run's start} for the pictures the run made (pictures_of), or
+{"reply": {"session": id, "item": inbox item id, "k": n}} for the n-th (from 0) inbox_reply the session
 made on that item, read from its inbox_reply tool call in the log (the owner's choice, 2026-11-08: "From the PC too").
 Secrets are replaced as everywhere else (redact), with no length cap.
 """
@@ -20,6 +21,10 @@ Secrets are replaced as everywhere else (redact), with no length cap.
 from __future__ import annotations
 
 import json
+import os
+import re
+import time
+from datetime import datetime
 from pathlib import Path
 
 from .redact import redact
@@ -62,6 +67,111 @@ def live_of(out: str) -> dict:
     text = "".join(parts).strip()
     return {"text": text[-LIVE_TAIL:], "chars": len(text), "cut": len(text) > LIVE_TAIL, "tools": tools,
             "started": started, "done": done}
+
+
+# The pictures a run made (the owner's words, 2026-12-08: "the picture taken is not show on the run item which is a
+# missing work for my dashboard, improve it"). Read from the run's own record on the PC, never stored: a picture file
+# the run named, or one in a folder the run named (a script often gets the folder and adds the names itself), that was
+# written while the run went. A picture the run only read is older than the run and is left out.
+PIC_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
+PIC_MAX = 40  # pictures one run item lists, the newest first
+PIC_DIRS = 30  # folders the run named that are looked into, each one level deep
+PIC_DIR_ENTRIES = 2000
+_PATH = re.compile(r"""(?:[A-Za-z]:[\\/]|/[A-Za-z]/|\.{0,2}/|[\w.\-]+[\\/])[^\s"'<>|*?`,;()\[\]{}=]*""")
+
+
+def _strings(v, out: list[str]) -> None:
+    if isinstance(v, str):
+        out.append(v)
+    elif isinstance(v, dict):
+        for x in v.values():
+            _strings(x, out)
+    elif isinstance(v, list):
+        for x in v:
+            _strings(x, out)
+
+
+def _named(out: str) -> tuple[list[str], str]:
+    """Every string of the run's own tool calls, their results and its final text (a subagent's too), and the folder
+    the run worked in."""
+    texts: list[str] = []
+    cwd = ""
+    for line in out.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        t = e.get("type")
+        if t == "system" and e.get("subtype") == "init":
+            cwd = cwd or str(e.get("cwd") or "")
+        elif t in ("assistant", "user"):
+            for b in (e.get("message") or {}).get("content") or []:
+                if isinstance(b, dict) and b.get("type") == "tool_use":
+                    _strings(b.get("input"), texts)
+                elif isinstance(b, dict) and b.get("type") in ("tool_result", "text"):
+                    _strings(b.get("content") if b.get("type") == "tool_result" else b.get("text"), texts)
+        elif t == "result":
+            _strings(e.get("result"), texts)
+    return texts, cwd
+
+
+def _full(token: str, cwd: str) -> str:
+    """A path as the run wrote it, as a full path of this PC: /k/tmp is K:/tmp (Git Bash), a relative one sits in cwd."""
+    p = token.rstrip(".:\\/")
+    m = re.match(r"^/([A-Za-z])/(.*)$", p)
+    if m and os.name == "nt":
+        p = f"{m.group(1).upper()}:/{m.group(2)}"
+    if not os.path.isabs(p):
+        if not cwd:
+            return ""
+        p = os.path.join(cwd, p)
+    return os.path.normpath(p)
+
+
+def pictures_of(out: str, since: float, until: float) -> list[dict]:
+    """The picture files a run made, the newest first: named by the run, or in a folder it named, and written between
+    since and until (seconds). Secret names never; at most PIC_MAX, with the count of the rest in the caller."""
+    from .files import secret
+
+    texts, cwd = _named(out)
+    seen: set[str] = set()
+    files: list[str] = []
+    dirs: list[str] = []
+    for text in texts:
+        for tok in _PATH.findall(text):
+            full = _full(tok, cwd)
+            key = os.path.normcase(full)
+            if not full or key in seen:
+                continue
+            seen.add(key)
+            if full.lower().endswith(PIC_EXTS):
+                files.append(full)
+            elif len(dirs) < PIC_DIRS and os.path.isdir(full):
+                dirs.append(full)
+    for d in dirs:
+        try:
+            with os.scandir(d) as it:
+                for i, e in enumerate(it):
+                    if i >= PIC_DIR_ENTRIES:
+                        break
+                    if e.name.lower().endswith(PIC_EXTS) and os.path.normcase(e.path) not in seen:
+                        seen.add(os.path.normcase(e.path))
+                        files.append(os.path.normpath(e.path))
+        except OSError:
+            continue
+    found = []
+    for f in files:
+        try:
+            st = os.stat(f)
+        except OSError:
+            continue
+        if not os.path.isfile(f) or secret(f) or not since <= st.st_mtime <= until:
+            continue
+        found.append({"path": f.replace(os.sep, "/"), "name": os.path.basename(f), "size": st.st_size,
+                      "at": datetime.fromtimestamp(st.st_mtime).astimezone().isoformat(timespec="seconds")})
+    return sorted(found, key=lambda x: x["at"], reverse=True)
 
 
 def _text_of(content) -> str:
@@ -157,6 +267,22 @@ class Texts:
         text = redact(str(r.get("result") or ""), NO_CAP)
         return {"text": text, "chars": len(text), "isError": bool(r.get("is_error"))}
 
+    def pictures(self, run_id: str, since: str = "") -> dict:
+        """The pictures the run made (pictures_of). since: the run's start as the page has it (ISO); without it, when
+        the run's record was made. The window ends 5 s after the record's last write: a run still going writes on."""
+        if not self.out_dir or not run_id or not run_id.isalnum():
+            raise ValueError("no record of this run on this PC")
+        path = self.out_dir / f"{run_id}.out"
+        if not path.is_file():
+            raise ValueError("no record of this run on this PC")
+        st = path.stat()
+        try:
+            start = datetime.fromisoformat(since.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            start = getattr(st, "st_birthtime", st.st_ctime)
+        every = pictures_of(path.read_text(encoding="utf-8", errors="replace"), start - 2, max(st.st_mtime, start) + 5)
+        return {"pictures": every[:PIC_MAX], "of": len(every)}
+
     def live(self, run_id: str) -> dict:
         if not self.out_dir or not run_id or not run_id.isalnum():
             raise ValueError("no record of this run on this PC")
@@ -185,6 +311,8 @@ class Texts:
         if body.get("session"):
             turn = body.get("turn")
             return self.session(str(body["session"]), int(turn) if isinstance(turn, (int, float)) else None)
+        if body.get("pictures"):
+            return self.pictures(str(body["pictures"]), str(body.get("since") or ""))
         if body.get("live"):
             return self.live(str(body["live"]))
         if "search" in body or "digest" in body:  # step i6: local search and the daily digest (localsearch.py)

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { bridgePostAny } from "./bridge";
 export { bridgePostEach, filesUrl } from "./bridge";
+import { Section } from "./Section";
 import { Md } from "./Markdown";
 import { dt, nf } from "./fmt";
 import { getSettings } from "./prefs";
@@ -137,6 +138,41 @@ export function LocalImg({ src, alt, cwd }: { src: string; alt?: string; cwd: st
   if (typeof t === "string") return <span className="muted small">[{alt || src}: {t}]</span>;
   if (!t) return <span ref={holder} className="muted small">[{alt || src}: {seen ? "loading" : "shows when in view"}]</span>;
   return <img className="md-img" src={t.url} alt={alt} onClick={() => openFile(src, cwd)} />;
+}
+
+// The pictures a run made, on its run item (the owner's words, 2026-12-08: "the picture taken is not show on the run
+// item which is a missing work for my dashboard, improve it"). The bridge reads them from the run's record on the PC
+// (texts.py pictures_of): the picture files the run named, or in a folder it named, written while it went. Asked when
+// the run item shows and every 15 s while the run goes; shown, never stored. No picture: no section.
+export type PcPicture = { path: string; name: string; size: number; at: string };
+export const PICTURES_EVERY_MS = 15000;
+export const pcPictures = (run: string, since: string) =>
+  bridgePostAny<{ pictures: PcPicture[]; of: number }>("/text", { pictures: run, since }).then((r) => r.answer);
+
+export function RunPictures({ run, since, cwd, live }: { run: string; since: string; cwd: string; live: boolean }) {
+  const [got, setGot] = useState<{ pictures: PcPicture[]; of: number } | string | null>(null);
+  useEffect(() => {
+    let on = true;
+    const ask = () => pcPictures(run, since).then((r) => on && setGot(r), (e) => on && setGot(String(e.message ?? e)));
+    ask();
+    const i = live ? setInterval(ask, PICTURES_EVERY_MS) : undefined;
+    return () => ((on = false), clearInterval(i));
+  }, [run, since, live]);
+  // a bridge started before this was built answers "ask for a session or a run": it lists pictures after a restart
+  if (typeof got === "string") return /ask for a session/.test(got) ? <p className="muted small" data-run-pictures="old-bridge">Pictures: the bridge lists them after its next restart.</p> : null;
+  if (!got || !Array.isArray(got.pictures) || got.pictures.length === 0) return null;
+  return (
+    <Section id="run.pictures" title="Pictures" extra={got.of > got.pictures.length ? `${got.pictures.length} newest of ${got.of}` : got.of}>
+      <div className="run-pics" data-run-pictures={got.pictures.length}>
+        {got.pictures.map((p) => (
+          <figure key={p.path} className="run-pic">
+            <LocalImg src={p.path} alt={p.name} cwd={cwd} />
+            <figcaption className="small muted" title={p.path}>{p.name} · {size(p.size)} · {dt(p.at)}</figcaption>
+          </figure>
+        ))}
+      </div>
+    </Section>
+  );
 }
 
 function Body({ t }: { t: Ticket }) {

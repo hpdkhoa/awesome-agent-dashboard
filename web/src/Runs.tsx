@@ -9,7 +9,7 @@ import { postTo, registry } from "./bridge";
 import { boxFor } from "./eachBox";
 import { num, usd } from "./Dashboard";
 import { Md } from "./Markdown";
-import { LiveText, PcText } from "./FileView";
+import { LiveText, PcText, RunPictures } from "./FileView";
 import { MoreMenu } from "./MoreMenu";
 import { Section } from "./Section";
 import IntentBox, { filledIntent, useIntent } from "./IntentBox";
@@ -599,6 +599,9 @@ export function RunList({ runs, title = "Runs from the dashboard", paged = false
             </Section>
           )}
           </div>
+          {r.action !== "search" && r.action !== "local" && r.status !== "waiting" && r.status !== "new" && (
+            <RunPictures run={r.id} since={r.startedAt ?? r.createdAt} cwd={r.cwd ?? r.folder ?? ""} live={r.status === "running"} />
+          )}
           {r.error && <p className="bad small">{r.error}</p>}
           {r.status === "running" && r.action !== "plan" && (
             <Section id="run.live" title="Live">

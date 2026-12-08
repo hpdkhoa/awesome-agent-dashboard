@@ -19,6 +19,7 @@ import { UsageCheck } from "./UsageCheck";
 import { summary } from "./bridgeHealth";
 import { HealthPanel, HealthPill, useBridges } from "./Health";
 import { MoreMenu } from "./MoreMenu";
+import { TabMenu } from "./TabMenu";
 import { pageAddress } from "./planName";
 
 // A tap on a push opens /?item=<inbox id>, /?run=<command id> or /?plan=<plan id> (bridge/agent_bridge/push.py).
@@ -255,44 +256,16 @@ export function Dashboard() {
             </button>
           ))}
         </div>
-        <div className="tabs">
-          <button className={tab === "inbox" ? "tab on" : "tab"} onClick={() => setTab("inbox")}>
-            Inbox {waiting > 0 && <span className="count">{waiting}</span>}
-          </button>
-          <button className={tab === "plans" ? "tab on" : "tab"} onClick={() => setTab("plans")}>
-            Plans
-          </button>
-          <button className={tab === "sessions" ? "tab on" : "tab"} onClick={() => setTab("sessions")}>
-            Sessions
-          </button>
-          <button className={tab === "runs" ? "tab on" : "tab"} onClick={() => setTab("runs")}>
-            Runs {(runs ?? []).some((r) => r.status === "running") && <span className="dot live inline" />}
-          </button>
-          <button className={tab === "records" ? "tab on" : "tab"} onClick={() => setTab("records")} title="Records with ids: decisions, attempts, lessons, rules, findings">
-            Records
-          </button>
-          <button className={tab === "office" ? "tab on" : "tab"} onClick={() => setTab("office")} title="The plan's sessions as a pixel art office: who works, who waits for you">
-            Office
-          </button>
-          {shownTab("money") && (
-          <button className={tab === "money" ? "tab on" : "tab"} onClick={() => setTab("money")}>
-            Money
-          </button>
-          )}
-          {shownTab("rates") && (
-          <button className={tab === "rates" ? "tab on" : "tab"} onClick={() => setTab("rates")}>
-            Rates
-          </button>
-          )}
-          {shownTab("storage") && (
-          <button className={tab === "storage" ? "tab on" : "tab"} onClick={() => setTab("storage")}>
-            Storage
-          </button>
-          )}
-          <button className={tab === "settings" ? "tab on" : "tab"} onClick={() => setTab("settings")} title="Font, size, theme and layout: this browser only">
-            Settings
-          </button>
-        </div>
+        <TabMenu tab={tab} onPick={setTab} tabs={[
+          { id: "inbox", label: "Inbox", badge: waiting > 0 && <span className="count">{waiting}</span> },
+          { id: "plans", label: "Plans" },
+          { id: "sessions", label: "Sessions" },
+          { id: "runs", label: "Runs", badge: (runs ?? []).some((r) => r.status === "running") && <span className="dot live inline" /> },
+          { id: "records", label: "Records", title: "Records with ids: decisions, attempts, lessons, rules, findings" },
+          { id: "office", label: "Office", title: "The plan's sessions as a pixel art office: who works, who waits for you" },
+          ...(["money", "rates", "storage"] as const).filter(shownTab).map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1) })),
+          { id: "settings", label: "Settings", title: "Font, size, theme and layout: this browser only" },
+        ]} />
         {tab === "settings" ? (
           <SettingsSide onResetLayout={resetLayout} />
         ) : tab === "storage" ? (

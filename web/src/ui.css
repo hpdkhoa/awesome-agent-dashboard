@@ -473,3 +473,23 @@ textarea, input, select { max-width: 100%; }
 .g-line { font-size: clamp(1rem, 2vw, 1.3rem); padding: 0.5rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .guest .of-bar select { width: auto; }
 .g-sample { border: 2px dashed #e0a33a; border-radius: 8px; padding: 0.375rem 0.625rem; color: #e0a33a; }
+
+/* The tab picker of the list panel: a hamburger button with the open tab's name; the tabs list opens under it
+   (TabMenu.tsx; the owner, 2026-12-08). It never sets the panel's width: the names cut with an ellipsis. */
+.tab-menu { border-bottom: 1px solid var(--line); }
+.tab-menu-btn { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-width: 0; border: none; border-radius: 0; padding: 0.625rem 0.75rem;
+  background: transparent; color: inherit; font-weight: 500; text-align: left; }
+.tab-menu-btn:hover:not(:disabled), .tab-menu-item:hover:not(:disabled) { filter: none; box-shadow: none; background: var(--card); }
+.tab-menu-icon { flex: none; font-size: 1.125rem; line-height: 1; }
+.tab-menu-now { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-menu-other { flex: none; white-space: nowrap; }
+.tab-menu-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.tab-menu-item { border: none; border-radius: 0; border-left: 2px solid transparent; padding: 0.5rem 0.75rem 0.5rem 2.25rem; background: transparent;
+  color: inherit; font-weight: 400; text-align: left; }
+.tab-menu-item.on { border-left-color: var(--accent); font-weight: 500; }
+
+/* The pictures a run made, on its run item (FileView.tsx RunPictures): a grid of small pictures, a press opens one. */
+.run-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.625rem; }
+.run-pic { margin: 0; min-width: 0; }
+.run-pic .md-img { display: block; width: 100%; max-height: 12rem; object-fit: contain; background: var(--bg); }
+.run-pic figcaption { overflow-wrap: anywhere; margin-top: 0.25rem; }
