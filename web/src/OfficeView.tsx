@@ -113,7 +113,9 @@ export function OfficeRoom({ p, turn }: { p: OfficePlan; turn?: Turn }) {
   const scenes = useMemo(() => scenesOf(p), [p]);
   // the scene picked, by its start time: the list is rebuilt when a record changes, the pick stays
   const [pick, setPick] = useState<number | null>(null);
-  const at = pick ?? (scenes[0]?.a ?? NOW);
+  // Now first (the owner's pick, 2026-12-08, question "Office tab: what does it open on?": "Now first"): the tab opens on
+  // the plan as it is, with the buttons; a replay is picked from the list
+  const at = pick ?? NOW;
   const sc = at === NOW ? null : scenes.find((s) => s.a === at) ?? null;
   const tl = useMemo(() => (sc ? timeline(p, sc) : null), [p, sc?.a, sc?.b]);
   const [speed, setSpeed] = useState(1);
@@ -341,12 +343,12 @@ export function OfficeRoom({ p, turn }: { p: OfficePlan; turn?: Turn }) {
     <div className="office" data-office data-scenes={scenes.length} data-active={S.agents.length} data-walkers={view.walkers} data-at={fmt(T)} data-end={String(atEnd)}>
       <Section id="office.room" title="Office" extra={`${S.agents.length} active`} main>
         <select value={at} onChange={(e) => setPick(+e.target.value)} aria-label="Scene">
+          <option value={NOW}>Now: the plan as it is</option>
           {scenes.map((c) => (
             <option key={c.a} value={c.a}>
               {(c.most >= 2 ? `Parallel, ${c.most} at once` : `Long run, ${dur(c.longest)}`)} · {fmt(c.a)} · spans {dur(c.b - c.a)}, {c.runs} runs
             </option>
           ))}
-          <option value={NOW}>Now: the plan as it is</option>
         </select>
         {scenes.length === 0 && <p className="muted small">This plan has no parallel work and no run of 20 minutes or more yet, so there is no scene to replay.</p>}
         <div className="of-hud">
