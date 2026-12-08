@@ -423,3 +423,15 @@ textarea, input, select { max-width: 100%; }
    owner, 2026-12-08: "on mobile the input textbox is not resize, I need to place it on the screen good enough to stay
    on 1 screen with room for me to drag the page around the text box, use iphone 13 pro as default specs"). */
 @media (max-width: 560px) { textarea { resize: none; } }
+/* The phone drag handle (the owner, 2026-12-08, review 333a612b: "I want drag handle"): a short bar at the bottom of
+   every text box; a finger on the box's bottom 44 px drags it taller or shorter (phoneBox.ts). !important: the bar is
+   on every text box, also those whose own rule sets the whole background and padding. */
+@media (max-width: 560px) {
+  /* the bar sits in a thick clear bottom border, so the text never runs under it */
+  textarea { border-bottom: 1.375rem solid transparent !important; box-shadow: 0 1px 0 var(--line);
+    background-image: linear-gradient(var(--muted), var(--muted)) !important; background-origin: border-box !important;
+    background-repeat: no-repeat !important; background-size: 2.75rem 0.3125rem !important; background-position: center bottom 0.5rem !important; }
+}
+/* Markdown code blocks wrap too (the owner, 2026-12-08, review 333a612b: "markdown wordwrap"): a long line breaks
+   inside the block and keeps its spaces; nothing scrolls sideways. Tables keep their own rule. */
+.md pre, .md pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
