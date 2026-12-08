@@ -4,15 +4,14 @@
 // it with the two levels. then B is an option to trigger on or off for which room."; "hide the why in the review board
 // items details popup when open it"). The model is field.ts, the drawing FieldCanvas.tsx.
 // What acts here: Ask (a fork answers, the run goes on), Send a message, Stop (two presses), the room lead switch,
-// Answer and Approve on Your turn, Publish for guests. Everything else only shows.
+// Answer and Approve on Your turn. Everything else only shows.
 import { useEffect, useMemo, useState } from "react";
 import { sendAsk, sendMessage, setLead, stopRun, useCommand, useFieldOrders, useInbox, useInboxSince, useLeads, useRoomOrders, useRuns, useRunsSince, useTracks, type InboxItem, type Plan, type Run } from "./data";
 import { FieldCanvas, colourOf, type CRoom, type Hit } from "./FieldCanvas";
 import { GuestView } from "./Guest";
 import { ACTS, TurnRow } from "./OfficeView";
-import { NO_PLAN, fieldOf, guestCopy, guestNumbers, type GuestCopy, type Order, type Room, type Worker } from "./field";
-import { guestError, publishGuest, readGuest, unpublishGuest } from "./guestStore";
-import { approved, dur, type OAsk, type OCmd, type OfficePlan } from "./office";
+import { GUEST_DAYS, NO_PLAN, fieldOf, guestCopy, guestNumbers, guestSince, windowPlans, type Order, type Room, type Worker } from "./field";
+import { dur, type OAsk } from "./office";
 import { Section } from "./Section";
 
 const hm = (iso: string) => { const d = new Date(iso); return Number.isNaN(+d) ? "" : d.toTimeString().slice(0, 8); };
@@ -119,54 +118,36 @@ function PaperCard({ item, plan, items, now, onOpen, given }: { item: InboxItem;
   );
 }
 
-// Publish for guests: a replay of the last days over every plan, in plain words (field.ts guestCopy)
-const WINDOWS: [string, number][] = [["Last 24 hours", 1], ["Last 3 days", 3], ["Last 7 days", 7]];
-export function windowPlans(plans: Plan[], runs: Run[], inbox: InboxItem[], now: number): OfficePlan[] {
-  const sec = (v?: string | null) => (v ? Date.parse(v) / 1000 : NaN);
-  // the sessions that work outside any plan are one more room, as on the field
-  const known = new Set(plans.map((p) => p.id)), of = (id?: string) => (id && known.has(id) ? id : "");
-  return [...plans, { id: "", title: "Other work" } as Plan].map((p) => {
-    const cmds: OCmd[] = runs.filter((c) => of(c.planId) === p.id && ["start", "message", "check", "step_check", "evidence", "continue", "auto_continue", "plan"].includes(c.action) && c.sessionId && Number.isFinite(sec(c.startedAt)) && (c.endedAt || now - sec(c.startedAt) < 6 * 3600))
-      .map((c) => ({ id: c.id, s: c.sessionId!.slice(0, 6), step: c.stepId, role: ["evidence", "step_check", "check"].includes(c.action) ? "check" as const : "work" as const,
-        a: sec(c.startedAt), b: c.endedAt ? sec(c.endedAt) : null, status: c.status, now: "", cost: 0 }));
-    const asks: OAsk[] = inbox.filter((x) => of(x.planId) === p.id && (x.kind === "result" || x.kind === "question"))
-      .map((x) => ({ id: x.id, kind: x.kind === "result" ? "result" as const : "question" as const, s: (x.sessionId ?? "").slice(0, 6), step: x.stepId || undefined,
-        a: sec(x.createdAt), b: x.answer?.at ? sec(x.answer.at) : null, title: "", ok: approved(x) }));
-    return { id: p.id, title: p.title, phase: "", steps: [], ev: [], cmds, asks, stale: 0 };
-  });
-}
+// The guest page's replay, picked here: the time it covers and whether rooms carry the real plan names (the owner,
+// 2026-12-08, question 4ed4e8a1: "guest page check for credential, if logged in then go for real guest page, if not then
+// use a stub as preview page"; plan names "Hidden by default"). Nothing is stored for guests: /guest, signed in, builds
+// this replay from the bridges as this box does; not signed in, it plays a sample.
 function GuestBox({ plans }: { plans: Plan[] }) {
-  const [days, setDays] = useState(1);
+  const [days, setDays] = useState(3);
   const [names, setNames] = useState(false);
-  const [note, setNote] = useState("");
-  const [live, setLive] = useState<GuestCopy | null | undefined>(undefined);
   const [show, setShow] = useState(false);
-  const since = useMemo(() => new Date(Math.floor(Date.now() / 3600_000) * 3600_000 - days * 86400_000).toISOString(), [days]);
+  const since = useMemo(() => guestSince(days), [days]);
   const runs = useRunsSince(since), inbox = useInboxSince(since);
-  useEffect(() => { readGuest().then(setLive, () => setLive(null)); }, []);
   const copy = useMemo(() => {
     if (!runs || !inbox) return null;
     const now = Date.now() / 1000, lo = Date.parse(since) / 1000, wp = windowPlans(plans, runs, inbox, now);
     return guestCopy(wp, lo, now, names, guestNumbers(wp, lo, now), new Date().toISOString());
   }, [plans, runs, inbox, names, since]);
-  const act = async (f: () => Promise<unknown>, ok: string) => { try { await f(); setNote(ok); setLive(await readGuest()); } catch (e) { setNote(guestError(e)); } };
+  const link = `/guest?days=${days}${names ? "&names=1" : ""}`;
   return (
-    <Section id="office.guest" title="Guest page" extra={live === undefined ? "" : live ? `published ${live.publishedAt.slice(0, 10)}` : "nothing published"} open={false}>
-      <p className="muted small">The guest page is <b>/guest</b>: no sign-in, view only, a replay in plain words. A guest sees only the copy you publish here: rooms, workers and what kind of thing each does. It holds no id, no file, step or tool name, no cost and no question or result text.</p>
+    <Section id="office.guest" title="Guest page" extra="/guest" open={false}>
+      <p className="muted small">The guest page is <b>/guest</b>: view only, a replay in plain words, with no id, no file, step or tool name, no cost and no question or result text. On a device where you are signed in it plays the real replay picked here, read from your bridges. On any other device it plays a sample that holds none of your work. Nothing is stored anywhere for guests.</p>
       <div className="of-acts">
-        {WINDOWS.map(([label, d]) => <button key={d} className={d === days ? "of-opt on" : "of-opt"} onClick={() => setDays(d)}>{label}</button>)}
+        {GUEST_DAYS.map((d) => <button key={d} className={d === days ? "of-opt on" : "of-opt"} onClick={() => setDays(d)}>{d === 1 ? "Last 24 hours" : `Last ${d} days`}</button>)}
         <label className="small"><input type="checkbox" checked={names} onChange={(e) => setNames(e.target.checked)} /> Show the real plan names (off: Project A, Project B)</label>
       </div>
       {!copy ? <p className="muted small">Reading the records</p> : (
-        <p className="small" data-guest-copy={copy.events.length}>This copy: {copy.rooms.length} room{copy.rooms.length === 1 ? "" : "s"} ({copy.rooms.map((r) => `${r.name}: ${r.workers}`).join(", ") || "none"}), {copy.events.length} events, {Math.round(copy.length / 60)} min of replay at 1x.</p>
+        <p className="small" data-guest-copy={copy.events.length}>This replay: {copy.rooms.length} room{copy.rooms.length === 1 ? "" : "s"} ({copy.rooms.map((r) => `${r.name}: ${r.workers}`).join(", ") || "none"}), {copy.events.length} events, {Math.round(copy.length / 60)} min at 1x.</p>
       )}
       <div className="of-acts">
-        <button disabled={!copy || copy.events.length === 0} onClick={() => setShow(!show)}>{show ? "Hide the preview" : "Preview what a guest sees"}</button>
-        <button className="primary" data-act="publish" disabled={!copy || copy.events.length === 0} onClick={() => copy && act(() => publishGuest(copy), "Published. Anyone with the /guest link sees this copy.")}>Publish this copy</button>
-        <button data-act="unpublish" disabled={!live} onClick={() => act(() => unpublishGuest(), "Unpublished. The guest page shows nothing.")}>Unpublish</button>
-        <a href="/guest" target="_blank" rel="noreferrer">Open /guest</a>
+        <button disabled={!copy || copy.events.length === 0} onClick={() => setShow(!show)}>{show ? "Hide the preview" : "Preview it here"}</button>
+        <a href={link} target="_blank" rel="noreferrer" data-guest-link={link}>Open {link}</a>
       </div>
-      {note && <p className="small" data-guest-note>{note}</p>}
       {show && copy && <div className="guest-preview"><GuestView copy={copy} /></div>}
     </Section>
   );

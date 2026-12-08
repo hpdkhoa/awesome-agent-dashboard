@@ -122,3 +122,34 @@ describe("field: the guest's copy", () => {
     expect(end.rooms[0].workers.every((w) => w.kind !== "in")).toBe(true);
   });
 });
+
+// The owner, 2026-12-08 (question 4ed4e8a1): "guest page check for credential, if logged in then go for real guest page,
+// if not then use a stub as preview page"; plan names "Hidden by default".
+import { GUEST_DAYS, guestDays, guestSince, sampleCopy, windowPlans } from "../web/src/field";
+describe("field: the guest page without a store", () => {
+  it("the sample is invented, the same every time, and plays with workers in every room", () => {
+    const a = sampleCopy(), b = sampleCopy();
+    expect(a).toEqual(b);
+    expect(a.from).toBe("sample");
+    expect(a.rooms.map((r) => r.name)).toEqual(["Project A", "Project B", "Project C"]);
+    const most = a.rooms.map(() => 0);
+    let top = 0;
+    for (let pp = 0; pp <= a.length; pp += 1) { const S = guestAt(a, pp); S.rooms.forEach((r, i) => (most[i] = Math.max(most[i], r.workers.length))); top = Math.max(top, S.rooms.reduce((n, r) => n + r.workers.length, 0)); }
+    expect(most.every((n) => n >= 2)).toBe(true);
+    expect(top).toBeGreaterThanOrEqual(4);
+    expect(guestAt(a, a.length).rooms.every((r) => r.workers.length === 0)).toBe(true);
+    expect(a.numbers.approved).toBeLessThanOrEqual(a.numbers.results);
+  });
+  it("the time is 1, 3 or 7 days, 3 when the link says anything else, and starts on the hour", () => {
+    expect([null, "1", "3", "7", "30", "x"].map(guestDays)).toEqual([3, 1, 3, 7, 3, 3]);
+    expect(GUEST_DAYS).toEqual([1, 3, 7]);
+    expect(guestSince(1, Date.parse("2026-12-08T10:41:07Z"))).toBe("2026-12-07T10:00:00.000Z");
+  });
+  it("the window's rooms are the plans plus one for work outside any plan; lead and ask runs are left out", () => {
+    const runs = [run("r1", "sess-aaaa", "pA", -600, { endedAt: iso(-100), status: "done" }), run("r2", "sess-bbbb", undefined, -500, { endedAt: iso(-50), status: "done" }),
+      run("r3", "sess-cccc", "gone", -400, { endedAt: iso(-40), status: "done" }), run("r4", "sess-dddd", "pA", -300, { endedAt: iso(-30), status: "done", action: "coordinator" })];
+    const wp = windowPlans(plans, runs, [], NOW);
+    expect(wp.map((p) => [p.title, p.cmds.length])).toEqual([["Alpha", 1], ["Beta", 0], ["Gamma", 0], ["Old", 0], ["Other work", 2]]);
+    expect(JSON.stringify(wp)).not.toContain("K:/w");
+  });
+});

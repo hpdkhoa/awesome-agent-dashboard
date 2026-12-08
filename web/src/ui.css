@@ -472,3 +472,4 @@ textarea, input, select { max-width: 100%; }
 .g-fold summary span { color: var(--muted); font-weight: 400; font-size: 0.85em; }
 .g-line { font-size: clamp(1rem, 2vw, 1.3rem); padding: 0.5rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .guest .of-bar select { width: auto; }
+.g-sample { border: 2px dashed #e0a33a; border-radius: 8px; padding: 0.375rem 0.625rem; color: #e0a33a; }

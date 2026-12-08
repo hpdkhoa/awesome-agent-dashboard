@@ -5,7 +5,7 @@
 // Pure functions: the records to the rooms, the rooms to their places, and the copy a guest may see. FieldCanvas.tsx
 // draws; OfficeField.tsx and Guest.tsx show.
 import type { InboxItem, Plan, Run } from "./data";
-import { STALE_HOURS, approved, type OfficePlan } from "./office";
+import { STALE_HOURS, approved, type OAsk, type OCmd, type OfficePlan } from "./office";
 
 // bridge track.py: what a going run does now, from its own tool calls
 export type TrackLine = { text: string; kind: string; at: string };
@@ -194,4 +194,52 @@ export function guestNumbers(plans: OfficePlan[], lo: number, hi: number): Guest
   }
   return { plans: rooms, results, approved: ok };
 }
-export { approved };
+
+// The guest page's time: the last 1, 3 or 7 days, from the hour (so the query does not change every second)
+export const GUEST_DAYS = [1, 3, 7];
+export const guestSince = (days: number, nowMs = Date.now()) => new Date(Math.floor(nowMs / 3600_000) * 3600_000 - days * 86400_000).toISOString();
+export const guestDays = (v: string | null) => (GUEST_DAYS.includes(Number(v)) ? Number(v) : 3);
+
+/** The records of a time window as the plans' rooms, for the guest copy: runs and inbox items only, no step and no title. */
+export function windowPlans(plans: Plan[], runs: Run[], inbox: InboxItem[], now: number): OfficePlan[] {
+  const sec = (v?: string | null) => (v ? Date.parse(v) / 1000 : NaN);
+  // the sessions that work outside any plan are one more room, as on the field
+  const known = new Set(plans.map((p) => p.id)), of = (id?: string) => (id && known.has(id) ? id : "");
+  return [...plans, { id: "", title: "Other work" } as Plan].map((p) => {
+    const cmds: OCmd[] = runs.filter((c) => of(c.planId) === p.id && ["start", "message", "check", "step_check", "evidence", "continue", "auto_continue", "plan"].includes(c.action) && c.sessionId && Number.isFinite(sec(c.startedAt)) && (c.endedAt || now - sec(c.startedAt) < 6 * 3600))
+      .map((c) => ({ id: c.id, s: c.sessionId!.slice(0, 6), step: c.stepId, role: ["evidence", "step_check", "check"].includes(c.action) ? "check" as const : "work" as const,
+        a: sec(c.startedAt), b: c.endedAt ? sec(c.endedAt) : null, status: c.status, now: "", cost: 0 }));
+    const asks: OAsk[] = inbox.filter((x) => of(x.planId) === p.id && (x.kind === "result" || x.kind === "question"))
+      .map((x) => ({ id: x.id, kind: x.kind === "result" ? "result" as const : "question" as const, s: (x.sessionId ?? "").slice(0, 6), step: x.stepId || undefined,
+        a: sec(x.createdAt), b: x.answer?.at ? sec(x.answer.at) : null, title: "", ok: approved(x) }));
+    return { id: p.id, title: p.title, phase: "", steps: [], ev: [], cmds, asks, stale: 0 };
+  });
+}
+
+/** The sample a visitor who is not signed in sees (the owner, 2026-12-08: "if not then use a stub as preview page"):
+ *  invented by this code, the same every time, none of the owner's work in it. */
+export function sampleCopy(): GuestCopy {
+  type Raw = { at: number; room: number; worker: number; kind: string };
+  const raw: Raw[] = [];
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  // three rooms; in each, workers come in one after another, build, are checked, hand in and are approved
+  [[0, 3, 0], [1, 2, 40], [2, 4, 90]].forEach(([room, workers, start]) => {
+    for (let w = 0; w < workers; w++) {
+      let t = start + w * 35 + rnd() * 20;
+      const add = (kind: string, gap: number) => { raw.push({ at: t, room, worker: w, kind }); t += gap * (0.7 + rnd() * 0.6); };
+      for (let round = 0; round < 2; round++) {
+        add(w === workers - 1 && workers > 2 ? "check" : "in", 60);
+        if (rnd() < 0.5) { add("ask", 25); add("answered", 30); }
+        add("result", 40);
+        add(rnd() < 0.75 ? "approved" : "back", 15);
+        add("out", 50);
+      }
+    }
+  });
+  raw.sort((a, b) => a.at - b.at);
+  let t = 0, last = raw[0].at;
+  const events = raw.map((e) => { t += Math.max(GAP_MIN, Math.min(GAP_MAX, (e.at - last) / 6)); last = e.at; return { t: Math.round(t * 10) / 10, room: e.room, worker: e.worker, kind: e.kind }; });
+  return { v: 1, publishedAt: "", from: "sample", to: "sample", names: false, rooms: [{ name: "Project A", workers: 3 }, { name: "Project B", workers: 2 }, { name: "Project C", workers: 4 }],
+    events, length: Math.round((t + 4) * 10) / 10, numbers: { plans: 3, results: raw.filter((e) => e.kind === "result").length, approved: raw.filter((e) => e.kind === "approved").length } };
+}
