@@ -25,6 +25,7 @@ import time
 import uuid
 
 from .endguard import is_step_run
+from . import orders
 from .inbox import now_iso
 from .needs import closure, direct, held_by, needs_of
 
@@ -70,6 +71,17 @@ def step_text(step: dict, harness: str = "", needs: list | None = None) -> str:
     title; an empty one is left out."""
     return (f"Work on step {step['id']}: {step['title']}.{_sentence('The step', step.get('does'))}"
             f"{_sentence('Its check', step.get('check'))}{needs_note(needs)} Report it with step_update.{harness}")
+
+
+LEAD_WAIT = 900  # seconds a room lead's pick is waited for
+
+
+def _age(iso) -> float:
+    from datetime import datetime, timezone
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(str(iso))).total_seconds()
+    except ValueError:
+        return 1e9
 
 
 class Chains:
@@ -127,6 +139,8 @@ class Chains:
     def _stop(self, ch: dict, why: str, state: str = "stopped") -> str:
         pid = ch["planId"]
         self.store.update(f"planChains/{pid}", {"state": state, "reason": why, "endedAt": now_iso(), "updatedAt": now_iso()})
+        orders.note(self.store, orders.ROOM, "chain", f"{self._name(ch)}: {'all steps done' if state == 'done' else 'stopped'}", why, plan=pid,
+                    step=str(ch.get("stepId") or ""), machine=self.machine)
         plan = self.store.get(f"plans/{pid}") or {}
         if self.push is not None:
             title = (f"{self._name(ch)} stopped" if state != "done" else
@@ -160,6 +174,38 @@ class Chains:
         if status == "done" and rep != "done":
             return "fail", f"step {step_id}: the run ended with no done report (state {rep or 'none'})", run_id
         return "ok", "", run_id
+
+    def _ask_lead(self, plan: dict, ready: list[dict]) -> str:
+        """The room lead's question: a coordinator record of kind "lead" and its run on the plan's machine."""
+        qid, cid, at = uuid.uuid4().hex[:20], uuid.uuid4().hex[:20], now_iso()
+        ids = ", ".join(st["id"] for st in ready)
+        self.store.put_many({
+            f"coordinator/{qid}": {
+                "id": qid, "kind": "lead", "route": "coordinator", "topic": "lead", "sessionId": plan.get("sessionId", ""),
+                "machine": plan.get("machine") or self.machine, "cwd": plan.get("cwd", ""), "planId": plan["id"], "stepId": "",
+                "title": f"Room lead: which step starts next ({ids})?", "text": "",
+                "options": [{"label": st["id"], "detail": " ".join(str(st.get("title") or "").split())[:200]} for st in ready],
+                "recommended": 0, "status": "open", "createdAt": at, "commandId": cid, "answer": None, "error": None},
+            f"commands/{cid}": {"id": cid, "action": "coordinator", "questionId": qid, "planId": plan["id"],
+                                "machine": plan.get("machine") or self.machine, "folder": plan.get("cwd", ""), "status": "new", "createdAt": at},
+        })
+        return qid
+
+    def lead_answer(self, qid: str) -> str | None:
+        """The room lead's run ended: its pick (or that it gave none) goes on the chain, and the chain goes on."""
+        q = self.store.get(f"coordinator/{qid}") or {}
+        if q.get("kind") != "lead":
+            return None
+        pid = str(q.get("planId") or "")
+        ch = self.store.get(f"planChains/{pid}") or {}
+        if ch.get("leadAsk") != qid or ch.get("state") != "on" or ch.get("machine") != self.machine:
+            return None
+        a = q.get("answer") or {}
+        if q.get("status") == "answered" and a.get("choice"):
+            self.store.update(f"planChains/{pid}", {"leadPick": a["choice"], "leadWhy": str(a.get("text") or "")[:300], "leadFail": None})
+        else:
+            self.store.update(f"planChains/{pid}", {"leadPick": None, "leadFail": str(q.get("error") or a.get("text") or "no pick")[:200]})
+        return self._one(self.store.get(f"planChains/{pid}") or ch)
 
     def _one(self, ch: dict) -> str | None:
         """Async steps (the owner's pick, 2026-11-16: "Marked steps run together, max N": "You tick which steps may run
@@ -202,6 +248,44 @@ class Chains:
         note = harness_note(v.get("harness"), self.store.get(f"planHarness/{pid}"))
         # the runs that hold a place: in Run selected a step whose run ended and only waits for its receipt holds none
         live = [s for s, r in running.items() if only is None or self._status(r) in (*GOING, "paused")]
+        # B, the room lead decides (the owner, 2026-12-08: "then B is an option to trigger on or off for which room";
+        # planPicks/<plan id>.lead). Only in Run all steps, only when nothing runs, only when two or more steps may
+        # start by the rules above: the plan's own session picks which of them starts (a coordinator run, coordinator.py
+        # kind "lead"). It picks among the steps the rules allow, never another; no answer or a wrong one: the rules'
+        # order, as with the switch off.
+        lead_pick, lead_why = "", ""
+        if only is None and picks.get("lead") and not live:
+            ready, in_order = [], False
+            for st in left:
+                sid = st["id"]
+                if sid in running or sid in fails or held_by(needs, sid, fails):
+                    continue
+                if needs[sid] is None:
+                    if not in_order:
+                        ready.append(st)
+                        in_order = True
+                elif all(states.get(x) == "done" for x in direct(needs, sid)):
+                    ready.append(st)
+            ids = [st["id"] for st in ready]
+            if len(ready) >= 2:
+                if ch.get("leadPick") in ids:
+                    lead_pick, lead_why = ch["leadPick"], str(ch.get("leadWhy") or "")
+                    left = [st for st in left if st["id"] == lead_pick] + [st for st in left if st["id"] != lead_pick]
+                elif ch.get("leadFail") or ch.get("leadPick"):
+                    lead_why = f"the room lead gave no usable pick ({ch.get('leadFail') or ch.get('leadPick')}): the rules' order"
+                else:
+                    q = self.store.get(f"coordinator/{ch.get('leadAsk')}") if ch.get("leadAsk") else None
+                    if q and q.get("status") in ("open", "running") and _age(q.get("createdAt")) < LEAD_WAIT:
+                        return None  # the room lead is thinking
+                    if q and q.get("status") in ("open", "running"):  # its run was lost (a restart): the rules' order
+                        self.store.update(f"planChains/{pid}", {"leadFail": "no answer in time", "leadPick": None})
+                        return self._one(self.store.get(f"planChains/{pid}") or ch)
+                    if plan.get("sessionId"):
+                        qid = self._ask_lead(plan, ready)
+                        self.store.update(f"planChains/{pid}", {"running": running, "fails": fails, "leadAsk": qid, "leadPick": None,
+                                                                "leadWhy": None, "leadFail": None, "updatedAt": now_iso()})
+                        return f"chain {pid}: asked the room lead which of {', '.join(ids)} starts ({qid})"
+                    lead_why = "the plan has no session to lead its room: the rules' order"
         sent = []
         for st in left:
             sid = st["id"]
@@ -242,17 +326,32 @@ class Chains:
                 "id": nid, "action": "message", "machine": plan.get("machine") or self.machine, "sessionId": plan.get("sessionId", ""),
                 "cwd": plan.get("cwd", ""), "prompt": text, "ownerText": text, "planId": pid, "stepId": sid,
                 "chain": True, "status": "new", "createdAt": now_iso(), **w, **({"side": True} if side else {})}})
+            beside = [s for s in live if s != sid]
+            why = (f"the room lead picked it: {lead_why}" if sid == lead_pick else
+                   f"it runs beside {', '.join(beside)}: ticked Together, at most {n} at once" if beside and only is None else
+                   f"ticked in Run selected, beside {', '.join(beside)}" if beside else
+                   "ticked in Run selected" if only is not None else
+                   f"the steps it needs are done: {', '.join(needs[sid])}" if needs[sid] else
+                   "it needs no earlier step" if needs[sid] is not None else "next in order")
+            if lead_why and sid != lead_pick and not beside:
+                why += f"; {lead_why}"
+            orders.note(self.store, orders.ROOM, "room lead" if sid == lead_pick else "chain", f"Started step {sid}", why, plan=pid, step=sid,
+                        session="" if side else plan.get("sessionId", ""), run=nid, machine=self.machine)
             running[sid] = nid
             live.append(sid)
             sent.append(f"{sid} as {nid}")
             if not side:
                 break  # an unticked or heavy step runs alone
         held = {st["id"]: held_by(needs, st["id"], fails) for st in left if st["id"] not in fails and st["id"] not in running}
+        for s, by in held.items():
+            if by and s not in (ch.get("held") or []):
+                orders.note(self.store, orders.ROOM, "chain", f"Holds step {s}", f"it needs {', '.join(by)}, which failed", plan=pid, step=s, machine=self.machine)
         first = next(iter(fails), None)
         last = list(running.items())[-1] if running else (first or ch.get("stepId"), ch.get("runId"))
         self.store.update(f"planChains/{pid}", {
             "running": running, "fails": fails, "failing": fails.get(first), "held": [s for s, by in held.items() if by],
-            "stepId": last[0], "runId": last[1], "left": len(left), "updatedAt": now_iso()})
+            "stepId": last[0], "runId": last[1], "left": len(left), "updatedAt": now_iso(),
+            **({"leadAsk": None, "leadPick": None, "leadWhy": None, "leadFail": None} if sent else {})})
         if running:
             return f"chain {pid}: step {', '.join(sent)} sent ({len(left)} left)" if sent else None
         # F4: the last receipts are waited for, and a receipt a waiting step needs (its settle calls back)

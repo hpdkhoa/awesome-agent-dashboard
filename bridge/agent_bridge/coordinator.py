@@ -21,6 +21,7 @@ import re
 import uuid
 
 from .inbox import now_iso
+from . import orders
 from .redact import redact
 
 OWNER_TOPICS = ("scope", "policy", "approval", "spend")
@@ -142,13 +143,26 @@ def post(inbox, title: str, text: str, options: list[dict] | None, recommended: 
             "machine": plan.get("machine") or inbox.machine, "folder": plan.get("cwd", ""), "status": "new",
             "createdAt": at},
     })
+    orders.note(inbox.store, orders.ROOM, "question routing", f"Took a worker's question for the room lead: {redact(title, 100)}",
+                "its route is coordinator: the plan's session answers, it never reaches the owner's inbox",
+                plan=plan["id"], step=step or "", session=inbox.session_id, machine=inbox.machine)
     return qid
 
 
 def prompt_for(plan: dict, q: dict) -> str:
     opts = "\n".join(f"- {o['label']}" + (f": {o['detail']}" if o.get("detail") else "")
-                     + (" (the asker recommends this)" if q.get("recommended") == k else "")
+                     + (" (the asker recommends this)" if q.get("recommended") == k and q.get("kind") != "lead" else "")
                      for k, o in enumerate(q.get("options") or []))
+    if q.get("kind") == "lead":  # chain.py, B: the room lead picks which ready step starts
+        return (
+            f"You are the room lead of the plan \"{plan.get('title', '')}\" ({plan.get('id', '')}): its own session. Run all "
+            "steps is on and the owner switched on \"the room lead decides\" for this plan. These steps may start now by the "
+            f"plan's rules (their needed steps are done); the first is the one the plain order would start:\n{opts}\n"
+            "Pick the one that should start next, from the plan, its rules and lessons and what the finished steps found. "
+            "You may read files; change nothing; start nothing yourself.\n"
+            'End your answer with one line of JSON only: {"choice": "one step id from the list, exactly", '
+            '"text": "why this one first, a few words"}'
+        )
     return (
         f"You are the coordinator of the plan \"{plan.get('title', '')}\" ({plan.get('id', '')}). A run on step "
         f"{q.get('stepId') or '(none)'} asks a question that is not the owner's to decide (not scope, policy, approval "
@@ -248,6 +262,10 @@ class Coordinator:
         if a and (a["choice"] or a["text"]):
             store.update(f"coordinator/{qid}", {"status": "answered", "updatedAt": now_iso(),
                                                 "answer": {**a, "by": "plan session", "runId": c["id"], "at": now_iso()}})
+            if q.get("kind") != "lead":  # the lead's own pick is written by the chain when it starts the step
+                orders.note(store, orders.ROOM, "room lead", f"Answered a worker's question: {q.get('title', '')[:100]}",
+                            (f"choice {a['choice']}; " if a["choice"] else "") + a["text"][:200], plan=q.get("planId", ""), step=q.get("stepId") or "",
+                            session=q.get("sessionId", ""), run=c["id"])
         else:
             store.update(f"coordinator/{qid}", {"status": "failed", "updatedAt": now_iso(),
                                                 "error": redact(error or f"The coordinator run {status} with no answer line.", 500)})

@@ -3,7 +3,7 @@ import { SelectAsk } from "./SelectAsk";
 import { QUOTE_EVENT, type QuoteAsk } from "./quote";
 import { DEFAULT_LAYOUT, clampWidth, gridColumns, loadLayout, saveLayout, type Layout } from "./layout";
 import { SettingsSide, SettingsView } from "./Settings";
-import { OfficeView } from "./OfficeView";
+import { OfficeTab } from "./OfficeTab";
 import { useSettings, type TabId } from "./prefs";
 import { signOut } from "firebase/auth";
 import { auth } from "./firebase";
@@ -384,7 +384,7 @@ export function Dashboard() {
             <ul className="list"><MoreRow pager={moreRuns} what="runs" /></ul>
           </>
         ) : tab === "office" ? (
-          plan ? <OfficeView key={plan.id} plan={plan} onOpenItem={openItem} /> : <p className="muted">{toShow === "reading" || !plans ? "Loading" : "No plans yet."}</p>
+          <OfficeTab plans={plans ?? []} plan={plan ?? undefined} onOpenItem={openItem} onPickPlan={setPickedPlan} />
         ) : tab === "plans" ? (
           plan ? (
             <>

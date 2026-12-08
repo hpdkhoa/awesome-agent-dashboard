@@ -27,6 +27,7 @@ from datetime import date
 from pathlib import Path
 
 from . import copies as cp
+from . import orders
 from . import results
 from .aggregate import work_type_of
 from .inbox import PART_LIMITS, PHASES, PLAN_FORMAT, clean_parts, parts_markdown, now_iso, report_text
@@ -237,6 +238,8 @@ class Forks:
                     docs[f"{cp.FOLDERS}/{new}"] = {"id": new, "planId": new, "machine": self.machine, "folders": cp.text_lines(pf["folders"]),
                                                    "skip": str(pf.get("skip") or ""), "live": cp.text_lines(pf.get("live")), "updatedAt": at}
                 self.store.put_many(docs)
+                orders.note(self.store, orders.FIELD, "owner", f"Opened a new plan as a fork of {pid}", f"the owner's Fork on {r['stepId']} run {r.get('run')}, with its own goal",
+                            plan=new, machine=self.machine)
             except Exception as e:
                 self._drop(rec)
                 raise e if isinstance(e, ForkError) else ForkError(str(e)) from e

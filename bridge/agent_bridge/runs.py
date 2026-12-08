@@ -85,6 +85,8 @@ from .coordinator import Coordinator
 from .jobs import Jobs
 from .rounds import Rounds
 from .stuck import Watchdog
+from .askrun import Asks
+from . import orders
 from .evidence import Evidence
 from .glance import Glance
 from .boardformat import board_gaps, update_block
@@ -560,6 +562,7 @@ class Runs:
         self.glance = Glance(self)  # s5 glance test scoring (plan 44fc4979)
         # F7: a coordinator question is answered by a fork of the plan's session (coordinator.py)
         self.coordinator = Coordinator(self)
+        self.asks = Asks(self)  # askrun.py: the Office card's "Ask: what are you doing?", answered by a fork
         # F9: detached long jobs (jobs.py): the bridge reads their folders and keeps jobs/<id> for the Runs tab
         self.jobs = Jobs(store, machine)
         self.jobs.push = push  # F9 extra: one phone alert when a job ends
@@ -791,6 +794,7 @@ class Runs:
                     else self.glance.start(c) if action == "glance"
                     else self.rounds.command(c) if action == "round"
                     else self.coordinator.start(c) if action == "coordinator"
+                    else self.asks.start(c) if action == "ask_run"
                     else self._copies_answer(c) if action == "copies_answer"
                     else self._move(c) if action == "move"
                     else self._put(c) if action == "put"
@@ -866,6 +870,10 @@ class Runs:
         if stage:
             fields["stage"] = stage
         self.store.update(f"commands/{cid}", fields)
+        c = self.store.get(f"commands/{cid}") or {}
+        orders.note(self.store, orders.FIELD, "usage limit", "Paused a run" + (f" of step {c['stepId']}" if c.get("stepId") else ""),
+                    (stage or "the usage limit cut it") + (f"; it goes on by itself at {fields['pausedUntil']}" if at else "; no reset time was read"),
+                    plan=c.get("planId", ""), step=c.get("stepId") or "", session=c.get("sessionId", ""), run=cid, machine=self.machine)
 
     def retry_lost_server(self, cid: str, error: str) -> str | None:
         """Sends a run that failed because the inbox server was missing again, once: the new command's id, or None
@@ -2329,6 +2337,9 @@ class Runs:
             c = self.store.get(f"commands/{cid}") or {}
             if c.get("action") == "coordinator":  # F7: never reaches the owner; the asker hears why
                 self.coordinator.finished(c, "paused", "", "Paused by the usage limit.")
+                self.chains.lead_answer(str(c.get("questionId") or ""))  # a room lead's pick: none, the rules' order
+            elif c.get("action") == "ask_run":
+                self.asks.finished(c, "paused", "", "Paused by the usage limit.")
             elif self.push is not None:
                 self.push.notify(f"Run paused until {c.get('pausedUntil', 'the reset')}",
                                  "Continue on the page" + (", or it continues by itself at the reset." if c.get("autoContinue") else "."),
@@ -2392,7 +2403,7 @@ class Runs:
             self._answer_back(c, {"status": "answered", "lastTryAt": now_iso(),
                                   "error": fields.get("error") or f"The message run {fields['status']}."})
         # F7: a coordinator run never reaches the owner (no push); its answer goes back to the asking run
-        if self.push is not None and fields["status"] in ("done", "failed") and c.get("action") != "coordinator":
+        if self.push is not None and fields["status"] in ("done", "failed") and c.get("action") not in ("coordinator", "ask_run"):
             first = (fields.get("error") or str(r.get("result") or "")).strip().split("\n")
             body = next((line for line in first if line.strip(" -")), "")[:160]
             what = "message" if c.get("action") == "message" else "run"
@@ -2423,7 +2434,11 @@ class Runs:
         if c.get("action") == "coordinator":
             self.coordinator.finished(c, fields["status"], str(r.get("result") or ""),
                                       "Stopped on the page." if stopped else fields.get("error") or "")
+        if c.get("action") == "ask_run":
+            self.asks.finished(c, fields["status"], str(r.get("result") or ""), "Stopped on the page." if stopped else fields.get("error") or "")
         after = self.chains.after(c) if c.get("chain") else None
+        if c.get("action") == "coordinator":
+            after = self.chains.lead_answer(str(c.get("questionId") or "")) or after
         if c.get("forkOf"):
             try:
                 joined = self._join_back(c)

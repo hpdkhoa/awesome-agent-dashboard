@@ -19,6 +19,7 @@ from __future__ import annotations
 import uuid
 
 from . import results
+from . import orders
 from .inbox import now_iso
 
 COLL = "planMoves"
@@ -168,13 +169,19 @@ def act(store, c: dict, machine: str, cwd: str = "") -> str:
         move = {"id": uuid.uuid4().hex[:20], "planId": pid, "kind": kind, "resultId": rid, "stepId": r["stepId"], "run": r.get("run"),
                 "next": r["stepId"], "shown": {}, "cleared": [], "backward": False, "runId": cmd["id"], "at": now_iso(), "by": "owner"}
         store.put_many({f"{COLL}/{move['id']}": move, f"commands/{cmd['id']}": {**cmd, "moveId": move["id"]}})
+        orders.note(store, orders.ROOM, "owner", f"Runs step {r['stepId']} again", f"the owner's move Again on run {r.get('run')} of that step",
+                    plan=pid, step=r["stepId"], run=cmd["id"])
         return f"{r['stepId']} run {r.get('run')}: run again as {cmd['id']}"
     move = choose(store, pid, rid, kind, nxt if kind == "continue" else "")
     if kind == "back":
+        orders.note(store, orders.ROOM, "owner", f"Went back to step {r['stepId']} run {r.get('run')}",
+                    "the owner's move Back; waiting for a new run: " + (", ".join(move["cleared"]) or "none"), plan=pid, step=r["stepId"])
         return f"went back to {r['stepId']} run {r.get('run')}; waiting for a run: {', '.join(move['cleared']) or 'none'}"
     start = results.started_from(store, pid, nxt)
     box = str(c.get("box") or "")
     cmd = run_command(store, pid, nxt, start, r, machine, move, kind, box, cwd)
     store.put_many({f"commands/{cmd['id']}": cmd})
     store.update(f"{COLL}/{move['id']}", {"runId": cmd["id"]})
+    orders.note(store, orders.ROOM, "owner", f"Started step {nxt} from the result of {r['stepId']} run {r.get('run')}",
+                "the owner's move Continue chose that result" + (f"; box {box}" if box else ""), plan=pid, step=nxt, run=cmd["id"])
     return f"continue from {r['stepId']} run {r.get('run')}: {nxt} as {cmd['id']}" + (f" on {box}" if box else "")

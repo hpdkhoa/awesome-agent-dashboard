@@ -1,0 +1,197 @@
+// The Office field (the owner, 2026-12-08, review 9474945f): "each plan is a small room inside the big field, and the
+// small room expand when more agent work in it, the orchestrator will have sub level inside each room"; "Now first";
+// fast track "yes"; "Pick the orders log (A) and build it with the two levels"; guests: "another sub url which no need
+// to login ... So guest is a view only with the replay".
+// Pure functions: the records to the rooms, the rooms to their places, and the copy a guest may see. FieldCanvas.tsx
+// draws; OfficeField.tsx and Guest.tsx show.
+import type { InboxItem, Plan, Run } from "./data";
+import { STALE_HOURS, approved, type OfficePlan } from "./office";
+
+// bridge track.py: what a going run does now, from its own tool calls
+export type TrackLine = { text: string; kind: string; at: string };
+export type Track = { id: string; planId: string; stepId: string; sessionId: string; machine: string; n: number; files: number; text: string; kind: string; at: string; last: TrackLine[] };
+// bridge orders.py: one line per decision
+export type Order = { id: string; at: string; level: "room" | "field"; who: string; what: string; why: string; planId: string; stepId: string; sessionId: string; runId: string; machine: string };
+
+export const NO_PLAN = ""; // the room of the sessions that work outside any plan
+export type Worker = {
+  key: string; runId: string; sessionId: string; s: string; machine: string; cwd: string; planId: string; step: string;
+  st: "working" | "needs"; head: string; next: string; headAt: string; line: string; kind: string; since: number;
+  n: number; files: number; last: TrackLine[]; asks: number;
+};
+export type Room = { planId: string; title: string; phase: string; lead: boolean; workers: Worker[]; asks: InboxItem[]; review: InboxItem[] };
+export type Field = { rooms: Room[]; quiet: number; asks: InboxItem[]; review: InboxItem[]; workers: number };
+
+const WORK = new Set(["start", "message", "check", "step_check", "evidence", "continue", "auto_continue", "plan"]);
+const short = (id: string | undefined) => (id ?? "").slice(0, 6);
+const sec = (v: unknown) => (typeof v === "string" && v ? Date.parse(v) / 1000 : NaN);
+
+/** The field now. A room exists while a session works on its plan, or one of its questions waits for the owner; a plan
+ *  with neither has no room (the owner's earlier rule: "which active will show up on the screen"). */
+export function fieldOf(plans: Plan[], runs: Run[], inbox: InboxItem[], tracks: Track[], leads: Record<string, boolean>, nowSec: number): Field {
+  const byPlan = new Map(plans.map((p) => [p.id, p]));
+  const track = new Map(tracks.map((t) => [t.id, t]));
+  const rooms = new Map<string, Room>();
+  const room = (pid: string) => {
+    const id = byPlan.has(pid) ? pid : NO_PLAN, p = byPlan.get(id);
+    let r = rooms.get(id);
+    if (!r) rooms.set(id, (r = { planId: id, title: p ? p.title : "No plan", phase: p?.phase ?? "", lead: !!leads[id], workers: [], asks: [], review: [] }));
+    return r;
+  };
+  const bySession = new Map<string, Worker>();
+  for (const c of [...runs].sort((a, b) => sec(a.startedAt) - sec(b.startedAt))) {
+    const a = sec(c.startedAt);
+    if (!c.sessionId || !WORK.has(c.action) || !(c.status === "running" || c.status === "stopping") || !Number.isFinite(a) || nowSec - a > STALE_HOURS * 3600) continue;
+    const t = track.get(c.id), r = room(c.planId ?? "");
+    const w: Worker = {
+      key: c.sessionId, runId: c.id, sessionId: c.sessionId, s: short(c.sessionId), machine: c.machine, cwd: c.cwd ?? c.folder ?? "", planId: r.planId,
+      step: c.stepId || c.answerStep || "", st: "working", head: c.headline?.now ?? "", next: c.headline?.next ?? "", headAt: c.headline?.at ?? "",
+      line: t?.text || c.headline?.now || "Works", kind: t?.kind ?? "other", since: a, n: t?.n ?? 0, files: t?.files ?? 0, last: t?.last ?? [], asks: 0,
+    };
+    const old = bySession.get(c.sessionId); // one avatar per session: its newest run
+    if (old) { const from = rooms.get(old.planId)!; from.workers = from.workers.filter((x) => x !== old); }
+    bySession.set(c.sessionId, w);
+    r.workers.push(w);
+  }
+  const asks: InboxItem[] = [], review: InboxItem[] = [];
+  for (const x of inbox) {
+    if (x.status !== "open" || (x as { withdrawn?: unknown }).withdrawn) continue;
+    if (x.kind === "result") { review.push(x); if (x.planId && rooms.has(x.planId)) rooms.get(x.planId)!.review.push(x); continue; }
+    if (x.kind !== "question") continue;
+    asks.push(x);
+    if (!x.planId && !bySession.has(x.sessionId)) continue; // a question outside any plan, from a session not at work: Your turn only
+    const r = room(x.planId ?? "");
+    r.asks.push(x);
+    let w = bySession.get(x.sessionId);
+    if (!w) {
+      w = { key: x.sessionId, runId: "", sessionId: x.sessionId, s: short(x.sessionId), machine: x.machine, cwd: x.cwd, planId: r.planId, step: x.stepId ?? "",
+        st: "needs", head: "", next: "", headAt: "", line: x.title, kind: "ask", since: sec(x.createdAt), n: 0, files: 0, last: [], asks: 0 };
+      bySession.set(x.sessionId, w);
+      r.workers.push(w);
+    }
+    w.st = "needs"; w.asks++; w.line = x.title; w.kind = "ask";
+  }
+  const out = [...rooms.values()].filter((r) => r.workers.length > 0)
+    .sort((a, b) => Number(a.planId === NO_PLAN) - Number(b.planId === NO_PLAN) || a.title.localeCompare(b.title) || a.planId.localeCompare(b.planId));
+  for (const r of out) r.workers.sort((a, b) => a.since - b.since || a.key.localeCompare(b.key));
+  const open = plans.filter((p) => p.status === "open").length;
+  return { rooms: out, quiet: Math.max(0, open - out.filter((r) => r.planId !== NO_PLAN).length), asks, review, workers: out.reduce((n, r) => n + r.workers.length, 0) };
+}
+
+// The rooms' places. A room is as wide as its workers need, up to PER desks a row, then a new row; rooms fill the
+// field left to right and wrap (the owner: "the small room expand when more agent work in it").
+export const CELLW = 76, CELLH = 66, PAD = 8, WALL = 50, PER = 3, ROOM_HEAD = 32, GAP = 8;
+export type Rect = { x: number; y: number; w: number; h: number; cols: number; rows: number };
+export const roomSize = (workers: number) => {
+  const n = Math.max(1, workers), cols = Math.min(n, PER), rows = Math.ceil(n / PER);
+  return { w: cols * CELLW + 8, h: ROOM_HEAD + rows * CELLH, cols, rows };
+};
+/** counts: workers per room, in order; widths: each room's width now (it eases to its size), else its size. */
+export function layoutRooms(counts: number[], fieldCols: number, widths?: number[]): { W: number; H: number; rects: Rect[] } {
+  const W = PAD * 2 + fieldCols * CELLW, rects: Rect[] = [];
+  let x = PAD, y = WALL + 12, line = 0;
+  counts.forEach((n, i) => {
+    const s = roomSize(n), w = widths?.[i] ?? s.w;
+    if (x + w > W - PAD + 0.5 && x > PAD) { x = PAD; y += line + GAP + 2; line = 0; }
+    rects.push({ x, y, w, h: s.h, cols: s.cols, rows: s.rows });
+    x += w + GAP; line = Math.max(line, s.h);
+  });
+  return { W, H: Math.max(WALL + 90, y + line + GAP), rects };
+}
+/** Where desk j of a room stands (its top left), and the middle its worker sits at. */
+export const deskAt = (r: Rect, j: number) => {
+  const left = r.x + 4 + (j % PER) * CELLW, cx = left + CELLW / 2 + 6, y = r.y + 44 + Math.floor(j / PER) * CELLH;
+  return { x: cx - 20, y, cx };
+};
+
+// Plain words for a guest: what a kind of action is, with no name of a file, a step or a tool.
+export const PLAIN: Record<string, string> = {
+  read: "studies the existing work", write: "writes a new part", run: "works with its tools", search: "looks for the right place",
+  ask: "asks the owner to decide", result: "hands in finished work for approval", head: "reports its progress", step: "reports a finished step",
+  kb: "checks past decisions, so nothing is done twice", helper: "calls in a helper", other: "uses a tool",
+  in: "comes in and takes a desk", out: "finishes and leaves", check: "checks another worker's work", approved: "gets its work approved by the owner",
+  back: "gets its work sent back by the owner", answered: "gets the owner's answer", done: "finishes a step", failed: "hits a failed step and tries again",
+};
+
+// The guest's copy (Guest.tsx): one replay, made only when the owner presses Publish. It holds no id, no file or step
+// name, no cost, no question or result text; a room's name is the plan's title only when the owner ticks it.
+export type GuestEvent = { t: number; room: number; worker: number; kind: string };
+export type GuestCopy = {
+  v: 1; publishedAt: string; from: string; to: string; names: boolean;
+  rooms: { name: string; workers: number }[]; events: GuestEvent[]; length: number;
+  numbers: { plans: number; results: number; approved: number };
+};
+export const GUEST_MAX_EVENTS = 400;
+const GAP_MIN = 2.5, GAP_MAX = 6; // play seconds between two events
+
+/** The replay of the time lo..hi over every plan given, for a guest. names: rooms carry the plans' titles. */
+export function guestCopy(plans: OfficePlan[], lo: number, hi: number, names: boolean, numbers: GuestCopy["numbers"], publishedAt: string): GuestCopy {
+  type Raw = { at: number; room: number; who: string; kind: string };
+  const raw: Raw[] = [], rooms: { name: string; ids: string[] }[] = [];
+  for (const p of plans) {
+    const mine: Raw[] = [], k = rooms.length;
+    const add = (at: number | null, who: string, kind: string) => { if (at !== null && at >= lo && at <= hi) mine.push({ at, room: k, who, kind }); };
+    for (const c of p.cmds) {
+      if (c.b !== null && c.b - c.a < 30) continue;
+      if (c.a <= hi && (c.b ?? hi) >= lo) add(Math.max(c.a, lo), c.s, c.role === "check" ? "check" : "in");
+      if (c.b !== null) add(c.b, c.s, "out");
+    }
+    for (const x of p.asks) {
+      add(x.a, x.s, x.kind === "result" ? "result" : "ask");
+      if (x.b !== null) add(x.b, x.s, x.kind === "result" ? (x.ok ? "approved" : "back") : "answered");
+    }
+    if (!mine.length) continue;
+    rooms.push({ name: names ? p.title : "", ids: [] });
+    raw.push(...mine);
+  }
+  raw.sort((a, b) => a.at - b.at || a.room - b.room);
+  const cut = raw.slice(-GUEST_MAX_EVENTS), events: GuestEvent[] = []; // over the limit: the latest ones
+  let t = 0, last = cut.length ? cut[0].at : lo;
+  for (const e of cut) {
+    t += Math.max(GAP_MIN, Math.min(GAP_MAX, (e.at - last) / 120)); last = e.at;
+    const ids = rooms[e.room].ids;
+    let w = ids.indexOf(e.who);
+    if (w < 0) w = ids.push(e.who) - 1;
+    events.push({ t: Math.round(t * 10) / 10, room: e.room, worker: w, kind: e.kind });
+  }
+  const iso = (s: number) => new Date(s * 1000).toISOString().slice(0, 10);
+  return { v: 1, publishedAt, from: iso(lo), to: iso(hi), names, numbers,
+    rooms: rooms.map((r, i) => ({ name: r.name || "Project " + String.fromCharCode(65 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : ""), workers: r.ids.length })),
+    events, length: Math.round((t + 4) * 10) / 10 };
+}
+
+/** Who is in each room of a guest replay at play second pp, and what each does: from the copy alone. */
+export function guestAt(copy: GuestCopy, pp: number): { rooms: { name: string; workers: { n: number; kind: string }[] }[]; story: GuestEvent[]; waiting: number } {
+  const here: Map<number, string>[] = copy.rooms.map(() => new Map()), atWork: Set<number>[] = copy.rooms.map(() => new Set());
+  let waiting = 0;
+  const story: GuestEvent[] = [];
+  for (const e of copy.events) {
+    if (e.t > pp) break;
+    story.push(e);
+    const closes = e.kind === "approved" || e.kind === "back" || e.kind === "answered";
+    if (e.kind === "in" || e.kind === "check") atWork[e.room].add(e.worker);
+    if (e.kind === "out") atWork[e.room].delete(e.worker);
+    // a worker leaves when its run ends; one that only waited for the owner leaves when the owner has answered
+    if (e.kind === "out" || (closes && !atWork[e.room].has(e.worker))) here[e.room].delete(e.worker);
+    else here[e.room].set(e.worker, e.kind);
+    if (e.kind === "result" || e.kind === "ask") waiting++;
+    if (e.kind === "approved" || e.kind === "back" || e.kind === "answered") waiting = Math.max(0, waiting - 1);
+  }
+  return { rooms: copy.rooms.map((r, i) => ({ name: r.name, workers: [...here[i]].sort((a, b) => a[0] - b[0]).map(([n, kind]) => ({ n, kind })) })), story, waiting };
+}
+
+/** The numbers a guest sees: the results handed in and approved inside the replayed time, over the plans given. */
+export function guestNumbers(plans: OfficePlan[], lo: number, hi: number): GuestCopy["numbers"] {
+  let results = 0, ok = 0, rooms = 0;
+  for (const p of plans) {
+    let any = p.cmds.some((c) => c.a <= hi && (c.b ?? hi) >= lo);
+    for (const x of p.asks) {
+      if (x.kind !== "result" || x.a < lo || x.a > hi) continue;
+      any = true; results++;
+      if (x.ok && x.b !== null && x.b <= hi) ok++;
+    }
+    if (any) rooms++;
+  }
+  return { plans: rooms, results, approved: ok };
+}
+export { approved };

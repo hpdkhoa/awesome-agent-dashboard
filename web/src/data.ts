@@ -2,6 +2,7 @@ import { needsNote, type OwnNeeds } from "./needs";
 import type { Phase } from "./phases";
 import { checkHash, itemHash, type HarnessItem, type HarnessTicks } from "./harness";
 import type { Ledger, LedgerOp } from "./ledger";
+import type { Order, Track } from "./field";
 import type { Base, Format, Kind } from "./planCheck";
 import type { Intent } from "./IntentBox";
 import type { MissedKind } from "./Missed";
@@ -276,7 +277,7 @@ export type Run = {
   target?: string;
   cwd?: string;
   status: "new" | "waiting" | "running" | "stopping" | "done" | "stopped" | "failed" | "lost" | "cancelled" | "paused";
-  action: "start" | "stop" | "job_clear" | "job_stop" | "message" | "check" | "plan" | "approve_generated" | "continue" | "auto_continue" | "add_root" | "search" | "local" | "phase";
+  action: "start" | "stop" | "ask_run" | "coordinator" | "job_clear" | "job_stop" | "message" | "check" | "plan" | "approve_generated" | "continue" | "auto_continue" | "add_root" | "search" | "local" | "phase";
   // plan 1c08f4c2 s3/s4 local run (bridge localrun.py): this machine's Ollama; tokens, never dollars (s5: "$0")
   files?: string[]; promptTokens?: number | null; outputTokens?: number | null; tokensPerSec?: number | null; loadMs?: number | null;
   numCtx?: number | null; stoppedOnRepeat?: boolean; context?: { name: string; chars: number; sent: number; chunks: string | null }[];
@@ -816,7 +817,30 @@ export const sendLedger = async (plan: Pick<Plan, "id" | "machine">, op: LedgerO
 // optional (needs.ts optionalOf): the owner's tick; true makes the step optional, false keeps it required.
 export type StepPick = RunWith & { runner?: "claude"; together?: boolean; heavy?: boolean; needs?: OwnNeeds; optional?: boolean };
 // autoTick (C, the owner's pick 2026-11-25: "for c default is off"): the bridge ticks the check a session proposes.
-export type PlanPicks = { planId: string; steps: Record<string, StepPick>; maxTogether?: number; autoTick?: boolean };
+export type PlanPicks = { planId: string; steps: Record<string, StepPick>; maxTogether?: number; autoTick?: boolean; lead?: boolean };
+// B, the room lead decides (the owner, 2026-12-08: "then B is an option to trigger on or off for which room"; bridge
+// chain.py): with it on, Run all steps asks the plan's own session which ready step starts
+export const setLead = (planId: string, on: boolean) =>
+  setDoc(doc(db, "planPicks", planId), { planId, lead: on, updatedAt: new Date().toISOString() }, { merge: true });
+export function useLeads(): Record<string, boolean> {
+  const rows = useCollection<PlanPicks>("planPicks@lead", where("lead", "==", true));
+  return useMemo(() => Object.fromEntries((rows ?? []).map((r) => [r.planId, true])), [rows]);
+}
+// The Office field (field.ts): each going run's fast track (bridge track.py) and the orders log (bridge orders.py)
+export const useTracks = () => useCollection<Track>("runTracks");
+export const useRoomOrders = (planId: string | undefined) =>
+  useCollection<Order>(`orders@room:${planId ?? "-"}`, where("planId", "==", planId ?? "-"), orderBy("at", "desc"), limit(40));
+export const useFieldOrders = () => useCollection<Order>("orders@field", where("level", "==", "field"), orderBy("at", "desc"), limit(40));
+// "Ask: what are you doing?" (bridge askrun.py): a fork of the session answers on the command row; the run is not touched
+export const sendAsk = async (w: { machine: string; sessionId: string; cwd: string; planId: string; step: string; runId: string }, question: string) => {
+  const id = newId();
+  await setDoc(doc(db, "commands", id), { id, action: "ask_run", machine: w.machine, sessionId: w.sessionId, cwd: w.cwd, question,
+    planId: w.planId, stepId: w.step, runId: w.runId, status: "new", createdAt: new Date().toISOString() });
+  return id;
+};
+// The records of a time window over every plan, for the guest copy (field.ts guestCopy)
+export const useRunsSince = (iso: string) => useCollection<Run>(`commands@since:${iso}`, where("startedAt", ">=", iso));
+export const useInboxSince = (iso: string) => useCollection<InboxItem>(`inbox@since:${iso}`, where("createdAt", ">=", iso));
 export const setAutoTick = (planId: string, on: boolean) =>
   setDoc(doc(db, "planPicks", planId), { planId, autoTick: on, updatedAt: new Date().toISOString() }, { merge: true });
 export const setMaxTogether = (planId: string, n: number) =>
@@ -925,7 +949,7 @@ export function usePlanCommands(planId: string): StepCommand[] | null {
 }
 export const usePlanMoves = (planId?: string) => usePlanRows<PlanMove>("planMoves", planId, (a, b) => b.at.localeCompare(a.at));
 export const usePlanPuts = (planId?: string) => usePlanRows<PlanPut>("planPuts", planId, (a, b) => b.at.localeCompare(a.at));
-export type ActCommand = { status: string; error?: string; said?: string; stage?: string; newPlanId?: string };
+export type ActCommand = { status: string; error?: string; said?: string; stage?: string; newPlanId?: string; answer?: { text: string; at: string; error?: string }; costUsd?: number };
 export function useCommand(id: string): ActCommand | null {
   const [c, setC] = useState<{ id: string; c: ActCommand | null }>({ id: "", c: null });
   useEffect(() => {

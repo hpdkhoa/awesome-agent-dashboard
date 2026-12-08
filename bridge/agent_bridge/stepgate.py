@@ -27,6 +27,7 @@ import re
 import uuid
 
 from .inbox import now_iso
+from . import orders
 from .redact import redact
 
 TICK, CHECKED, AGAIN, NOT_DONE = "Tick and run the check", "I checked it", "Check the pictures again", "Not done"
@@ -86,6 +87,7 @@ def ask(store, plan: dict, sid: str, kind: str, detail: str, machine: str, push=
         "planId": pid, "stepId": sid, "round": int(plan.get("current", 0)), "route": "owner", "topic": "approval",
         "stepGate": {"kind": kind, "at": now_iso()}, **({"resultId": rid} if rid else {}),
     }})
+    orders.note(store, orders.ROOM, "step gate", f"Holds step {sid} as checking and asks the owner", WHY[kind], plan=pid, step=sid)
     if push is not None:
         push.notify(f"Step {sid} waits for you", WHY[kind][:160], f"/?item={iid}", iid)
     return iid

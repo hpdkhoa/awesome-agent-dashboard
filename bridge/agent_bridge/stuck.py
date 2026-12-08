@@ -17,9 +17,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .redact import redact
+from . import orders
+from .track import EVERY as track_every, Track
 
 DEFAULT_MINUTES = 5
 EVERY = 20
+TRACK_EVERY = track_every
 
 
 def _iso(t: float) -> str:
@@ -50,6 +53,8 @@ class Calls:
         self.path, self.pos, self.rest = path, 0, b""
         self.open: dict[str, dict] = {}  # tool_use id -> {tool, input, since}
         self.closed: dict[str, float] = {}  # tool_use id -> when its result was read
+        self.track = Track()  # track.py: each new call is one line of the run's fast track
+        self.seen: set[str] = set()
 
     def read(self, now: float) -> None:
         try:
@@ -72,6 +77,9 @@ class Calls:
             for b in msg.get("content") or [] if isinstance(msg.get("content"), list) else []:
                 if not isinstance(b, dict):
                     continue
+                if b.get("type") == "tool_use" and b.get("id") and b["id"] not in self.seen:
+                    self.seen.add(b["id"])
+                    self.track.add(str(b.get("name") or ""), b.get("input"), now)
                 if b.get("type") == "tool_use" and b.get("id") and b["id"] not in self.closed:
                     self.open.setdefault(b["id"], {"tool": str(b.get("name") or "?"),
                                                    "input": _input_text(str(b.get("name")), b.get("input")), "since": now})
@@ -85,10 +93,39 @@ class Watchdog:
         self.runs, self.clock = runs, clock
         self.calls: dict[str, Calls] = {}
         self.flagged: dict[str, str] = {}  # cid -> tool_use id on the row now
+        self.tracked: set[str] = set()  # cid with a runTracks row
         self.last = 0.0
+        self.last_track = 0.0
+
+    def track(self, now: float) -> None:
+        """track.py: every track.EVERY seconds each going run's new tool calls are read and its runTracks row written,
+        only when a call was added. A run gone from the bridge loses its row."""
+        r = self.runs
+        self.last_track = now
+        for cid in list(r.procs):
+            out = r.out_dir / f"{cid}.out"
+            if not out.is_file():
+                continue
+            calls = self.calls.setdefault(cid, Calls(out))
+            calls.read(now)
+            if calls.track.dirty:
+                calls.track.dirty = False
+                r.store.put_many({f"runTracks/{cid}": calls.track.row(cid, r.store.get(f"commands/{cid}") or {})})
+                self.tracked.add(cid)
+        for cid in [c for c in self.tracked if c not in r.procs]:
+            self.tracked.discard(cid)
+            try:
+                r.store.delete(f"runTracks/{cid}")
+            except Exception:  # noqa: BLE001: a row left behind is only an old line
+                pass
 
     def scan(self, force: bool = False) -> list[str]:
         now = self.clock()
+        if force or now - self.last_track >= TRACK_EVERY:
+            try:
+                self.track(now)
+            except Exception:  # noqa: BLE001: the fast track never stops the stuck watch
+                pass
         if not force and now - self.last < EVERY:
             return []
         self.last = now
@@ -133,6 +170,9 @@ class Watchdog:
                     pushed = r.push.notify(title, body, "/?tab=runs", tag=f"stuck-{cid}")
                 row["pushed"] = pushed
                 self.flagged[cid] = tid
+                c = r.store.get(f"commands/{cid}") or {}
+                orders.note(r.store, orders.FIELD, "stuck watch", f"Flagged a stuck call: {x['tool']}", f"it runs over {n:g} minutes ({mins} now)",
+                            plan=c.get("planId", ""), step=c.get("stepId", ""), session=c.get("sessionId", ""), run=cid)
                 log.append(f"{cid}: stuck call {x['tool']} {mins} min ({x['input'][:60]}), pushed to {pushed}")
             else:
                 row["pushed"] = (r.store.get(f"commands/{cid}") or {}).get("stuckCall", {}).get("pushed", 0)

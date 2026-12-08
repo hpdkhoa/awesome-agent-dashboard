@@ -28,21 +28,21 @@ const fmt = (t: number) => {
 const hash = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; };
 
 /** The tab's main view for one plan: reads that plan's versions, steps, runs and inbox items, only while it is open. */
-export function OfficeView({ plan, onOpenItem }: { plan: Plan; onOpenItem?: (id: string) => void }) {
+export function OfficeView({ plan, onOpenItem, replay }: { plan: Plan; onOpenItem?: (id: string) => void; replay?: boolean }) {
   const versions = usePlanVersions(plan.id), steps = usePlanSteps(plan.id), runs = usePlanRuns(plan.id), inbox = usePlanInbox(plan.id);
   const ready = !!versions && !!steps && isRead(runs) && isRead(inbox);
   const p = useMemo(() => (ready ? buildPlan(plan, versions!, steps!, runs, inbox, Date.now() / 1000) : null), [ready, plan, versions, steps, runs, inbox]);
   if (!p) return <p className="muted">Loading</p>;
-  return <OfficeRoom p={p} turn={{ items: inbox, plan, onOpen: onOpenItem, acts: ACTS }} />;
+  return <OfficeRoom p={p} turn={{ items: inbox, plan, onOpen: onOpenItem, acts: ACTS }} replay={replay} />;
 }
 
 // What the buttons of Your turn do, and what they need. The tab passes the real writes; a check passes its own.
 export type TurnActs = { answer: (q: InboxItem, batch: InboxItem[], choice: string) => Promise<unknown>; approve: (r: InboxItem) => Promise<unknown> };
-export type Turn = { items: InboxItem[]; plan: Plan; onOpen?: (id: string) => void; acts: TurnActs };
-const ACTS: TurnActs = { answer: (q, batch, choice) => saveDraft(q, batch, choice, ""), approve: (r) => answerItem(r.id, "Approve", "") };
+export type Turn = { items: InboxItem[]; plan?: Plan; onOpen?: (id: string) => void; acts: TurnActs };
+export const ACTS: TurnActs = { answer: (q, batch, choice) => saveDraft(q, batch, choice, ""), approve: (r) => answerItem(r.id, "Approve", "") };
 
 /** One line of Your turn on Now, with its buttons. A pick is sent only by its own Send press; Approve takes two presses. */
-function TurnRow({ x, T, turn }: { x: OAsk; T: number; turn: Turn }) {
+export function TurnRow({ x, T, turn }: { x: OAsk; T: number; turn: Turn }) {
   const item = turn.items.find((i) => i.id === x.id);
   const [pick, setPick] = useState("");
   const [armed, setArmed] = useState(false);
@@ -109,13 +109,14 @@ type View = { T: number; S: OfficeState; pp: number; playing: boolean; walkers: 
 // what the frame loop reads; the component keeps it current
 type Live = { p: OfficePlan; sc: Scene | null; tl: Timeline | null; speed: number; playing: boolean; pp: number; selected: string | null; snap: boolean };
 
-export function OfficeRoom({ p, turn }: { p: OfficePlan; turn?: Turn }) {
+export function OfficeRoom({ p, turn, replay }: { p: OfficePlan; turn?: Turn; replay?: boolean }) {
   const scenes = useMemo(() => scenesOf(p), [p]);
   // the scene picked, by its start time: the list is rebuilt when a record changes, the pick stays
   const [pick, setPick] = useState<number | null>(null);
   // Now first (the owner's pick, 2026-12-08, question "Office tab: what does it open on?": "Now first"): the tab opens on
   // the plan as it is, with the buttons; a replay is picked from the list
-  const at = pick ?? NOW;
+  // (inside the tab's Replays, OfficeTab.tsx, the first scene comes up: Now is the field there)
+  const at = pick ?? (replay ? scenes[0]?.a ?? NOW : NOW);
   const sc = at === NOW ? null : scenes.find((s) => s.a === at) ?? null;
   const tl = useMemo(() => (sc ? timeline(p, sc) : null), [p, sc?.a, sc?.b]);
   const [speed, setSpeed] = useState(1);

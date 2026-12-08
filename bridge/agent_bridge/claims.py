@@ -40,6 +40,7 @@ import time
 from datetime import datetime
 
 from .inbox import now_iso
+from . import orders
 
 LOCAL = "boxClaims"
 EXPIRE_SECONDS = 2 * 900  # two missed registry heartbeats (registry.KEEPALIVE_SECONDS = 900)
@@ -106,12 +107,18 @@ class Claims:
             if held and not self.ours(str(held.get("machine") or "")):
                 age = self.dead(held["machine"])
                 if age is None:
+                    if kind == "step":
+                        orders.note(self.local, orders.FIELD, "claims", f"Refused the run of step {step_id} on this box",
+                                    f"box {held.get('machine')} already holds this run", plan=plan_id, step=step_id, session=session_id, run=run_id, machine=self.machine)
                     return False, held
                 mine["tookOver"] = {"machine": held["machine"], "sessionId": held.get("sessionId", ""),
                                     "silentMinutes": round(age / 60)}
             # this box's own claim (or it was released between the two calls): take it again, refreshed
             self.fs.put_many({f"claims/{key}": mine})
         self.local.put_many({f"{LOCAL}/{key}": mine})
+        if kind == "step" and mine.get("tookOver"):
+            orders.note(self.local, orders.FIELD, "claims", f"Took the run of step {step_id} over from box {mine['tookOver']['machine']}",
+                        f"that box was silent for {mine['tookOver']['silentMinutes']} minutes", plan=plan_id, step=step_id, session=session_id, run=run_id, machine=self.machine)
         return True, mine
 
     def release(self, key: str) -> bool:
