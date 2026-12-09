@@ -43,7 +43,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import results
+from . import orders, results
 from .inbox import now_iso
 from .redact import redact
 
@@ -550,6 +550,12 @@ class Copies:
             if len(starts) > 1:
                 from . import joins
                 rec["merge"] = [joins.join(self, rec, x, skip) for x in starts[1:]]
+                for x, m in zip(starts[1:], rec["merge"]):  # one room order per join (orders.py)
+                    orders.note(self.store, orders.ROOM, "join",
+                                f"Joined {starts[0].get('stepId')} run {starts[0].get('run')} with {x.get('stepId')} run {x.get('run')} for step {sid}",
+                                f"the run starts from both results: {len(m['taken'])} files taken, {len(m['merged'])} merged line by line, "
+                                f"{len(m['clashes'])} with clashes left for the run to settle, {len(m['beside'])} kept beside",
+                                plan=pid, step=sid, session=c.get("sessionId") or "", run=c["id"], machine=self.machine)
             self._manifest(rec, skip)
             rec = {**rec, "state": "ready", "seconds": round(time.time() - t0, 2), "error": None}
         except Exception as e:

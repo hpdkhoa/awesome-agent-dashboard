@@ -42,7 +42,7 @@ from datetime import datetime, timedelta, timezone
 
 from .aggregate import work_type_of
 from .boardrules import check_board
-from . import ledger, pendingfiles
+from . import ledger, orders, pendingfiles
 from .redact import mask, redact
 from .restate import clean_restate
 from .filelinks import refuse_dead_links
@@ -1532,6 +1532,10 @@ class Inbox:
             "answer": None,
             **extra,
         }})
+        if kind == "question":  # the field lead's level: this question is the owner's to decide (orders.py)
+            orders.note(self.store, orders.FIELD, "question routing", f"Sent a question to the owner's inbox: {redact(title, 100)}",
+                        f"its route is owner (topic {extra['topic']}): only the owner decides it",
+                        plan=extra.get("planId", ""), step=extra.get("stepId") or "", session=self.session_id, machine=self.machine)
         if self.pending_dir is not None and kind != "result":  # a result's file: result() below, with its report
             # the whole item as a file in the project folder (the owner, 2026-12-07: "mỗi đề xuất hay điều cần được
             # duyệt thì phải có 1 thư mục với file riêng biệt"); a file that cannot be written never stops the ask

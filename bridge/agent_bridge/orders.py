@@ -8,11 +8,12 @@ stuck.py, the usage pause in runs.py). Each writes one line here when it decides
 
 orders/<id>: {id, at, level, who, what, why, planId, stepId, sessionId, runId, machine}
   level "room":  decided inside one plan (the room lead's level): which step starts, what is held, a worker's question
-                 the plan's session answers, the owner's move carried out, a step held for its check.
+                 the plan's session answers, the owner's move carried out, a step held for its check, two results joined
+                 for a run that starts from both.
   level "field": decided over the plans (the field lead's level): which box holds a run, a pause before the usage
                  limit, a stuck call, a question sent to the owner's inbox, a plan opened by a fork.
   who: the part that decided ("chain", "room lead", "coordinator", "step gate", "owner", "claims", "usage limit",
-       "stuck watch", "question routing").
+       "stuck watch", "question routing", "join").
 
 A line that cannot be written is dropped: the log never stops a decision.
 """

@@ -20,6 +20,17 @@ def lines(store, **want):
 
 # ---- the orders log
 
+def test_a_question_sent_to_the_owners_inbox_is_a_field_order_and_a_result_is_not():
+    from test_inbox import make
+    store = FakeStore()
+    ib = make(store)
+    ib.post("question", "Which way?", "Pick one", [{"label": "A", "differs": "d"}, {"label": "B", "differs": "d"}], 0)
+    ib.post("suggestion", "Idea", "do X")
+    o, = store.where("orders", "who", "question routing")
+    assert (o["level"], o["what"], o["sessionId"], o["machine"]) == ("field", "Sent a question to the owner's inbox: Which way?", "s1", "PC")
+    assert "only the owner decides" in o["why"]
+
+
 def test_an_order_holds_who_what_why_and_its_level_and_a_broken_store_never_raises():
     store = FakeStore()
     oid = orders.note(store, orders.ROOM, "chain", "Started step S1", "next in order", plan="p1", step="S1", run="r1")

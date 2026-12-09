@@ -509,6 +509,8 @@ def test_two_results_are_joined_line_by_line_as_git_does(two):
     assert m["clashes"] == [] and m["beside"] == [] and len(m["merged"]) == 1
     n = w.runs.copies.note(rec(w, "d1", "S4"))
     assert "do like git merge and do test after merged" in n and "report of b1" in n and "report of c1" in n and "inbox_ask" in n
+    o, = [x for x in w.store.where("orders", "stepId", "S4") if x["who"] == "join"]  # the join says what it did and why
+    assert o["level"] == "room" and o["what"] == "Joined S2 run 1 with S3 run 1 for step S4" and "1 merged line by line" in o["why"] and "0 with clashes" in o["why"]
 
 
 def test_a_clash_is_marked_by_git_and_the_run_is_told_to_settle_it_or_ask(two):
