@@ -136,15 +136,26 @@ class Status:
 
     def providers(self, local: dict) -> dict:
         """s15 (plan c5cb9485; the owner, 2026-12-01: "box -> provider (local, claude or cloud) -> model -> effort"): what
-        hayaku's SEND may pick on this box, each with the reason when it is off. Cloud is a placeholder for any provider
-        ("Placeholder."): a server elsewhere, none can be added yet."""
+        a run may pick on this box, each with the reason when it is off. Each provider carries its own model list, so the
+        page and hayaku hold no copy (the owner, 2026-12-09: "A: each bridge publishes its list", note "make sure if no
+        Claude CLI then no Cloud option enabled, and vLLM or Ollama or local model will be listed here also"): Claude's
+        models only when this box has the Claude CLI; LOCAL lists this box's Ollama and vLLM models, each with its server
+        ("vLLM in the list": "A: list it"). Cloud is a placeholder for a server elsewhere, none can be added yet."""
         from .localrun import on_this_box, server_url
+        from .runs import EFFORTS, MODELS
+        from .vllmrun import vllm_url
 
-        why = ("" if local.get("models") and on_this_box(server_url(self.runs.env_path)) else
-               local.get("error") or ("no model on this box" if not local.get("models") else "OLLAMA_URL is not on this box"))
-        return {"local": {"ok": not why, "why": why},
-                "claude": {"ok": bool(self.runs.claude), "why": "" if self.runs.claude else "no Claude CLI on this box"},
-                "cloud": {"ok": False, "why": "no provider added on this box"}}
+        env = self.runs.env_path
+        ollama = [{**m, "server": "ollama"} for m in local.get("models") or []] if on_this_box(server_url(env)) else []
+        vllm_here = on_this_box(vllm_url(env)) if vllm_url(env) else False
+        vllm = [{**m, "server": "vllm", "efforts": []} for m in (local.get("vllm") or {}).get("models") or []] if vllm_here else []
+        models = ollama + vllm
+        why = "" if models else (local.get("error") or ("no model on this box" if not local.get("models") else "OLLAMA_URL is not on this box"))
+        has_claude = bool(self.runs.claude)
+        return {"local": {"ok": not why, "why": why, "models": models},
+                "claude": {"ok": has_claude, "why": "" if has_claude else "no Claude CLI on this box",
+                           "models": [{"name": m, "efforts": list(EFFORTS)} for m in MODELS] if has_claude else []},
+                "cloud": {"ok": False, "why": "no provider added on this box", "models": []}}
 
     def publish_state(self) -> dict:
         """p11: what goes into machines/<this machine>: this bridge's own state, plus the account's counts (commands

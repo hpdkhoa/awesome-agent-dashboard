@@ -737,13 +737,16 @@ class Runs:
         return "auto" if self.prefs().get("permissionMode") == "auto" else "manual"
 
     def run_with(self, c: dict) -> tuple[str, str]:
-        """(model, effort) for a run, always exact: the run's own choice, else the owner's setting in meta/runs, else
-        claude-opus-5-5 and medium (the owner's picks, 2026-11-10: "Setting plus a choice on each message"; "I want exact
-        option"). A name that is not one of MODELS, or an effort not in EFFORTS, falls to the next in that order."""
+        """(model, effort) for a run, always exact: the run's own choice, else this box's own setting (meta/runs
+        boxes.<machine>.claude; the owner, 2026-12-09, "Run setting: one or per bridge": "A: per bridge"), else the
+        older one setting for all (meta/runs model, effort), else claude-opus-5-5 and medium (the owner's picks,
+        2026-11-10: "Setting plus a choice on each message"; "I want exact option"). A name that is not one of MODELS, or
+        an effort not in EFFORTS, falls to the next in that order."""
         prefs = self.prefs()
+        mine = ((prefs.get("boxes") or {}).get(self.machine) or {}).get("claude") or {}
         exact = lambda m: ALIASES.get(str(m or ""), str(m or ""))
-        model = next((m for m in (exact(c.get("model")), exact(prefs.get("model"))) if m in MODELS), DEFAULT_MODEL)
-        effort = next((e for e in (c.get("effort"), prefs.get("effort")) if e in EFFORTS), DEFAULT_EFFORT)
+        model = next((m for m in (exact(c.get("model")), exact(mine.get("model")), exact(prefs.get("model"))) if m in MODELS), DEFAULT_MODEL)
+        effort = next((e for e in (c.get("effort"), mine.get("effort"), prefs.get("effort")) if e in EFFORTS), DEFAULT_EFFORT)
         return model, effort
 
     def step(self, todo: list[dict] | None = None) -> list[str]:

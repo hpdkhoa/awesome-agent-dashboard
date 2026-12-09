@@ -57,6 +57,10 @@ fi
 BRIDGE=$(cd "$(dirname "$0")" && pwd)
 PYTHON=$(command -v python3)
 [ ! -x "$BRIDGE/.venv/bin/python" ] || PYTHON="$BRIDGE/.venv/bin/python"   # setup-box.sh step 2 made it
+# a user service starts with a bare PATH: no ~/.local/bin, where Claude Code installs itself, so the bridge found no
+# Claude CLI (the owner, 2026-12-09, st1). The service keeps this shell's PATH, ~/.local/bin and the CLI's folder.
+CLAUDE_DIR=$(dirname "$(command -v claude 2>/dev/null || echo /nonexistent/claude)")
+SVC_PATH="$HOME/.local/bin:$CLAUDE_DIR:$PATH"
 mkdir -p "$(dirname "$UNIT")"
 cat > "$UNIT" <<UNITEOF
 [Unit]
@@ -65,6 +69,7 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=$BRIDGE
+Environment=PATH=$SVC_PATH
 ExecStart=$PYTHON -m agent_bridge watch
 Restart=always
 RestartSec=60

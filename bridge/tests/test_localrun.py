@@ -7,7 +7,7 @@ import urllib.error
 import pytest
 
 from agent_bridge import localrun
-from agent_bridge.runs import Runs, parse_result
+from agent_bridge.runs import EFFORTS, MODELS, Runs, parse_result
 from agent_bridge.status import Status
 from agent_bridge.texts import live_of
 from test_inbox import FakeStore
@@ -319,11 +319,44 @@ def test_the_machine_record_says_each_provider_and_why_it_is_off(setup):
     store, runs, root, fake, tmp = setup
     st = Status(store, "PC", [], runs).own_state()
     assert st["localModels"]["models"][0]["efforts"] == [] and "digest" not in st["localModels"]["models"][0]
-    assert st["providers"] == {"local": {"ok": True, "why": ""}, "claude": {"ok": False, "why": "no Claude CLI on this box"},
-                               "cloud": {"ok": False, "why": "no provider added on this box"}}
+    prov = st["providers"]
+    assert [m["name"] for m in prov["local"]["models"]] == ["qwen3:4b-instruct"] and prov["local"]["models"][0]["server"] == "ollama"
+    assert {k: (v["ok"], v["why"], v["models"]) for k, v in prov.items() if k != "local"} == {
+        "claude": (False, "no Claude CLI on this box", []), "cloud": (False, "no provider added on this box", [])}
+    # the owner, 2026-12-09: "A: each bridge publishes its list"; "if no Claude CLI then no Cloud option enabled"
     runs.claude = "claude"
-    assert Status(store, "PC", [], runs).own_state()["providers"]["claude"] == {"ok": True, "why": ""}
+    c = Status(store, "PC", [], runs).own_state()["providers"]["claude"]
+    assert c["ok"] and c["why"] == "" and [m["name"] for m in c["models"]] == list(MODELS)
+    assert all(m["efforts"] == list(EFFORTS) for m in c["models"])
     (tmp / ".env").write_text("OLLAMA_URL=http://10.0.0.9:11434")
     assert Status(store, "PC", [], runs).own_state()["providers"]["local"]["why"] == "OLLAMA_URL is not on this box"
     fake.up, runs.local_models.at = False, -1e9
-    assert Status(store, "PC", [], runs).own_state()["providers"]["local"] == {"ok": False, "why": "no Ollama answered"}
+    assert Status(store, "PC", [], runs).own_state()["providers"]["local"] == {"ok": False, "why": "no Ollama answered", "models": []}
+
+
+def test_vllm_models_are_listed_under_local_with_their_server(setup, monkeypatch):
+    """The owner, 2026-12-09, "vLLM in the list": "A: list it"."""
+    import agent_bridge.vllmrun as vr
+
+    store, runs, root, fake, tmp = setup
+    monkeypatch.setattr(vr, "list_vllm", lambda url, opener=None, timeout=3: [{"name": "Qwen/Qwen3-8B", "contextLength": 8192}])
+    (tmp / ".env").write_text("VLLM_URL=http://127.0.0.1:8000")
+    runs.local_models.at = -1e9
+    local = Status(store, "PC", [], runs).own_state()["providers"]["local"]
+    assert local["ok"] and [(m["name"], m["server"]) for m in local["models"]] == [("qwen3:4b-instruct", "ollama"), ("Qwen/Qwen3-8B", "vllm")]
+    assert local["models"][1]["efforts"] == []
+    (tmp / ".env").write_text("VLLM_URL=http://10.0.0.9:8000")  # a server elsewhere is not this box's LOCAL
+    runs.local_models.at = -1e9
+    assert [m["server"] for m in Status(store, "PC", [], runs).own_state()["providers"]["local"]["models"]] == ["ollama"]
+
+
+def test_run_with_takes_this_boxs_own_setting_first(setup):
+    """The owner, 2026-12-09, "Run setting: one or per bridge": "A: per bridge"."""
+    store, runs, root, fake, tmp = setup
+    store.put_many({"meta/runs": {"model": "claude-opus-5-5", "effort": "high",
+                                  "boxes": {runs.machine: {"provider": "claude", "claude": {"model": "claude-fable-5-2", "effort": "low"}},
+                                            "other": {"claude": {"model": "claude-haiku-5-5", "effort": "max"}}}}})
+    assert runs.run_with({}) == ("claude-fable-5-2", "low")
+    assert runs.run_with({"model": "claude-sonnet-5-5", "effort": "medium"}) == ("claude-sonnet-5-5", "medium")
+    store.put_many({"meta/runs": {"model": "claude-opus-5-5", "effort": "high", "boxes": {"other": {"claude": {"model": "claude-haiku-5-5"}}}}})
+    assert runs.run_with({}) == ("claude-opus-5-5", "high")

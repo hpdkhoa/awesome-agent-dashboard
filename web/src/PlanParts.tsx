@@ -5,7 +5,7 @@ import { PlanReading } from "./PlanReading";
 import { notRead } from "./data";
 import {
   PLAN_KINDS, runAllSteps, runStep, sendPlanMessage, updateBoard, setMaxTogether, setStepPick, stopChain, useHarness, usePlanChain, usePlanPicks, usePlanSteps,
-  EFFORTS, exactEffort, exactModel, MODELS, useRunPrefs, type Fresh, type PlanPicks, type StepPick,
+  DEFAULT_EFFORT, DEFAULT_MODEL, useRunPrefs, type BoxPrefs, type Fresh, type PlanPicks, type StepPick,
   checkTicked, runCheck, saveCheckCommand, setPlanRound, tickCheck, useClaims, usePlanRound, useStepChecks, type StepCheck,
   setAutoTick, usePlanRevises, type PlanRevise,
   type InboxItem, type Parts, type Plan, type PlanGenerated, type PlanKind, type PlanStep, type PlanVersion, type Run,
@@ -34,6 +34,7 @@ import { buildNote } from "./harness";
 import { directNeeds, needsLabel, needsOf, optionalOf, optionalState, selectedState, type OwnNeeds } from "./needs";
 import { BESIDE_KINDS, runSelected } from "./data";
 import { RunList, RunWithPicker } from "./Runs";
+import { provOf, useBridges } from "./runTarget";
 import type { RunWith } from "./data";
 import { FoldAll, Section } from "./Section";
 import { Clamp } from "./Clamp";
@@ -143,7 +144,7 @@ function PlanMessage({ plan }: { plan: Plan }) {
       ) : (
         <p className="muted small">It goes to the plan's session with the same wait rule as any message.</p>
       )}
-      <RunWithPicker value={w} onChange={setW} fresh />{" "}
+      <RunWithPicker box={plan.machine} value={w} onChange={setW} fresh />{" "}
       <button className="primary" disabled={busy} onClick={send} title={SEND_KEY_HINT}>Send as {KIND_NAME[kind]}</button>
     </Section>
   );
@@ -770,9 +771,12 @@ function KeptExample({ q, o, cwd }: { q: InboxItem; o: InboxItem["options"][numb
 // step's runner, model, effort and handoff live in the folded table below, saved per plan (planPicks); Run step and
 // Run all both use the step's own row. Runner: Claude only now (the owner's pick: "Claude only now, local later").
 type StepRow = Parts["steps"][number];
-const pickOf = (picks: PlanPicks | null, id: string, prefs: { model?: string; effort?: string } | null) => {
+// untouched, a step shows its plan bridge's Claude setting (the owner, 2026-12-09: "A: per bridge"), else the older one
+// setting, else the owner's first picks
+const pickOf = (picks: PlanPicks | null, id: string, prefs: { model?: string; effort?: string; boxes?: Record<string, BoxPrefs> } | null, box = "") => {
   const p = picks?.steps?.[id] ?? {};
-  return { model: p.model || exactModel(prefs?.model), effort: p.effort || exactEffort(prefs?.effort), fresh: (p.fresh ?? "auto") as Fresh,
+  const mine = prefs?.boxes?.[box]?.claude ?? {};
+  return { model: p.model || mine.model || prefs?.model || DEFAULT_MODEL, effort: p.effort || mine.effort || prefs?.effort || DEFAULT_EFFORT, fresh: (p.fresh ?? "auto") as Fresh,
     together: !!p.together, heavy: !!p.heavy, needs: p.needs ?? null, ...(typeof p.optional === "boolean" ? { optional: p.optional } : {}) };
 };
 
@@ -792,7 +796,7 @@ function StepBar({ plan, rows, steps, runs, harness, picks }: {
   const on = chain?.state === "on";
   const going = runs.some((r) => r.planId === plan.id && r.stepId === id && (r.status === "new" || r.status === "running"));
   const left = rows.filter((r) => !done(r.id)).length;
-  const w = step ? pickOf(picks, step.id, prefs) : null;
+  const w = step ? pickOf(picks, step.id, prefs, plan.machine) : null;
   const fail = (e: { code?: string }) => setError(String(e?.code ?? e));
   const max = picks?.maxTogether ?? 2;
   const together = rows.filter((r) => picks?.steps?.[r.id]?.together).length;
@@ -908,10 +912,12 @@ export function OptionalTick({ step, rows, set }: { step: StepRow; rows?: PlanPi
 
 function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks: PlanPicks | null }) {
   const prefs = useRunPrefs();
+  // the plan's bridge's own Claude list (the owner, 2026-12-09: "A: each bridge publishes its list"); steps run there
+  const claude = provOf(useBridges().find((b) => b.name === plan.machine), "claude").models;
   const [error, setError] = useState("");
   // a change saves the step's whole row as shown, so the row always names exactly what runs
   const set = (id: string, change: Partial<StepPick>) =>
-    setStepPick(plan.id, id, { ...pickOf(picks, id, prefs), ...change }).catch((e) => setError(String(e?.code ?? e)));
+    setStepPick(plan.id, id, { ...pickOf(picks, id, prefs, plan.machine), ...change }).catch((e) => setError(String(e?.code ?? e)));
   const saved = rows.filter((r) => picks?.steps?.[r.id]).length;
   const needs = needsOf(rows, picks?.steps);
   return (
@@ -924,7 +930,7 @@ function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks:
           <th title="Your tick: an optional step is never waited for and its fail holds no step">Optional</th></tr></thead>
         <tbody>
           {rows.map((r) => {
-            const w = pickOf(picks, r.id, prefs);
+            const w = pickOf(picks, r.id, prefs, plan.machine);
             const own = !!picks?.steps?.[r.id];
             return (
               <tr key={r.id} data-step={r.id}>
@@ -937,12 +943,13 @@ function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks:
                 </td>
                 <td>
                   <select value={w.model} aria-label={`${r.id} model`} onChange={(e) => set(r.id, { model: e.target.value })}>
-                    {MODELS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+                    {!claude.some((m) => m.name === w.model) && <option value={w.model}>{w.model} (not on {plan.machine})</option>}
+                    {claude.map((m) => <option key={m.name} value={m.name}>{m.name}</option>)}
                   </select>
                 </td>
                 <td>
                   <select value={w.effort} aria-label={`${r.id} effort`} onChange={(e) => set(r.id, { effort: e.target.value })}>
-                    {EFFORTS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+                    {(claude.find((m) => m.name === w.model)?.efforts ?? [w.effort]).map((k) => <option key={k} value={k}>{k}</option>)}
                   </select>
                 </td>
                 <td>

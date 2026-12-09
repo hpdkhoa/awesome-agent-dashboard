@@ -9,7 +9,8 @@
 // like in the inbox screen"): each Your turn line and each review paper has it; the popup holds the Inbox screen's own
 // card (InboxView), so it shows and does what the Inbox does.
 import { useEffect, useMemo, useState } from "react";
-import { sendAsk, sendMessage, setLead, stopRun, useCommand, useFieldOrders, useInbox, useInboxSince, useLeads, useRoomOrders, useRuns, useRunsSince, useTracks, type InboxItem, type Plan, type Run } from "./data";
+import { RunWithPicker } from "./Runs";
+import { sendAsk, sendMessage, setLead, stopRun, useCommand, useFieldOrders, useInbox, useInboxSince, useLeads, useRoomOrders, useRuns, useRunsSince, useTracks, type InboxItem, type Plan, type Run, type RunWith } from "./data";
 import { FieldCanvas, colourOf, type CRoom, type Hit } from "./FieldCanvas";
 import { BoxTag, useLooks } from "./boxLook";
 import type { Box } from "./bridge";
@@ -51,7 +52,8 @@ function WorkerCard({ w, room, now }: { w: Worker; room: Room; now: number }) {
   const [armed, setArmed] = useState(false);
   const [note, setNote] = useState("");
   const run = async (f: () => Promise<unknown>, ok: string) => { try { await f(); setNote(ok); } catch (e) { setNote(String((e as { code?: string }).code ?? e)); } };
-  const sendMsg = () => run(() => sendMessage(w.machine, w.sessionId, w.cwd, text.trim()), "Message sent: it reaches the session after its current turn.").then(() => setText(""));
+  const [rw, setRw] = useState<RunWith>({}); // model and effort from this bridge's own list (2026-12-09, "A: Claude only there")
+  const sendMsg = () => run(() => sendMessage(w.machine, w.sessionId, w.cwd, text.trim(), rw), "Message sent: it reaches the session after its current turn.").then(() => setText(""));
   return (
     <>
       <h3>Session {w.s} · {room.title}{w.step ? " · " + w.step : ""}</h3>
@@ -67,11 +69,12 @@ function WorkerCard({ w, room, now }: { w: Worker; room: Room; now: number }) {
         {w.last.map((x, i) => <div key={i} className="of-row small">{hm(x.at)} · {x.text}</div>)}
       </Section>
       <div className="of-acts">
-        <button data-act="ask" disabled={!!askId} onClick={() => run(async () => setAskId(await sendAsk({ machine: w.machine, sessionId: w.sessionId, cwd: w.cwd, planId: w.planId, step: w.step, runId: w.runId }, "")), "")}>Ask: what are you doing?</button>
+        <button data-act="ask" disabled={!!askId} onClick={() => run(async () => setAskId(await sendAsk({ machine: w.machine, sessionId: w.sessionId, cwd: w.cwd, planId: w.planId, step: w.step, runId: w.runId }, "", rw)), "")}>Ask: what are you doing?</button>
         {w.runId && <button data-act="stop" onClick={() => (armed ? run(() => stopRun(w.machine, w.runId), "Stop sent.") : setArmed(true))}>{armed ? "Press again to stop this run" : "Stop this run"}</button>}
       </div>
       {askId && <AskAnswer id={askId} />}
       <textarea rows={2} value={text} placeholder={`A message to this session (${SEND_KEY_HINT})`} onChange={(e) => setText(e.target.value)} onKeyDown={onSendKey(sendMsg, !text.trim())} />
+      <RunWithPicker box={w.machine} value={rw} onChange={setRw} compact />
       <div className="of-acts"><button data-act="msg" disabled={!text.trim()} onClick={sendMsg} title={SEND_KEY_HINT}>Send a message</button></div>
       {note && <p className="muted small">{note}</p>}
     </>

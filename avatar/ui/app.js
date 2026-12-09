@@ -606,8 +606,8 @@ function sortKeys(v) {
 // (runs.py MODELS, EFFORTS; the owner's rule "I want exact option"; opus-5-5 + medium when nothing was picked before).
 // The box's sessions are asked once when the box opens or the picked box changes (box closed = nothing read). Send
 // writes the command to the picked box (s2, below).
-const MODELS = ["claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+// the model lists come from each box's bridge (status.py providers; the owner, 2026-12-09: "A: each bridge publishes its
+// list"): no copy is kept here
 const MODES = [["manual", "Manual"], ["auto", "Auto"]];
 // s15 (the owner, 2026-12-01: "box -> provider (local, claude or cloud) -> model -> effort"; pick "A: provider buttons"):
 // each box's provider and each box + provider's model and effort are the owner's own last picks; a first use has none, and
@@ -638,18 +638,18 @@ function sendBoxes() {
 }
 // what the picked box's bridge says it has (status.py providers); an older bridge says nothing: Claude stays as before
 function sendProvs(box) {
-  const st = (box && box.state) || {}, n = (st.localModels && st.localModels.models) || [];
-  return st.providers || { local: { ok: false, why: n.length ? "update this box's bridge" : "no model on this box" }, claude: { ok: true, why: "" },
-    cloud: { ok: false, why: "no provider added on this box" } };
+  const st = (box && box.state) || {}, old = "update this box's bridge";
+  const p = st.providers || {}, on = (k) => !!(p[k] && p[k].ok && Array.isArray(p[k].models));
+  // a bridge older than the published lists has nothing to pick from: each provider says so
+  return Object.fromEntries(["local", "claude", "cloud"].map((k) => [k, { ok: on(k), why: on(k) ? "" : (p[k] && p[k].why) || old, models: on(k) ? p[k].models : [] }]));
 }
 // the picked provider, its models and the picked model's efforts (null: the box did not say); picks no longer there count as none
 function sendPick(box) {
   const provs = sendProvs(box), prov = box && provs[sp.prov[box.name]] && provs[sp.prov[box.name]].ok ? sp.prov[box.name] : "";
-  const models = prov === "claude" ? MODELS.map((m) => ({ name: m, efforts: EFFORTS }))
-    : prov === "local" ? box.state.localModels.models : [];
+  const models = prov ? provs[prov].models : [];
   const p = prov ? sp.picks[box.name + "|" + prov] || {} : {}, m = models.find((x) => x.name === p.model);
   const efforts = m ? m.efforts || null : [];
-  return { provs, prov, models, model: m ? m.name : "", efforts, effort: m && efforts && efforts.includes(p.effort) ? p.effort : "" };
+  return { provs, prov, models, model: m ? m.name : "", server: m ? m.server || "" : "", efforts, effort: m && efforts && efforts.includes(p.effort) ? p.effort : "" };
 }
 function setPick(f) {
   const box = sendBoxes().find((b) => b.name === sp.box), prov = box && sendPick(box).prov;
@@ -765,7 +765,7 @@ function sendCommand() {
   if (sp.tab === "search") return { id, action: "search", machine: sp.box, prompt, status: "new", createdAt: at };
   const pk = sendPick(sendBoxes().find((b) => b.name === sp.box));
   // s15: a local run is the box's own model with the picked effort (none when the model has none), a prompt and an answer
-  if (pk.prov === "local") return { id, action: "local", machine: sp.box, model: pk.model, ...(pk.effort ? { effort: pk.effort } : {}), prompt, status: "new", createdAt: at };
+  if (pk.prov === "local") return { id, action: "local", machine: sp.box, model: pk.model, ...(pk.server === "vllm" ? { server: "vllm" } : {}), ...(pk.effort ? { effort: pk.effort } : {}), prompt, status: "new", createdAt: at };
   const run = { model: pk.model, effort: pk.effort, mode: sp.mode };   // mode per message (the owner's pick, s2)
   if (sp.tab === "new") return { id, action: "start", machine: sp.box, folder: sp.folder, prompt, status: "new", createdAt: at, ...run };
   const x = sSessions.find((s) => s.id === sp.session);

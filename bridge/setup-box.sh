@@ -45,6 +45,31 @@ say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
 run() { if [ "$DRY" = 1 ]; then say "would run: $*"; else "$@"; fi; }
 fail() { say "STOP: $*" >&2; exit 1; }
+# a .venv left half made by an earlier try has no pip (2026-12-09: python3.14 without python3.14-venv): this script
+# made it, so it goes, and step 2 makes it again
+if [ -x "$VENV/bin/python" ] && ! "$VENV/bin/python" -m pip --version >/dev/null 2>&1; then
+  say "$VENV has no pip (an earlier try stopped half way): it is made again in step 2"
+  run rm -rf "$VENV"
+  PY="$(command -v python3 || command -v python || true)"
+fi
+# the venv: the first Python of 3.11 or newer here whose venv comes with pip (the system python3 first)
+make_venv() {
+  seen=""
+  for c in "$PY" python3 python3.14 python3.13 python3.12 python3.11; do
+    p="$(command -v "$c" 2>/dev/null || true)"
+    [ -n "$p" ] || continue
+    case " $seen " in *" $p "*) continue ;; esac
+    seen="$seen $p"
+    "$p" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null || continue
+    if "$p" -m venv "$VENV" >/dev/null 2>&1 && "$VENV/bin/python" -m pip --version >/dev/null 2>&1; then
+      say "made $VENV with $("$p" --version)"
+      return 0
+    fi
+    rm -rf "$VENV"
+    say "$("$p" --version) cannot make a venv with pip here"
+  done
+  return 1
+}
 
 step "1. Python"
 [ -n "$PY" ] || fail "no python3 found: install Python 3.11 or newer"
@@ -59,7 +84,20 @@ elif [ "$PY" = "$VENV/bin/python" ]; then
 elif "$PY" -c 'import os, sys, sysconfig; raise SystemExit(0 if sys.prefix == sys.base_prefix and os.path.exists(os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED")) else 1)'; then
   # the owner's pick, 2026-12-01 (plan c5cb9485 s14): "Own venv when pip refuses."
   say "this Python is managed by the system, pip refuses: the bridge gets its own Python in $VENV"
-  run "$PY" -m venv "$VENV" || fail "could not make $VENV (Debian, Ubuntu: sudo apt install python3-venv)"
+  if [ "$DRY" = 1 ]; then
+    say "would make $VENV with the first Python here that can"
+  elif ! make_venv; then
+    PKG="python$("$PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])')-venv"
+    if command -v apt-get >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+      say "no Python here can make a venv: installing $PKG (sudo, no password asked)"
+      sudo -n apt-get install -y "$PKG" || fail "could not install $PKG"
+      make_venv || fail "could not make $VENV even after $PKG"
+    elif command -v apt-get >/dev/null 2>&1; then
+      fail "no Python here can make a venv. In a terminal on this box: sudo apt install $PKG   then run the setup again"
+    else
+      fail "no Python here can make a venv: install the venv module for $("$PY" --version), then run the setup again"
+    fi
+  fi
   [ "$DRY" = 1 ] || PY="$VENV/bin/python"
   if [ "$DRY" = 1 ]; then say "would run: $VENV/bin/python -m pip install -e $BRIDGE"; else "$PY" -m pip install -e "$BRIDGE"; fi
 else
@@ -84,6 +122,9 @@ setenv FILES_URL "${URL%/}"
 setenv WORK_ROOTS "$ROOTS"
 setenv MACHINE_NAME "$NAME"
 setenv FILES_PORT "$PORT"
+# the bridge runs as a service, whose PATH has no ~/.local/bin, where Claude Code installs itself: name the CLI here
+# (the owner, 2026-12-09: st1 "has Claude Code CLI and logged in but no listing")
+setenv CLAUDE_BIN "$(command -v claude 2>/dev/null || true)"
 # a copied .env names the first box's folders and hosts: they do not belong to this one
 if [ -z "$ROOTS" ] && [ "$DRY" = 0 ]; then
   "$PY" - "$ENVF" <<'PYEOF' || fail "WORK_ROOTS in .env names folders that are not on this box: pass --roots \"name=/path;...\""

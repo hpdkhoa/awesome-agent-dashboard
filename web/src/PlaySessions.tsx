@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Section } from "./Section";
-import { PLAY_MODELS, openPlaySession, stopPlaySession, usePlayCalls, usePlayGuard, usePlaySessions, type PlayCall, type PlaySession } from "./data";
+import { useBridges } from "./runTarget";
+import { DEFAULT_MODEL, openPlaySession, stopPlaySession, usePlayCalls, usePlayGuard, usePlaySessions, type PlayCall, type PlaySession } from "./data";
 
 // s123 (plan b903c5db; the owner, 2026-12-03: "gọi qua dashboard/hayaku và tôi cần thấy cách control lần gọi cũng như
 // session các thứ"; picks "B: Anh mở một phiên chơi có trần", "Phiên theo user, Claude chỉ cho anh"; note "phiên của tôi
@@ -58,7 +59,11 @@ function OpenForm() {
   const [player, setPlayer] = useState("Khoa");
   const [calls, setCalls] = useState(20);
   const [minutes, setMinutes] = useState(30);
-  const [model, setModel] = useState(PLAY_MODELS[0]);
+  // the Claude models the bridges publish (the owner, 2026-12-09: "A: each bridge publishes its list"); no copy here
+  const bridges = useBridges();
+  const models = [...new Set(bridges.flatMap((b) => (b.providers?.claude?.ok ? b.providers.claude.models ?? [] : []).map((m) => m.name)))];
+  const [picked, setModel] = useState("");
+  const model = models.includes(picked) ? picked : models.includes(DEFAULT_MODEL) ? DEFAULT_MODEL : models[0] ?? "";
   const [busy, setBusy] = useState(false);
   return (
     <form className="row wrap" data-play-open onSubmit={(e) => {
@@ -69,8 +74,8 @@ function OpenForm() {
       <label>Player <input value={player} onChange={(e) => setPlayer(e.target.value)} required maxLength={40} size={10} /></label>
       <label>Claude calls cap <input type="number" min={1} max={1000} value={calls} onChange={(e) => setCalls(Number(e.target.value))} style={{ width: "5em" }} /></label>
       <label>Minutes cap <input type="number" min={1} max={720} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} style={{ width: "5em" }} /></label>
-      <label>Model <select value={model} onChange={(e) => setModel(e.target.value)}>{PLAY_MODELS.map((m) => <option key={m}>{m}</option>)}</select></label>
-      <button type="submit" disabled={busy || !player.trim()}>Open session</button>
+      <label>Model <select value={model} onChange={(e) => setModel(e.target.value)}>{!models.length && <option value="">no bridge lists Claude</option>}{models.map((m) => <option key={m}>{m}</option>)}</select></label>
+      <button type="submit" disabled={busy || !player.trim() || !model}>Open session</button>
     </form>
   );
 }

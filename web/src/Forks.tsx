@@ -37,7 +37,7 @@ export function ForkBox({ plan, r, copy, can }: { plan: Plan; r: PlanResult; cop
             <li>A session starts at once and drafts its six parts</li>
           </ul>
           <div className="actions">
-            <RunWithPicker value={w} onChange={setW} />
+            <RunWithPicker box={plan.machine} value={w} onChange={setW} />
             <button className="primary" data-fork-open disabled={!goal.trim() || long} onClick={() => go().then(sent)}>Open the fork</button>
             <button onClick={() => setOpen(false)}>Close</button>
             {long && <span className="bad small">{goal.trim().length} characters, {GOAL_LIMIT} at most</span>}

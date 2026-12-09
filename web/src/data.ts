@@ -265,8 +265,17 @@ export type Machine = {
   folders?: { workType: string; path: string }[];
   // what the machine's bridge publishes (status.py publish_state); localModels: its Ollama models (plan 1c08f4c2 s3);
   // a model's score comes from the gate task set (s6) when it has one
-  avatar?: { localModels?: { server: string; error: string | null; models: LocalModel[] } };
+  avatar?: { localModels?: { server: string; error: string | null; models: LocalModel[] }; providers?: Providers };
+  seenAt?: string; // the bridge's heartbeat (status.py publish): online while under BRIDGE_LIVE_S old
 };
+// What a bridge says it can run (status.py providers): each provider on or off with why, and its own models (the owner,
+// 2026-12-09: "I want the bridge and the list will be auto discovery as each bridge available work"; "A: each bridge
+// publishes its list"). No list is kept on the page.
+export type ProviderName = "local" | "claude" | "cloud";
+export type ProvModel = LocalModel & { efforts?: string[] | null; server?: "ollama" | "vllm"; contextLength?: number };
+export type Provider = { ok: boolean; why: string; models?: ProvModel[] };
+export type Providers = Partial<Record<ProviderName, Provider>>;
+export const BRIDGE_LIVE_S = 420; // status.py MACHINE_LIVE_SECONDS: keepalive + 2 rounds
 export type LocalModel = { name: string; sizeBytes?: number; params?: string; quant?: string; score?: { pass: number; runs: number; tokensPerSec?: number; at?: string } };
 
 export type Run = {
@@ -591,7 +600,6 @@ export type PlayCall = {
   id: string; session: string; player: string; task: string; model: string; route: "claude" | "local";
   seconds: number | null; result: string; usd?: number | null; note?: string; at: string; ts: number;
 };
-export const PLAY_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
 // F7 Coordinator list (plan bf73af63; the owner, 2026-12-04, on F7's "No Coordinator list on the page": "build it"):
 // coordinator questions live in coordinator/, never the inbox; the plan's own session answers them (bridge coordinator.py)
 export type CoordItem = {
@@ -640,9 +648,11 @@ export const searchRun = async (machine: string, prompt: string) => {
 // plan 1c08f4c2 s5 (step: "Runs tab picker (Claude or machine / local model with its score); file picker"): a prompt to
 // a local model on that machine's Ollama, with the picked files as context (bridge localrun.py; files only from its
 // WORK_ROOTS). Not Claude Code. Returns the run's id.
-export const localRun = async (machine: string, model: string, prompt: string, files: string[]) => {
+// server: "vllm" for a model the bridge lists from its vLLM (the owner, 2026-12-09, "vLLM in the list": "A: list it")
+export const localRun = async (machine: string, model: string, prompt: string, files: string[], server = "ollama", effort = "") => {
   const id = newId();
-  await setDoc(doc(db, "commands", id), { id, action: "local", machine, model, prompt, files, status: "new", createdAt: new Date().toISOString() });
+  await setDoc(doc(db, "commands", id), { id, action: "local", machine, model, prompt, files, ...(server === "vllm" ? { server } : {}),
+    ...(effort ? { effort } : {}), status: "new", createdAt: new Date().toISOString() });
   return id;
 };
 // A work folder added on the page (step i4, the owner's choice, 2026-11-12: "Bridge checks"): the bridge on that
@@ -717,27 +727,28 @@ export type Fresh = "auto" | "always" | "never";
 export type RunWith = { model?: string; effort?: string; fresh?: Fresh }; // fresh: a fresh session with a handoff (handoff.py)
 export const FRESH_OVER: [number, string][] = [[0, "off"], [100000, "100k tokens"], [200000, "200k tokens"], [300000, "300k tokens"], [500000, "500k tokens"], [800000, "800k tokens"]];
 // Exact models and efforts, no "default" (the owner's words, 2026-11-10: "I don't want default option I want exact
-// option"; picks claude-opus-5-5 and medium). The bridge uses the same list and the same picks (runs.py run_with).
-export const MODELS: [string, string][] = [["claude-fable-5-2", "claude-fable-5-2"], ["claude-opus-5-5", "claude-opus-5-5"],
-  ["claude-sonnet-5-5", "claude-sonnet-5-5"], ["claude-haiku-5-5", "claude-haiku-5-5"]];
-export const EFFORTS: [string, string][] = [["low", "low"], ["medium", "medium"], ["high", "high"], ["xhigh", "xhigh"], ["max", "max"]];
+// option"; picks claude-opus-5-5 and medium). The names come from each bridge (Providers above); these two are only the
+// owner's picks, used when the bridge lists them and nothing else is set (runs.py run_with does the same).
 export const DEFAULT_MODEL = "claude-opus-5-5";
 export const DEFAULT_EFFORT = "medium";
-const ALIAS: Record<string, string> = { fable: "claude-fable-5-2", opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5" };
-// the exact model and effort the setting stands for (an older alias made exact, nothing set: the owner's picks)
-export const exactModel = (m?: string) => { const x = ALIAS[m ?? ""] ?? m ?? ""; return MODELS.some(([k]) => k === x) ? x : DEFAULT_MODEL; };
-export const exactEffort = (e?: string) => (EFFORTS.some(([k]) => k === e) ? e! : DEFAULT_EFFORT);
-export type RunPrefs = { mode: RunMode; model: string; effort: string; freshOver: number; stuckMinutes: number };
+// The run setting per bridge (the owner, 2026-12-09, "Run setting: one or per bridge": "A: per bridge"): the provider a new
+// run takes on that bridge, and per provider the model and effort. The bridge reads boxes.<its name>.claude (run_with).
+export type BoxPick = { model?: string; effort?: string; server?: string };
+export type BoxPrefs = { provider?: ProviderName } & Partial<Record<ProviderName, BoxPick>>;
+export type RunPrefs = { mode: RunMode; model: string; effort: string; freshOver: number; stuckMinutes: number; boxes: Record<string, BoxPrefs> };
 export function useRunPrefs(): RunPrefs | null {
   const [p, setP] = useState<RunPrefs | null>(null);
   useEffect(() => onSnapshot(doc(db, "meta", "runs"), (d) => {
     const x = d.data() ?? {};
-    setP({ mode: x.permissionMode === "auto" ? "auto" : "manual", model: String(x.model ?? ""), effort: String(x.effort ?? ""), freshOver: x.freshOver == null ? 300000 : Number(x.freshOver), stuckMinutes: x.stuckMinutes == null ? 5 : Number(x.stuckMinutes) });
+    setP({ mode: x.permissionMode === "auto" ? "auto" : "manual", model: String(x.model ?? ""), effort: String(x.effort ?? ""), freshOver: x.freshOver == null ? 300000 : Number(x.freshOver), stuckMinutes: x.stuckMinutes == null ? 5 : Number(x.stuckMinutes), boxes: (x.boxes ?? {}) as Record<string, BoxPrefs> });
   }), []);
   return p;
 }
 export const setRunPrefs = (p: Partial<{ model: string; effort: string; freshOver: number; stuckMinutes: number }>) =>
   setDoc(doc(db, "meta", "runs"), { ...p, changedAt: new Date().toISOString() }, { merge: true });
+// one bridge's run setting: maps merge deep on the bridge (localdb deep_merge), so the other bridges' settings stay
+export const setBoxPrefs = (box: string, p: BoxPrefs) =>
+  setDoc(doc(db, "meta", "runs"), { boxes: { [box]: p }, changedAt: new Date().toISOString() }, { merge: true });
 const withRun = (w?: RunWith) => ({ ...(w?.model ? { model: w.model } : {}), ...(w?.effort ? { effort: w.effort } : {}), ...(w?.fresh && w.fresh !== "auto" ? { fresh: w.fresh } : {}) });
 export function useRunMode(): RunMode | null {
   const [mode, setMode] = useState<RunMode | null>(null);
@@ -832,9 +843,9 @@ export const useRoomOrders = (planId: string | undefined) =>
   useCollection<Order>(`orders@room:${planId ?? "-"}`, where("planId", "==", planId ?? "-"), orderBy("at", "desc"), limit(40));
 export const useFieldOrders = () => useCollection<Order>("orders@field", where("level", "==", "field"), orderBy("at", "desc"), limit(40));
 // "Ask: what are you doing?" (bridge askrun.py): a fork of the session answers on the command row; the run is not touched
-export const sendAsk = async (w: { machine: string; sessionId: string; cwd: string; planId: string; step: string; runId: string }, question: string) => {
+export const sendAsk = async (w: { machine: string; sessionId: string; cwd: string; planId: string; step: string; runId: string }, question: string, rw?: RunWith) => {
   const id = newId();
-  await setDoc(doc(db, "commands", id), { id, action: "ask_run", machine: w.machine, sessionId: w.sessionId, cwd: w.cwd, question,
+  await setDoc(doc(db, "commands", id), { id, action: "ask_run", machine: w.machine, sessionId: w.sessionId, cwd: w.cwd, question, ...withRun(rw),
     planId: w.planId, stepId: w.step, runId: w.runId, status: "new", createdAt: new Date().toISOString() });
   return id;
 };
@@ -1078,11 +1089,11 @@ export const askEvidence = async (plan: Plan, stepId: string, what: "pictures" |
 
 // Plan from a session: the bridge reads its real record and a new session writes the plan (bridge planfrom.py).
 // goal: the goal box (the owner's words, 2026-11-04: "a text box to input what is the goal for the new plan"); blank = as before.
-export const planFromSession = (s: Session, goal = "", intent: Intent | null = null) => {
+export const planFromSession = (s: Session, goal = "", intent: Intent | null = null, w?: RunWith) => {
   const id = newId();
   return setDoc(doc(db, "commands", id), {
     id, action: "plan", machine: s.machine, sourceSessionId: s.id, cwd: s.cwd, prompt: `Plan from session: ${s.title}`,
-    ...(goal.trim() ? { goal: goal.trim() } : {}), ...(intent ? { intent } : {}),
+    ...(goal.trim() ? { goal: goal.trim() } : {}), ...(intent ? { intent } : {}), ...withRun(w),
     status: "new", createdAt: new Date().toISOString(),
   });
 };

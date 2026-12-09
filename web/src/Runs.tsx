@@ -5,8 +5,9 @@ import { useKept } from "./kept";
 import { forSession, QUOTE_EVENT, takeQuote } from "./quote";
 import {
   addRoot, localRun, newestFirst, PAGE, cancelMessage, checkSession, continueRun, forceMessage, setAutoContinue, planFromSession, PLAN_KINDS, searchRun, sendMessage, setRunMode, startRun, stopRun, clearJob, stopJob, useRunMode,
-  EFFORTS, exactEffort, exactModel, FRESH_OVER, MODELS, STUCK_MINUTES, setRunPrefs, useRunPrefs, type Fresh, type RunWith,
+  FRESH_OVER, STUCK_MINUTES, setRunPrefs, useRunPrefs, type Fresh, type RunWith,
   type LocalModel, type Machine, type Run, type Session, type Job } from "./data";
+import { BridgeSettings, ClaudePicker, RunTargetPicker, useBridges, useRunTarget } from "./runTarget";
 import { postTo, registry } from "./bridge";
 import { boxFor } from "./eachBox";
 import { num, usd } from "./Dashboard";
@@ -35,21 +36,15 @@ with before and after pictures. Ask each round of questions with inbox_ask, with
 recommended. After each round, post the whole plan with plan_version and one line on what changed. Keep asking until
 the owner agrees. Only the owner closes a plan, on the page. Keep the whole plan in this one session.`;
 
-// Model and effort for one run, preset to the setting on the Runs tab (the owner's pick, 2026-11-10: "Setting plus a
-// choice on each message"). Exact names only, no "default" (2026-11-10: "I want exact option"); untouched, it shows the setting.
-export function RunWithPicker({ value, onChange, compact = false, fresh = false }: { value: RunWith; onChange: (w: RunWith) => void; compact?: boolean; fresh?: boolean }) {
+// Model and effort for one run on a place tied to a Claude session or plan (the owner, 2026-12-09, "Places tied to a
+// Claude session": "A: Claude only there"): the bridge is the session's, the provider Claude, the models that bridge's
+// own list. Untouched, it shows that bridge's run setting (the owner's pick, 2026-11-10: "Setting plus a choice on each
+// message"; exact names only, 2026-11-10: "I want exact option").
+export function RunWithPicker({ box, value, onChange, compact = false, fresh = false }: { box: string; value: RunWith; onChange: (w: RunWith) => void; compact?: boolean; fresh?: boolean }) {
   const prefs = useRunPrefs();
-  // the exact values; untouched, the run takes the Runs tab setting, shown here by its exact name
-  const model = value.model || exactModel(prefs?.model);
-  const effort = value.effort || exactEffort(prefs?.effort);
   return (
-    <span className={"run-with" + (compact ? " compact" : "")} title="Model and effort for this run; starts on the setting on the Runs tab">
-      <select value={model} onChange={(e) => onChange({ ...value, model: e.target.value })} aria-label="model">
-        {MODELS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
-      </select>
-      <select value={effort} onChange={(e) => onChange({ ...value, effort: e.target.value })} aria-label="effort">
-        {EFFORTS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
-      </select>
+    <span className={"run-with" + (compact ? " compact" : "")} title="Model and effort for this run, from this bridge's own list; starts on its run setting">
+      <ClaudePicker box={box} value={value} onChange={onChange} compact={compact} />
       {fresh && (
         <select value={value.fresh ?? "auto"} onChange={(e) => onChange({ ...value, fresh: e.target.value as Fresh })} aria-label="fresh session with a handoff"
           title="A fresh session with a handoff keeps turns fast; auto follows the size rule on the Runs tab">
@@ -62,43 +57,31 @@ export function RunWithPicker({ value, onChange, compact = false, fresh = false 
   );
 }
 
-// plan 1c08f4c2 s5: every machine's local models, as "machine / model" with the model's score (the gate task set, s6)
-const localChoices = (machines: Machine[]) =>
-  machines.flatMap((m) => (m.avatar?.localModels?.models ?? []).map((x) => ({ machine: m.name, model: x })));
 export const scoreText = (x: LocalModel) =>
   x.score ? `score ${x.score.pass}/${x.score.runs}${x.score.tokensPerSec != null ? `, ${x.score.tokensPerSec} tok/s` : ""}` : "no score yet";
 
-export function StartForm({ machines, plan = false }: { machines: Machine[]; plan?: boolean }) {
-  const folders = machines.flatMap((m) => (m.folders ?? []).map((f) => ({ ...f, machine: m.name })));
-  const locals = plan ? [] : localChoices(machines);
-  const [engine, setEngine] = useState("claude"); // "claude", or the index of a local model in locals
-  const local = engine === "claude" ? null : locals[Number(engine)] ?? null;
+// Start a session or a plan: Bridge, Provider, Model, Effort (the owner, 2026-12-09: "A: hayaku order everywhere"), then
+// the picked bridge's own folders (Claude) or files (local). A plan is a Claude session, so its provider is Claude.
+export function StartForm({ plan = false }: { machines?: Machine[]; plan?: boolean }) {
+  const { t, setRaw, bridges } = useRunTarget("", plan);
+  const folders = t.bridge?.folders ?? [];
+  const local = t.provider === "local";
   const [files, setFiles] = useState<string[]>([]);
-  const [pick, setPick] = useState(0);
-  const [w, setW] = useState<RunWith>({});
+  const [folder, setFolder] = useState("");
   const [keep, setKeep] = useState(true);
   const [prompt, setPrompt] = useKept(plan ? "start.plan" : "start.session");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const path = folders.some((f) => f.path === folder) ? folder : folders[0]?.path ?? "";
 
   async function start() {
-    if (local) {
-      if (!prompt.trim()) return setError("Write what the local model should do first.");
-      setBusy(true);
-      try {
-        await localRun(local.machine, local.model.name, prompt.trim(), files);
-        setPrompt("");
-      } catch (e) {
-        setError(String((e as { code?: string }).code ?? e));
-      }
-      return setBusy(false);
-    }
-    const f = folders[pick];
-    if (!f) return setError("No registered folder. Set WORK_ROOTS in the bridge's .env.");
-    if (!prompt.trim()) return setError("Write what the session should do first.");
+    if (t.why) return setError(t.why);
+    if (!prompt.trim()) return setError(local ? "Write what the local model should do first." : "Write what the session should do first.");
+    if (!local && !path) return setError(`No work folder on ${t.box}. Add one below, or set WORK_ROOTS in its bridge's .env.`);
     setBusy(true);
     try {
-      await startRun(f.machine, f.path, plan ? planPrompt(prompt.trim()) : prompt.trim(), w, plan || keep);
+      if (local) await localRun(t.box, t.model, prompt.trim(), files, t.server, t.effort);
+      else await startRun(t.box, path, plan ? planPrompt(prompt.trim()) : prompt.trim(), { model: t.model, effort: t.effort }, plan || keep);
       setPrompt("");
     } catch (e) {
       setError(String((e as { code?: string }).code ?? e));
@@ -106,34 +89,20 @@ export function StartForm({ machines, plan = false }: { machines: Machine[]; pla
     setBusy(false);
   }
 
+  const m = t.models.find((x) => x.name === t.model);
   return (
     <Section id={plan ? "plans.start" : "runs.start"} title={plan ? "Start a plan" : "Start a session"}>
-      {!plan && (
-        <div className="engine-pick" data-mark="engine">
-          <span className="label">Run with</span>
-          <select value={engine} onChange={(e) => (setEngine(e.target.value), setError(""))} aria-label="run with">
-            <option value="claude">Claude Code (your plan)</option>
-            {locals.map((l, n) => (
-              <option key={n} value={String(n)}>
-                {l.machine} / {l.model.name}{l.model.params ? ` · ${l.model.params}` : ""} · {scoreText(l.model)}
-              </option>
-            ))}
-          </select>
-          {!locals.length && <span className="muted small"> no local model published by a bridge yet</span>}
-        </div>
-      )}
-      {local && <p className="small model-score" data-mark="score">{local.machine} / {local.model.name}{local.model.quant ? ` · ${local.model.quant}` : ""} · {scoreText(local.model)}</p>}
+      <RunTargetPicker t={t} bridges={bridges} set={(r) => (setRaw(r), setError(""), setFiles([]))} claudeOnly={plan ? "a plan is a Claude session" : ""} />
+      {local && m && <p className="small model-score" data-mark="score">{t.box} / {m.name}{m.server ? ` · ${m.server}` : ""}{m.quant ? ` · ${m.quant}` : ""} · {scoreText(m)}</p>}
       {!local && (
-        <select value={pick} onChange={(e) => setPick(Number(e.target.value))}>
-          {folders.map((f, n) => (
-            <option key={n} value={n}>
-              {f.workType} · {f.machine} · {f.path}
-            </option>
+        <select value={path} onChange={(e) => setFolder(e.target.value)} aria-label="work folder">
+          {!folders.length && <option value="">no work folder on {t.box || "this bridge"}</option>}
+          {folders.map((f) => (
+            <option key={f.path} value={f.path}>{f.workType} · {f.path}</option>
           ))}
         </select>
       )}
-      {!local && <RunWithPicker value={w} onChange={setW} />}
-      {local && <FilePicker key={local.machine} machine={local.machine} picked={files} onChange={setFiles} />}
+      {local && t.box && <FilePicker key={t.box} machine={t.box} picked={files} onChange={setFiles} />}
       {!plan && !local && (
         <label className="small keep-session">
           <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> keep the session
@@ -143,7 +112,8 @@ export function StartForm({ machines, plan = false }: { machines: Machine[]; pla
       <textarea
         rows={3}
         value={prompt}
-        placeholder={plan ? "What should the plan be about?" : local ? "What should the local model answer? The picked files go with it." : "What should the session do?"}
+        placeholder={`${plan ? "What should the plan be about?" : local ? "What should the local model answer? The picked files go with it." : "What should the session do?"} (${SEND_KEY_HINT})`}
+        onKeyDown={onSendKey(start, busy || !!t.why)}
         onChange={(e) => {
           setPrompt(e.target.value);
           setError("");
@@ -152,15 +122,16 @@ export function StartForm({ machines, plan = false }: { machines: Machine[]; pla
       {error && <p className="bad small">{error}</p>}
       <p className="muted small">
         {plan
-          ? "Starts one session on that machine that plans with you: its questions come to the inbox, its versions show here."
+          ? "Starts one session on that bridge that plans with you: its questions come to the inbox, its versions show here."
           : local
-            ? `Runs ${local.model.name} on the Ollama of ${local.machine} through its bridge, not Claude Code: prompt in, answer out, no tools. Files only from that machine's work folders. Counted in tokens, $0.`
-            : "Runs your own Claude Code on that machine. Every tool call that needs approval comes to the inbox."}
+            ? `Runs ${t.model || "the model"} on the ${m?.server === "vllm" ? "vLLM" : "Ollama"} of ${t.box} through its bridge, not Claude Code: prompt in, answer out, no tools. Files only from that bridge's work folders. Counted in tokens, $0.`
+            : "Runs your own Claude Code on that bridge. Every tool call that needs approval comes to the inbox."}
       </p>
-      <button className="primary" disabled={busy} onClick={start}>
+      <button className="primary" disabled={busy || !!t.why} title={t.why} onClick={start}>
         {local ? "Run locally" : "Start"}
       </button>
-      {!plan && !local && <AddFolder machines={machines} />}
+      {t.why && <span className="muted small"> {t.why}</span>}
+      {!plan && !local && <AddFolder machines={bridges.map((b) => ({ name: b.name }) as Machine)} />}
     </Section>
   );
 }
@@ -216,7 +187,8 @@ export function SearchBox({ machines, runs }: { machines: Machine[]; runs: Run[]
   const [q, setQ, sent] = useKept("search.web");
   const [mine, setMine] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const name = box || machines[0]?.name || "";
+  const bridges = useBridges(); // every bridge with its state, as on the other pickers (2026-12-09)
+  const name = box || (bridges.find((b) => b.online) ?? bridges[0])?.name || machines[0]?.name || "";
   const r = runs.find((x) => x.id === mine);
   async function go() {
     if (!name) return setError("No machine yet: start a bridge first.");
@@ -233,7 +205,7 @@ export function SearchBox({ machines, runs }: { machines: Machine[]; runs: Run[]
     <Section id="runs.search" title="Search the web (Gemini Flash + Google Search)" extra={r ? r.status : ""}>
       <div className="search-row">
         <select value={name} onChange={(e) => setBox(e.target.value)}>
-          {machines.map((m) => <option key={m.name} value={m.name}>{m.name}</option>)}
+          {bridges.map((b) => <option key={b.name} value={b.name}>{b.name} ({b.online ? "online" : "offline"})</option>)}
         </select>
         <input value={q} placeholder="ask the web..." onChange={(e) => (setQ(e.target.value), setError(""))}
           onKeyDown={(e) => e.key === "Enter" && go()} />
@@ -394,7 +366,7 @@ export function MessageBox({ s, runs }: { s: Session; runs: Run[] }) {
           setError("");
         }}
       />
-      <RunWithPicker value={w} onChange={setW} fresh />
+      <RunWithPicker box={s.machine} value={w} onChange={setW} fresh />
       {error && <p className="bad small">{error}</p>}
       <p className="small">
         <StatusLine check={check} />{" "}
@@ -434,14 +406,6 @@ export function ModeSwitch() {
       <span className="label">Approvals</span>
       <button className={mode === "manual" ? "tab on" : "tab"} onClick={() => setRunMode("manual")}>Manual</button>
       <button className={mode === "auto" ? "tab on" : "tab"} onClick={() => setRunMode("auto")}>Auto</button>
-      <span className="label">Model</span>
-      <select value={exactModel(prefs?.model)} onChange={(e) => setRunPrefs({ model: e.target.value })} aria-label="model setting">
-        {MODELS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
-      </select>
-      <span className="label">Effort</span>
-      <select value={exactEffort(prefs?.effort)} onChange={(e) => setRunPrefs({ effort: e.target.value })} aria-label="effort setting">
-        {EFFORTS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
-      </select>
       <span className="label">Fresh with a handoff over</span>
       <select value={prefs?.freshOver ?? 300000} onChange={(e) => setRunPrefs({ freshOver: Number(e.target.value) })} aria-label="fresh session over"
         title="A message to a session whose context is over this size goes to a fresh session with a handoff: faster turns, less of your 5-hour window">
@@ -452,7 +416,9 @@ export function ModeSwitch() {
         title="A tool call open longer than this is flagged on its run and pushed to your phone">
         {STUCK_MINUTES.map((m) => <option key={m} value={m}>{m} min</option>)}
       </select>
-      <span className="muted small">Model and effort for every run from here on, unless a message picks its own. Over the size, a message starts a fresh session with a handoff (the last turns and the plan) instead of resuming the whole conversation.</span>
+      <span className="label">Each bridge</span>
+      <BridgeSettings />
+      <span className="muted small">Each bridge's provider, model and effort for every run there from here on, unless a message picks its own; the lists are what each bridge says it has. Over the size, a message starts a fresh session with a handoff (the last turns and the plan) instead of resuming the whole conversation.</span>
       <span className="muted small">
         {mode === "auto"
           ? "Claude Code's safety check approves most steps; the inbox gets the rest. For every run from here on."
@@ -468,6 +434,7 @@ export function PlanFromSession({ s, runs }: { s: Session; runs: Run[] }) {
   const [error, setError] = useState("");
   const [goal, setGoal] = useKept(`planfrom.${s.id}`);
   const [intent, setIntent, clearIntent] = useIntent(`planfrom.${s.id}`);
+  const [w, setW] = useState<RunWith>({});
   const mine = runs.filter((r) => r.action === "plan" && r.sourceSessionId === s.id);
   const going = mine.some((r) => r.status === "new" || r.status === "running");
   return (
@@ -480,8 +447,9 @@ export function PlanFromSession({ s, runs }: { s: Session; runs: Run[] }) {
       <textarea rows={3} value={goal} placeholder="Goal for the new plan (optional). The session's record is read as data and the plan focuses on this goal."
         onChange={(e) => (setGoal(e.target.value), setError(""))} />
       <IntentBox id={`planfrom.${s.id}`} value={intent} set={setIntent} skip={["goal"]} />
+      <RunWithPicker box={s.machine} value={w} onChange={setW} />
       {error && <p className="bad small">{error}</p>}
-      <button className="primary" disabled={going} onClick={() => planFromSession(s, goal, filledIntent(intent)).then(() => (setGoal(""), clearIntent())).catch((e) => setError(String(e?.code ?? e)))}>
+      <button className="primary" disabled={going} onClick={() => planFromSession(s, goal, filledIntent(intent), w).then(() => (setGoal(""), clearIntent())).catch((e) => setError(String(e?.code ?? e)))}>
         {going ? "Reading" : "Plan from this session"}
       </button>
       {mine.length > 0 && <RunList runs={mine} title="Plans from this session" />}

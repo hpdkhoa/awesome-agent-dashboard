@@ -140,9 +140,22 @@ class LocalModels:
                 self.value = {"server": "ollama", "models": models, "error": None}
             except Exception:
                 self.value = {"server": "ollama", "models": [], "error": "no Ollama answered"}
+            self.value["vllm"] = self._vllm()  # the owner, 2026-12-09, "vLLM in the list": "A: list it"
             self.at = self.clock()
             return self.value
 
+
+    def _vllm(self) -> dict:
+        """This box's vLLM models (VLLM_URL), listed with the Ollama ones; empty when no VLLM_URL is set."""
+        from .vllmrun import list_vllm, vllm_url
+
+        url = vllm_url(self.env_path_of())
+        if not url:
+            return {"models": [], "error": None}
+        try:
+            return {"models": list_vllm(url, self.opener), "error": None}
+        except Exception:
+            return {"models": [], "error": "no vLLM answered"}
 
     def _scores(self) -> dict:
         try:
