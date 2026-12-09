@@ -2,6 +2,7 @@
 // health now is only 1 bridge and don't know which target is, improve it for now is multiple bridge phase").
 import type { Box } from "./bridge";
 import type { HealthState } from "./Health";
+import { lookFor, type Looks } from "./look";
 
 // on: answers; down: pinged, no answer; checking: not answered yet; unplugged: the owner left it out, never pinged
 export type Word = "on" | "down" | "checking" | "unplugged";
@@ -24,6 +25,14 @@ export function summary(list: Box[], st: States) {
     newCode: p.filter((b) => { const s = st[b.name]; return s?.kind === "ok" && s.h.newCode; }).map((b) => b.name),
   };
 }
+
+// The field leads of the Office: every pinged bridge with its shown name, its colour and its state, in name order (the
+// owner, 2026-12-09: "the field lead icon in office not showing how many bridge currently online with each color and
+// name from each bridge"). The field draws one lead per bridge that is on.
+export type FieldLead = { name: string; label: string; colour: string; word: Word };
+export const fieldLeads = (list: Box[], st: States, looks: Looks): FieldLead[] =>
+  pinged(list).map((b) => { const l = lookFor(looks, b.name); return { name: b.name, label: l.label, colour: l.colour, word: wordOf(b, st[b.name]) }; })
+    .sort((a, b) => a.name.localeCompare(b.name));
 
 // The bridge whose details show: the picked one while it is in the list, else the first that is down, else the first.
 export function pickOf(list: Box[], st: States, picked: string | null): Box | undefined {

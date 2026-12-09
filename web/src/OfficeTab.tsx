@@ -5,7 +5,7 @@ import type { Plan } from "./data";
 import { OfficeField } from "./OfficeField";
 import { OfficeView } from "./OfficeView";
 
-export function OfficeTab({ plans, plan, onOpenItem, onPickPlan }: { plans: Plan[]; plan?: Plan; onOpenItem?: (id: string) => void; onPickPlan?: (id: string) => void }) {
+export function OfficeTab({ plans, plan, onOpenItem, onPickPlan, bridges }: { plans: Plan[]; plan?: Plan; onOpenItem?: (id: string) => void; onPickPlan?: (id: string) => void; bridges?: Parameters<typeof OfficeField>[0]["bridges"] }) {
   const [mode, setMode] = useState<"now" | "replay">("now");
   // a plan picked in the list on the left opens its replays; the plan the tab came up with does not
   const first = useRef(plan?.id);
@@ -20,7 +20,7 @@ export function OfficeTab({ plans, plan, onOpenItem, onPickPlan }: { plans: Plan
         <button className={mode === "replay" ? "of-opt on" : "of-opt"} disabled={!plan} onClick={() => setMode("replay")}>Replays: {plan ? plan.title : "pick a plan"}</button>
       </div>
       {mode === "now" || !plan
-        ? <OfficeField plans={plans} onOpenItem={onOpenItem} onReplay={(id) => { first.current = id; onPickPlan?.(id); setMode("replay"); }} />
+        ? <OfficeField plans={plans} bridges={bridges} onOpenItem={onOpenItem} onReplay={(id) => { first.current = id; onPickPlan?.(id); setMode("replay"); }} />
         : <OfficeView key={plan.id} plan={plan} onOpenItem={onOpenItem} replay />}
     </>
   );

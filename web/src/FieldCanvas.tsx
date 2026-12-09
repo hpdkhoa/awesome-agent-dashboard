@@ -8,6 +8,9 @@ import { getSettings } from "./prefs";
 
 export type CWorker = { key: string; top: string; line: string; needs: boolean; kind: string; colour?: string }; // colour: its bridge's (the owner, 2026-12-08: "which agent run on which bridge will need to have that bridge color")
 export type CRoom = { key: string; name: string; lead: boolean; workers: CWorker[] };
+// A field lead: one per bridge that is on, in that bridge's colour, with its shown name (the owner, 2026-12-09: "the
+// field lead icon in office not showing how many bridge currently online with each color and name from each bridge").
+export type CLead = { key: string; name: string; colour: string };
 export type Hit = { t: "worker"; room: string; worker: string } | { t: "lead"; room: string } | { t: "main" } | { t: "review"; i: number };
 
 export const ROOM_COLOURS = ["#e8744c", "#6cc24a", "#c96fe0", "#e0c040", "#4cc0d8", "#e86a9a"];
@@ -17,10 +20,11 @@ const hash = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = 
 export const colourOf = (key: string) => ROOM_COLOURS[hash(key || "none") % ROOM_COLOURS.length];
 const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
-export function FieldCanvas({ rooms, review, leadName, tag, onHit }: { rooms: CRoom[]; review: number; leadName: string; tag: string; onHit?: (h: Hit) => void }) {
+// leads: the bridges that are on, of leadTotal pinged ones; undefined (the guest page) draws the one lead with no bridge.
+export function FieldCanvas({ rooms, review, leadName, tag, onHit, leads, leadTotal }: { rooms: CRoom[]; review: number; leadName: string; tag: string; onHit?: (h: Hit) => void; leads?: CLead[]; leadTotal?: number }) {
   const boxRef = useRef<HTMLDivElement>(null), cvRef = useRef<HTMLCanvasElement>(null), labsRef = useRef<HTMLDivElement>(null), tagRef = useRef<HTMLDivElement>(null);
-  const live = useRef({ rooms, review, leadName, tag, onHit });
-  live.current = { rooms, review, leadName, tag, onHit };
+  const live = useRef({ rooms, review, leadName, tag, onHit, leads, leadTotal });
+  live.current = { rooms, review, leadName, tag, onHit, leads, leadTotal };
   const hits = useRef<{ x: number; y: number; w: number; h: number; hit: Hit }[]>([]);
   const size = useRef({ W: 472, H: 200 });
 
@@ -68,9 +72,25 @@ export function FieldCanvas({ rooms, review, leadName, tag, onHit }: { rooms: CR
       seen = {};
       for (let i = 0; i < L.review && i < 5; i++) { const px = sh.x + 5 + i * 9; R(px, 27, 7, 11, "#e0a33a"); R(px + 1, 29, 5, 1, "#7a5510"); hs.push({ x: px - 2, y: 20, w: 11, h: 22, hit: { t: "review", i } }); }
       const lx = board.x + board.w + 14, ly = WALL - 17;
-      person(lx, ly, "#f0f0f0", "#ffffff", still ? 0 : Math.floor(now / 300) % 2);
-      hs.push({ x: lx - 6, y: ly - 6, w: 22, h: 26, hit: { t: "main" } });
-      lab("main", "room main", L.leadName, "", lx + 46, ly + 2, 84, W, H);
+      const walk = still ? 0 : Math.floor(now / 300) % 2;
+      if (!L.leads) {
+        person(lx, ly, "#f0f0f0", "#ffffff", walk);
+        hs.push({ x: lx - 6, y: ly - 6, w: 22, h: 26, hit: { t: "main" } });
+        lab("main", "room main", L.leadName, "", lx + 46, ly + 2, 84, W, H);
+      } else {
+        // one lead per bridge that is on: white cap, the shirt in the bridge's colour, its shown name under it
+        const avail = sh.x - 8 - lx, n = L.leads.length, total = L.leadTotal ?? n, slot = Math.max(12, Math.min(64, avail / Math.max(1, n)));
+        const count = total === 0 ? "no bridge plugged in" : `${n} of ${total}${fcols > 3 ? " bridges" : ""} on`;
+        lab("main", "room main", L.leadName, count, lx + avail / 2, 5, avail, W, H);
+        if (n === 0) { person(lx + slot / 2 - 4, ly, "#55555f", "#8a8a96", 0); hs.push({ x: lx + slot / 2 - 10, y: ly - 6, w: 20, h: 26, hit: { t: "main" } }); }
+        L.leads.forEach((b, i) => {
+          const cx = lx + slot * i + slot / 2;
+          if (cx + 6 > sh.x) return; // more bridges than the wall holds: the count and the legend still name every one
+          person(cx - 4, ly, b.colour, "#ffffff", walk);
+          hs.push({ x: cx - slot / 2, y: ly - 6, w: slot, h: 26, hit: { t: "main" } });
+          lab("lead:" + b.key, "bridge", cut(b.name, Math.max(3, Math.floor(slot / 4))), "", cx, ly + 14, slot - 1, W, H, b.colour); // a narrow field shortens the name; the legend and the card hold it whole
+        });
+      }
       lab("capB", "cap", "WORK, ALL ROOMS", "", board.x + board.w / 2, 7, board.w, W, H);
       lab("capR", "cap", "REVIEW " + L.review, "", sh.x + sh.w / 2, 7, sh.w, W, H);
       L.rooms.forEach((r, i) => {

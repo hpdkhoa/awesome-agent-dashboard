@@ -445,6 +445,10 @@ textarea, input, select { max-width: 100%; }
 .of-field .of-lab { pointer-events: none; cursor: default; }
 .of-field .of-lab.room b { color: #fff; }
 .of-field .of-lab.room { overflow: visible; }
+.of-field .of-lab.bridge b { color: #fff; font-size: 0.5625rem; line-height: 1.2; }
+.of-field .of-lab.main span { color: #d8d8e4; font-size: 0.5625rem; line-height: 1.2; }
+.of-bridges { list-style: none; margin: 0 0 0.5rem; padding: 0; }
+.of-bridges li { display: flex; align-items: center; gap: 0.5rem; }
 .of-field .of-lab.cap b { color: #f8f8f8; font-size: 0.5625rem; line-height: 1; }
 .of-field .of-lab.fast span { color: #9fd0ff; }
 .of-fast { color: #9fd0ff; }

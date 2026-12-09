@@ -40,3 +40,17 @@ describe("bridge health, several bridges", () => {
     expect(dataOf(box("x", { db: undefined }), list)).toBe("old bridge, update it");
   });
 });
+
+// the owner, 2026-12-09: "the field lead icon in office not showing how many bridge currently online with each color and
+// name from each bridge"
+describe("office field leads, one per bridge", () => {
+  it("every pinged bridge with its shown name, colour and state; unplugged left out; name order", async () => {
+    const { fieldLeads } = await import("../web/src/bridgeHealth");
+    const { looksOf } = await import("../web/src/look");
+    const boxes = [box("linux", { label: "Linux box", color: "#6cc24a" }), box("PC"), box("old", { plugged: false })];
+    const leads = fieldLeads(boxes, { PC: ok("PC"), linux: down() }, looksOf(boxes));
+    expect(leads.map((l) => [l.name, l.label, l.word])).toEqual([["linux", "Linux box", "down"], ["PC", "PC", "on"]]);
+    expect(leads[0].colour).toBe("#6cc24a");
+    expect(new Set(leads.map((l) => l.colour)).size).toBe(2);
+  });
+});

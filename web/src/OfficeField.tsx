@@ -12,7 +12,9 @@ import { useEffect, useMemo, useState } from "react";
 import { sendAsk, sendMessage, setLead, stopRun, useCommand, useFieldOrders, useInbox, useInboxSince, useLeads, useRoomOrders, useRuns, useRunsSince, useTracks, type InboxItem, type Plan, type Run } from "./data";
 import { FieldCanvas, colourOf, type CRoom, type Hit } from "./FieldCanvas";
 import { BoxTag, useLooks } from "./boxLook";
-import { lookFor } from "./look";
+import type { Box } from "./bridge";
+import { fieldLeads, type FieldLead, type States } from "./bridgeHealth";
+import { lookFor, looksOf, type Looks } from "./look";
 import { GuestView } from "./Guest";
 import { InboxView } from "./Inbox";
 import { ACTS, TurnRow } from "./OfficeView";
@@ -98,11 +100,20 @@ function LeadCard({ room, onReplay, given }: { room: Room; onReplay?: (planId: s
   );
 }
 
-function MainCard({ rooms, workers, turn, given }: { rooms: number; workers: number; turn: number; given?: Order[] }) {
+const WORD_DOT = { on: "working", down: "failed", checking: "", unplugged: "" };
+
+function MainCard({ rooms, workers, turn, given, leads, looks }: { rooms: number; workers: number; turn: number; given?: Order[]; leads?: FieldLead[]; looks: Looks }) {
   const read = useFieldOrders(), orders = given ? given.filter((o) => o.level === "field") : read;
+  const on = (leads ?? []).filter((l) => l.word === "on").length;
   return (
     <>
-      <h3>Field lead · the bridge</h3>
+      <h3>Field lead · {leads ? `${on} of ${leads.length} bridge${leads.length === 1 ? "" : "s"} on` : "the bridges: checking"}</h3>
+      {leads && (
+        <ul className="of-bridges" data-lead-bridges={on}>
+          {leads.map((l) => <li key={l.name} data-lead={l.name} data-word={l.word}><BoxTag name={l.name} looks={looks} /> <span className={"of-dot " + WORD_DOT[l.word]} />{l.word}</li>)}
+          {leads.length === 0 && <li className="muted">No bridge is plugged in.</li>}
+        </ul>
+      )}
       <div className="of-kv"><b>Rooms</b><span>{rooms} open, {workers} workers</span><b>Your turn</b><span>{turn} waiting</span></div>
       <p className="muted small">It decides over every room: which box runs a step, a pause before the usage limit, a tool call that hangs, and which questions reach your inbox. Each room's own lead decides inside its room.</p>
       <Section id="office.card.fieldorders" title="Orders of the field" extra={orders ? String(orders.length) : ""}>
@@ -164,11 +175,13 @@ function GuestBox({ plans }: { plans: Plan[] }) {
 
 export type Open = { t: "worker"; room: string; worker: string } | { t: "lead"; room: string } | { t: "main" } | { t: "paper"; id: string } | { t: "details"; id: string } | null;
 
-export function OfficeField({ plans, onOpenItem, onReplay, data }: {
+export function OfficeField({ plans, onOpenItem, onReplay, data, bridges }: {
   plans: Plan[]; onOpenItem?: (id: string) => void; onReplay?: (planId: string) => void;
+  bridges?: { list: Box[] | null; states: States }; // the page's one bridge check (Health.tsx useBridges): which bridges are on
   data?: { runs: Run[]; inbox: InboxItem[]; tracks: import("./field").Track[]; leads: Record<string, boolean>; orders?: Order[]; open?: Open }; // a check gives its own records
 }) {
-  const looks = useLooks();
+  // one look per bridge for the leads, the workers and the legend: the page's bridge list when given, else the registry read
+  const readLooks = useLooks(), looks = useMemo(() => (bridges?.list ? looksOf(bridges.list) : readLooks), [bridges?.list, readLooks]);
   const liveRuns = useRuns(), liveInbox = useInbox(), liveTracks = useTracks(), liveLeads = useLeads();
   const runs = data?.runs ?? liveRuns, inbox = data?.inbox ?? liveInbox, tracks = data?.tracks ?? liveTracks, leads = data?.leads ?? liveLeads;
   const [now, setNow] = useState(() => Date.now() / 1000);
@@ -180,6 +193,11 @@ export function OfficeField({ plans, onOpenItem, onReplay, data }: {
 
   const rooms: CRoom[] = F.rooms.map((r) => ({ key: r.planId, name: r.title, lead: r.lead,
     workers: r.workers.map((w) => ({ key: w.key, top: (w.step || "plan") + " · " + w.s + (w.asks > 1 ? ` · ${w.asks} asks` : ""), line: w.line, needs: w.st === "needs", kind: w.kind, colour: lookFor(looks, w.machine).colour })) }));
+  // the field leads: one per bridge that is on (the owner, 2026-12-09: "the field lead icon in office not showing how
+  // many bridge currently online with each color and name from each bridge")
+  const leadLooks = looks;
+  const bridgeLeads = bridges?.list ? fieldLeads(bridges.list, bridges.states, leadLooks) : undefined;
+  const leadsOn = bridgeLeads?.filter((l) => l.word === "on"), leadsOff = bridgeLeads?.filter((l) => l.word !== "on") ?? [];
   const onHit = (h: Hit) => setOpen(h.t === "review" ? (F.review[h.i] ? { t: "paper", id: F.review[h.i].id } : null) : h);
   const room = open && (open.t === "worker" || open.t === "lead") ? F.rooms.find((r) => r.planId === open.room) : undefined;
   const worker = open?.t === "worker" ? room?.workers.find((w) => w.key === open.worker) : undefined;
@@ -201,10 +219,13 @@ export function OfficeField({ plans, onOpenItem, onReplay, data }: {
           <div className={turn.length ? "of-chip hot" : "of-chip"}><b>Your turn</b>{turn.length}</div>
           <div className="of-chip"><b>Open plans with nobody (no room)</b>{F.quiet}</div>
         </div>
-        <FieldCanvas rooms={rooms} review={F.review.length} leadName="Field lead" tag="Now" onHit={onHit} />
+        <FieldCanvas rooms={rooms} review={F.review.length} leadName="Field lead" tag="Now" onHit={onHit}
+          leads={leadsOn?.map((l) => ({ key: l.name, name: l.label, colour: l.colour }))} leadTotal={bridgeLeads?.length} />
         {F.rooms.length === 0 && <p className="muted">Nobody works at this moment. A room opens when a session starts on a plan and closes when its last worker leaves.</p>}
         <ul className="of-legend">
-          <li><span className="of-dot" style={{ background: "#fff" }} />white cap = the field lead (the bridge)</li>
+          <li data-legend-leads={leadsOn?.length ?? ""}><span className="of-dot" style={{ background: "#fff" }} />white cap = a field lead, one per bridge that is on
+            {bridgeLeads ? <> ({leadsOn!.length} of {bridgeLeads.length}):{" "}{leadsOn!.map((l) => <BoxTag key={l.name} name={l.name} looks={leadLooks} />)}{leadsOn!.length === 0 && "none "}
+              {leadsOff.length > 0 && <span className="muted">not on: {leadsOff.map((l) => <BoxTag key={l.name} name={l.name} looks={leadLooks} />)}</span>}</> : " (checking)"}</li>
           <li><span className="of-dot" style={{ background: colourOf(F.rooms[0]?.planId ?? "x") }} />coloured cap = a room's lead (the plan's session); a star = it picks the next step</li>
           <li><span className="of-dot working" />green = step and session</li>
           <li data-legend-bridges>shirt and desk edge = the bridge it runs on:{" "}{[...new Set(F.rooms.flatMap((r) => r.workers.map((w) => w.machine)))].sort().map((m) => <BoxTag key={m} name={m} looks={looks} />)}{F.workers === 0 && "none at work"}</li>
@@ -238,7 +259,7 @@ export function OfficeField({ plans, onOpenItem, onReplay, data }: {
             )}
             {open!.t === "worker" && worker && room && <WorkerCard key={worker.key} w={worker} room={room} now={now} />}
             {open!.t === "lead" && room && <LeadCard room={room} onReplay={onReplay} given={data?.orders} />}
-            {open!.t === "main" && <MainCard rooms={F.rooms.length} workers={F.workers} turn={turn.length} given={data?.orders} />}
+            {open!.t === "main" && <MainCard rooms={F.rooms.length} workers={F.workers} turn={turn.length} given={data?.orders} leads={bridgeLeads} looks={leadLooks} />}
             {open!.t === "paper" && paper && <PaperCard item={paper} plan={planOf(paper.planId)} items={inbox} now={now} onOpen={onOpenItem} onDetails={onDetails} given={data?.orders} />}
             <div className="of-acts"><button onClick={() => setOpen(null)}>Close</button></div>
           </div>

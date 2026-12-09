@@ -358,7 +358,7 @@ export function Dashboard() {
             <ul className="list"><MoreRow pager={moreRuns} what="runs" /></ul>
           </>
         ) : tab === "office" ? (
-          <OfficeTab plans={plans ?? []} plan={plan ?? undefined} onOpenItem={openItem} onPickPlan={setPickedPlan} />
+          <OfficeTab plans={plans ?? []} plan={plan ?? undefined} onOpenItem={openItem} onPickPlan={setPickedPlan} bridges={bridges} />
         ) : tab === "plans" ? (
           plan ? (
             <>
