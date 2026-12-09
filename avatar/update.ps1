@@ -40,6 +40,7 @@ if (Test-Path $CommitFile) {
     if ($c -match '^[0-9a-f]{40}$') { $base = $c }
 }
 $rust = @(git -C $Root diff --name-only $base $head -- @RustPaths | Where-Object { $_ })
+if ($rust.Count -eq 0 -and $before -eq $head) { Done "OK up to date at $($head.Substring(0,7)), no build" }
 if ($rust.Count -eq 0) { Done "OK pulled $($head.Substring(0,7)): UI only, reloaded live, no build" }
 Say "Rust files changed since $($base.Substring(0,7)): $($rust -join ', ')"
 

@@ -203,7 +203,8 @@ pub async fn update_run() -> Result<String, String> {
             // stop the script too; it gets the display values to start hayaku again when there is no service
             let mut sd = Command::new("systemd-run");
             sd.args(["--user", "--collect", "--quiet"]);
-            for v in ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "PATH", "HOME"] {
+            for v in ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "PATH", "HOME",
+                      "BROWSER", "WEBKIT_DISABLE_DMABUF_RENDERER"] {
                 if std::env::var_os(v).is_some() {
                     sd.arg(format!("--setenv={v}"));
                 }

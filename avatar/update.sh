@@ -5,8 +5,9 @@
 # (so the running exe isn't locked), then stops the AgentAvatar task, copies the new exe over and starts the task"
 # "UI changes (css/js/html) refresh live: hayaku reads ui/ from disk and watches it ... A git pull then shows in about 1 s"
 # Here the task is the systemd user service "hayaku" (wsl/install-hayaku-wsl.sh makes it); without it the process.
-#   Run:   bash avatar/update.sh
+#   Run:   bash avatar/update.sh             (--rebuild: build even when no Rust file changed, for a build of unknown commit)
 set -u
+REBUILD=0; [ "${1:-}" = --rebuild ] && REBUILD=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(dirname "$HERE")"
 NEXT="$HERE/target-next"
@@ -38,7 +39,11 @@ if [ -f "$COMMIT_FILE" ]; then
   [[ "$c" =~ ^[0-9a-f]{40}$ ]] && base="$c"
 fi
 rust="$(git -C "$ROOT" diff --name-only "$base" "$head" -- "${RUST_PATHS[@]}")"
-[ -n "$rust" ] || done_ "OK pulled ${head:0:7}: UI only, reloaded live, no build"
+[ "$REBUILD" = 1 ] && rust="${rust:-(--rebuild)}"
+if [ -z "$rust" ]; then
+  [ "$before" = "$head" ] && done_ "OK up to date at ${head:0:7}, no build"
+  done_ "OK pulled ${head:0:7}: UI only, reloaded live, no build"
+fi
 say "Rust files changed since ${base:0:7}: $(echo $rust)"
 
 [ ! -f "$HOME/.cargo/env" ] || . "$HOME/.cargo/env"
