@@ -101,9 +101,11 @@ class Claims:
         else:
             raise ValueError("A claim is a step or a folder.")
         mine = {"key": key, "kind": kind, "planId": plan_id, "stepId": step_id, "folder": folder, "machine": self.machine,
-                "sessionId": session_id, "runId": run_id, "by": by, "at": now_iso()}
+                "sessionId": session_id, "runId": run_id, "by": by, "at": now_iso(),
+                "hlc": orders.now_stamp(self.local, self.machine)}  # the hybrid logical clock (orders.py)
         if not self.fs.create(f"claims/{key}", mine):
             held = self.fs.get(f"claims/{key}") or {}
+            orders.receive(str(held.get("hlc") or ""))  # its box's stamp: this box's next order comes after it
             if held and not self.ours(str(held.get("machine") or "")):
                 age = self.dead(held["machine"])
                 if age is None:

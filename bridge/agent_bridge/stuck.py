@@ -99,7 +99,7 @@ class Watchdog:
 
     def track(self, now: float) -> None:
         """track.py: every track.EVERY seconds each going run's new tool calls are read and its runTracks row written,
-        only when a call was added. A run gone from the bridge loses its row."""
+        only when a call was added. A run gone from the bridge loses its row; its last lines move onto its commands doc."""
         r = self.runs
         self.last_track = now
         for cid in list(r.procs):
@@ -114,6 +114,14 @@ class Watchdog:
                 self.tracked.add(cid)
         for cid in [c for c in self.tracked if c not in r.procs]:
             self.tracked.discard(cid)
+            # the last track.KEEP lines stay with the run for the replay (the owner, 2026-12-09, review 9d9e4e5d:
+            # "Keep the last 8 lines")
+            t = self.calls.get(cid)
+            if t is not None and t.track.last:
+                try:
+                    r.store.update(f"commands/{cid}", {"track": {"n": t.track.n, "files": len(t.track.files), "last": list(t.track.last)}})
+                except Exception:  # noqa: BLE001: the replay only loses its lines
+                    pass
             try:
                 r.store.delete(f"runTracks/{cid}")
             except Exception:  # noqa: BLE001: a row left behind is only an old line

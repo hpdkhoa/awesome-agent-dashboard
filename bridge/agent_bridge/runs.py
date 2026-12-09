@@ -860,10 +860,11 @@ class Runs:
         text = str(res.get("result") or "")
         at = at or reset_time(text, datetime.now(timezone.utc))
         auto = self._auto_runs()
+        sets = {}  # event sourced (orders.py, the owner 2026-12-09: "Event sourced"): the pause is the order's change
         with self.auto_lock:
             for k in [k for k, a in auto.items() if a["by"] == "last"]:
                 del auto[k]
-                self.store.update(f"commands/{k}", {"autoContinue": False, "autoBy": None})
+                sets[f"commands/{k}"] = {"autoContinue": False, "autoBy": None}
             if at is not None:
                 auto[cid] = {"due": at.timestamp() + LIMIT_MARGIN, "by": "last"}
         fields = {"status": "paused", "endedAt": now_iso(), "error": redact(text, 300),
@@ -872,11 +873,12 @@ class Runs:
                   "autoContinue": at is not None, "autoBy": "last" if at else None}
         if stage:
             fields["stage"] = stage
-        self.store.update(f"commands/{cid}", fields)
+        sets[f"commands/{cid}"] = fields
         c = self.store.get(f"commands/{cid}") or {}
         orders.note(self.store, orders.FIELD, "usage limit", "Paused a run" + (f" of step {c['stepId']}" if c.get("stepId") else ""),
                     (stage or "the usage limit cut it") + (f"; it goes on by itself at {fields['pausedUntil']}" if at else "; no reset time was read"),
-                    plan=c.get("planId", ""), step=c.get("stepId") or "", session=c.get("sessionId", ""), run=cid, machine=self.machine)
+                    plan=c.get("planId", ""), step=c.get("stepId") or "", session=c.get("sessionId", ""), run=cid, machine=self.machine,
+                    changes={"set": sets})
 
     def retry_lost_server(self, cid: str, error: str) -> str | None:
         """Sends a run that failed because the inbox server was missing again, once: the new command's id, or None

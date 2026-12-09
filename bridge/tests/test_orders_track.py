@@ -192,6 +192,8 @@ def test_the_track_row_follows_the_runs_calls_and_goes_when_the_run_is_gone(tmp_
     t[0] += 6
     w.scan()
     assert r.store.get("runTracks/r1") is None
+    kept = r.store.get("commands/r1")["track"]  # the last 8 lines stay with the run for the replay
+    assert (kept["n"], kept["files"], len(kept["last"])) == (14, 1, KEEP) and kept["last"][0]["text"] == row["last"][0]["text"]
 
 
 # ---- Ask
