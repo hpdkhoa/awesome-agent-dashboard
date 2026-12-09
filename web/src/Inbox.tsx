@@ -8,6 +8,7 @@ import { relPath, tmpFolderOf, versionFolderOf } from "./planCheck";
 import { dotState, isSaved, nextTodo, step, swipeDir } from "./phone";
 import { Example } from "./Example";
 import { Md } from "./Markdown";
+import { SEND_KEY_HINT, onSendKey } from "./sendKey";
 import { MoreMenu } from "./MoreMenu";
 import { fileName, openFile } from "./FileView";
 import { Section } from "./Section";
@@ -687,7 +688,8 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
           <textarea
             value={text}
             rows={3}
-            placeholder="Optional note"
+            placeholder={item.kind === "result" ? `Optional note (${SEND_KEY_HINT}: Mark reviewed)` : "Optional note"}
+            onKeyDown={onSendKey(() => send(text.trim() ? "Reviewed, see note" : ""), busy || item.kind !== "result")}
             onChange={(e) => {
               setText(e.target.value);
               setError("");
