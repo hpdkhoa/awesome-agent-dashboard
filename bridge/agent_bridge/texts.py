@@ -233,12 +233,64 @@ def replies_of(path: Path, item_id: str) -> list[str]:
     return [t for _, t in out]
 
 
+def _out_cwd(out: str) -> str:
+    """The folder a run worked in, from its record's first lines."""
+    for line in out.splitlines()[:50]:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and e.get("type") == "system" and e.get("subtype") == "init":
+            return str(e.get("cwd") or "")
+    return ""
+
+
+def _log_cwd(path: Path) -> str:
+    """The folder a session works in, from its log's first lines."""
+    try:
+        with open(path, "rb") as f:
+            for i, raw in enumerate(f):
+                if i >= 50:
+                    break
+                try:
+                    d = json.loads(raw)
+                except (ValueError, UnicodeDecodeError):
+                    continue
+                if isinstance(d, dict) and d.get("cwd"):
+                    return str(d["cwd"])
+    except OSError:
+        pass
+    return ""
+
+
+def named_in(text: str, cwd: str = "") -> list[str]:
+    """The files a text names as the page shows them (a link, a `path`, a plain drive path), as full paths. A relative
+    one is read from cwd; without cwd it is left out."""
+    from .filelinks import _DRIVE, file_refs
+    from .files import clean
+
+    out: list[str] = []
+    for r in file_refs(text) + _DRIVE.findall(text):
+        p = clean(str(r).rstrip(".,;:"))
+        full = p if os.path.isabs(p) else (os.path.join(cwd, p) if cwd and p else "")
+        if full and full not in out:
+            out.append(os.path.normpath(full))
+    return out
+
+
 class Texts:
-    def __init__(self, logs: Path | None, out_dir: Path | None, local=None, store=None, on_pictures=None):
+    def __init__(self, logs: Path | None, out_dir: Path | None, local=None, store=None, on_pictures=None, on_named=None):
         self.logs, self.out_dir = logs, out_dir
         self.on_pictures = on_pictures  # the file viewer's allow_made: a listed picture outside WORK_ROOTS is served
+        # the file viewer's allow_named (the owner, 2026-12-09: "Json a run named", "all text files included"): a text
+        # file named in a text this class sends to the page is served, also outside WORK_ROOTS
+        self.on_named = on_named
         self.local = local  # localsearch.LocalSearch (step i6), or None
         self.store = store  # the records' search and human copy (plan bf73af63 F1)
+
+    def _name(self, text: str, cwd: str) -> None:
+        if self.on_named and text:
+            self.on_named(named_in(text, cwd))
 
     def log_of(self, session_id: str) -> Path | None:
         if not self.logs or not self.logs.is_dir() or not session_id or "/" in session_id or "\\" in session_id:
@@ -255,6 +307,7 @@ class Texts:
             raise ValueError("no turn in this session's log yet")
         n = turn if turn and 1 <= turn <= len(turns) else len(turns)
         t = turns[n - 1]
+        self._name(t["text"], _log_cwd(path))
         return {"n": n, "at": t["at"], "prompt": t["prompt"], "text": t["text"], "chars": len(t["text"]),
                 "turns": [{"n": x["n"], "at": x["at"], "prompt": x["prompt"], "chars": len(x["text"])} for x in turns]}
 
@@ -264,8 +317,10 @@ class Texts:
         path = self.out_dir / f"{run_id}.out"
         if not path.is_file():
             raise ValueError("no record of this run on this PC")
-        r = parse_result(path.read_text(encoding="utf-8", errors="replace"))
+        out = path.read_text(encoding="utf-8", errors="replace")
+        r = parse_result(out)
         text = redact(str(r.get("result") or ""), NO_CAP)
+        self._name(text, _out_cwd(out))
         return {"text": text, "chars": len(text), "isError": bool(r.get("is_error"))}
 
     def pictures(self, run_id: str, since: str = "") -> dict:
@@ -292,8 +347,10 @@ class Texts:
         path = self.out_dir / f"{run_id}.out"
         if not path.is_file():
             return {"text": "", "chars": 0, "cut": False, "tools": 0, "started": False, "done": False}
-        r = live_of(path.read_text(encoding="utf-8", errors="replace"))
+        out = path.read_text(encoding="utf-8", errors="replace")
+        r = live_of(out)
         r["text"] = redact(r["text"], NO_CAP)
+        self._name(r["text"], _out_cwd(out))
         return r
 
     def reply(self, session_id: str, item_id: str, k: int) -> dict:
@@ -304,6 +361,7 @@ class Texts:
         if not 0 <= k < len(texts):
             raise ValueError("no such reply in this session's log")
         text = redact(texts[k], NO_CAP)
+        self._name(text, _log_cwd(path))
         return {"text": text, "chars": len(text), "k": k, "of": len(texts)}
 
     def answer(self, body: dict) -> dict:

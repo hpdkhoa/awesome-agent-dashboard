@@ -13,6 +13,7 @@ the tunnel. Two calls:
   "Phục vụ đúng ảnh đã đính kèm"; widened 2026-11-17: "the image ... is coorect but the files is not, I check a md file
   still not show"): a file outside WORK_ROOTS whose exact path a report attached (a step's evidence set or a result's
   files), any kind but a secret, is served alone, on a ticket for that one file; its folder and siblings stay closed.
+  The same one-file ticket serves a picture a run made (allow_made) and a text file a run named (allow_named).
 - POST /usage with the owner's token and {what: "claude" | "firestore"}: the Claude plan windows or the bridge's
   Firestore counts for today (usage.py), never stored (the owner's pick, 2026-11-09: "Both ... two separated button
   for claude and firestore").
@@ -61,6 +62,17 @@ SECRET_EXTS = {".pem", ".key", ".p12", ".pfx", ".keystore", ".jks"}
 def secret(name: str) -> bool:
     n = os.path.basename(name).lower()
     return n.startswith(SECRET_NAMES) or os.path.splitext(n)[1] in SECRET_EXTS
+
+
+# a text file a run named outside WORK_ROOTS is never served under a name like these (allow_named)
+KEY_WORDS = ("token", "secret", "credential", "service-account", "service_account")
+KEY_NAMES = (".claude.json",)
+TEXT_EXTS = tuple(sorted(KINDS["text"] | KINDS["md"]))
+
+
+def key_like(name: str) -> bool:
+    n = os.path.basename(name).lower()
+    return secret(n) or n.startswith(KEY_NAMES) or any(w in n for w in KEY_WORDS)
 
 
 def kind_of(name: str) -> str:
@@ -119,7 +131,8 @@ class Files:
         self.attached = attached  # () -> the paths reports attached (evidence pictures, result files)
         self._att: set[str] = set()
         self._att_at = float("-inf")
-        self.made: set[str] = set()  # the exact pictures a run made, as the bridge itself listed them (allow_made)
+        # the exact pictures a run made (allow_made) and the text files a run named (allow_named), as the bridge listed them
+        self.made: set[str] = set()
         self.tickets: dict[str, tuple[str, float]] = {}  # ticket -> (root, expiry)
         self.lock = threading.Lock()
 
@@ -136,6 +149,16 @@ class Files:
 
         with self.lock:
             self.made.update(_norm(p) for p in paths if os.path.isabs(p) and p.lower().endswith(PIC_EXTS) and not secret(p))
+
+    def allow_named(self, paths) -> None:
+        """The text files a run or a session named in a text the bridge itself sent to the page are served by their
+        exact path, old or new, each alone (the owner, 2026-12-09, question "Which json files outside the work folders
+        should the file viewer open?": "Json a run named", note "all text files included"). Only the bridge's own
+        reading of its own text reaches here (texts.py Texts._name), never a path the page sends; text kinds only; a
+        secret name or a name like a key (key_like) never."""
+        with self.lock:
+            self.made.update(_norm(p) for p in paths
+                             if os.path.isabs(p) and p.lower().endswith(TEXT_EXTS) and not key_like(p))
 
     def is_attached(self, full: str) -> bool:
         """The exact file a report attached (the owner's pick "Phục vụ đúng ảnh đã đính kèm", widened to every file kind

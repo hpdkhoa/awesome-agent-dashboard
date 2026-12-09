@@ -108,7 +108,7 @@ export function PcText({ session, run, reply, cwd }: { session?: string; run?: s
 export const isLocal = (href?: string) =>
   !!href && !href.startsWith("#") && (/^[a-zA-Z]:[\\/]/.test(href) || href.startsWith("file:") || !/^[a-z][a-z0-9+.-]*:/i.test(href));
 
-const FILE_RE = /^[\w.\-\\/:~ ]+\.(png|jpe?g|gif|webp|svg|avif|html?|pdf|md|mp4|webm|mov|txt|log|json|csv|py|ts|tsx|go)(:\d+)?$/i;
+const FILE_RE = /^[\w.\-\\/:~ ]+\.(png|jpe?g|gif|webp|svg|avif|html?|pdf|md|mp4|webm|mov|txt|log|jsonl?|csv|tsv|py|ts|tsx|js|mjs|go|rs|c|h|cpp|cu|css|ya?ml|toml|ini|sh|ps1|sql|xml)(:\d+)?$/i;
 export const looksLikeFile = (s: string) => FILE_RE.test(s) && /[\\/.]/.test(s);
 
 // A file link shows the file's name only; the full path stays in the link (its title, and the viewer's ask), the owner,

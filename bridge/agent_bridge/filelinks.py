@@ -12,7 +12,7 @@ from .files import clean, inside, secret
 FENCE = re.compile(r"^(```|~~~).*?^\1", re.S | re.M)
 LINK = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 CODE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
-FILE_RE = re.compile(r"^[\w.\-\\/:~ ]+\.(png|jpe?g|gif|webp|svg|avif|html?|pdf|md|mp4|webm|mov|txt|log|json|csv|py|ts|tsx|go)(:\d+)?$", re.I)
+FILE_RE = re.compile(r"^[\w.\-\\/:~ ]+\.(png|jpe?g|gif|webp|svg|avif|html?|pdf|md|mp4|webm|mov|txt|log|jsonl?|csv|tsv|py|ts|tsx|js|mjs|go|rs|c|h|cpp|cu|css|ya?ml|toml|ini|sh|ps1|sql|xml)(:\d+)?$", re.I)
 SCHEME = re.compile(r"^[a-z][a-z0-9+.\-]*:", re.I)
 
 

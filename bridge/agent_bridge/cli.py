@@ -297,7 +297,7 @@ def main(argv: list[str] | None = None) -> None:
             if runs is not None:  # step i4: a folder added on the page is served at once
                 runs.on_roots.append(lambda roots: [files.add_root(r) for _, r in roots])
             serve(files,
-                  list(cfg.site_origins), cfg.files_port, Texts(cfg.logs, data_dir() / "runs", local, store, on_pictures=files.allow_made), health=health,
+                  list(cfg.site_origins), cfg.files_port, Texts(cfg.logs, data_dir() / "runs", local, store, on_pictures=files.allow_made, on_named=files.allow_named), health=health,
                   data=_data_api(store) if is_local(store) else None,
                   packs=_packs(store) if is_local(store) else None, sends=runs.sends if runs is not None else None)
             store.put_many({"meta/files": {"url": cfg.files_url}})

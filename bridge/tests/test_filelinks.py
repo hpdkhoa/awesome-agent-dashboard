@@ -68,3 +68,13 @@ def test_attached_paths_takes_report_text_links():
     for want in (r"K:\ask\g.png", "K:/ask/h.html", r"K:\ask\i.txt"):  # a question's files, option details, thread
         assert want in got
     assert r"K:\story\the-gioi-v1.md" in got  # a board material opens too
+
+
+def test_every_text_kind_the_viewer_shows_is_a_file_link():
+    # the owner, 2026-12-09, "Script paths as links": "All text kinds the viewer shows"
+    from agent_bridge.files import KINDS
+    from agent_bridge.filelinks import looks_like_file
+
+    for ext in sorted(KINDS["text"] | KINDS["md"] - {".markdown"}):
+        assert looks_like_file("K:/w/tools/run" + ext), ext
+    assert file_refs("`wsl/install-hayaku-wsl.sh` `a/b.ps1` `conf.yaml` `x.exe`") == ["wsl/install-hayaku-wsl.sh", "a/b.ps1", "conf.yaml"]

@@ -171,3 +171,56 @@ def test_a_listed_run_picture_outside_the_work_folders_is_served_alone(tmp_path)
         assert files.made == {p for p in files.made if p.endswith("made.png")}
     finally:
         srv.shutdown()
+
+
+def test_a_text_file_a_run_named_outside_the_work_folders_is_served_alone(tmp_path):
+    # the owner, 2026-12-09, "Json a run named", note "all text files included": named in a text the bridge sent, old or new
+    import os
+    import time
+
+    root, far, out = tmp_path / "work", tmp_path / "far", tmp_path / "runs"
+    for d in (root, far, out):
+        d.mkdir()
+    (far / "firebase.json").write_text('{"a": 1}')
+    (far / "setup.sh").write_text("echo hi")
+    (far / "beside.json").write_text("{}")
+    (far / "token.json").write_text("{}")
+    (far / "app.exe").write_bytes(b"MZ")
+    (root / "rel.md").write_text("in the work folder")
+    old = time.time() - 30 * 86400
+    os.utime(far / "firebase.json", (old, old))  # written a month before the run: served all the same
+    said = (f"see `{far / 'firebase.json'}` and [the script]({(far / 'setup.sh').as_posix()}), "
+            f"never `{far / 'token.json'}` or `{far / 'app.exe'}`; plain {far / 'firebase.json'}.")
+    ev = [{"type": "system", "subtype": "init", "cwd": str(root)}, {"type": "result", "result": said}]
+    (out / "run1.out").write_text("\n".join(json.dumps(e) for e in ev), encoding="utf-8")
+    files = Files([("work", str(root))], verify)
+    srv = serve(files, ["https://agent.example.com"], 0, texts=Texts(None, out, on_named=files.allow_named))
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert call(base, "/ticket", {"path": str(far / "firebase.json")})[0] == 400  # not named yet: outside WORK_ROOTS
+        assert call(base, "/text", {"run": "run1"})[0] == 200
+        for name, data in (("firebase.json", b'{"a": 1}'), ("setup.sh", b"echo hi")):
+            st, _, body = call(base, "/ticket", {"path": str(far / name), "cwd": ""})
+            assert st == 200 and call(base, json.loads(body)["url"])[2] == data
+        for name in ("beside.json", "token.json", "app.exe"):  # not named; a name like a key; not a text kind
+            assert call(base, "/ticket", {"path": str(far / name)})[0] == 400
+        files.allow_named([str(far / ".claude.json"), str(far / "my-secret.yml"), str(far / ".credentials.json"),
+                           str(far / "service-account-x.json"), str(far / ".env.json"), "rel.json"])
+        assert sorted(os.path.basename(p) for p in files.made) == ["firebase.json", "setup.sh"]
+    finally:
+        srv.shutdown()
+
+
+def test_named_files_of_a_session_turn_and_a_live_run(tmp_path):
+    from agent_bridge.texts import named_in
+
+    far = tmp_path / "far"
+    far.mkdir()
+    (far / "a.json").write_text("{}")
+    got: list[str] = []
+    logs = write_log(tmp_path, [line("user", "q", "2026-12-09T01:00:00Z", origin={"kind": "human"}),
+                                line("assistant", [{"type": "text", "text": f"made `{far / 'a.json'}`"}], "2026-12-09T01:00:01Z", mid="a1")])
+    Texts(logs, None, on_named=got.extend).session("sess1", None)
+    assert got == [str(far / "a.json")]
+    assert named_in("`notes/x.md` and `y.toml`", str(tmp_path)) == [str(tmp_path / "notes" / "x.md"), str(tmp_path / "y.toml")]
+    assert named_in("`notes/x.md`") == []  # a relative path with no folder

@@ -14,7 +14,7 @@ export type BoardMaterial = Material & { auto?: boolean }; // auto: gathered fro
 const FENCE = /^(```|~~~).*?^\1/gms;
 const LINK = /!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
 const CODE = /(?<!`)`([^`\n]+)`(?!`)/g;
-const FILE_RE = /^[\w.\-\\/:~ ]+\.(png|jpe?g|gif|webp|svg|avif|html?|pdf|md|mp4|webm|mov|txt|log|json|csv|py|ts|tsx|go)(:\d+)?$/i;
+const FILE_RE = /^[\w.\-\\/:~ ]+\.(png|jpe?g|gif|webp|svg|avif|html?|pdf|md|mp4|webm|mov|txt|log|jsonl?|csv|tsv|py|ts|tsx|js|mjs|go|rs|c|h|cpp|cu|css|ya?ml|toml|ini|sh|ps1|sql|xml)(:\d+)?$/i;
 const isLocal = (h: string) => !!h && !h.startsWith("#") && (/^[a-zA-Z]:[\\/]/.test(h) || h.startsWith("file:") || !/^[a-z][a-z0-9+.-]*:/i.test(h));
 const looksLikeFile = (s: string) => FILE_RE.test(s) && /[\\/.]/.test(s);
 

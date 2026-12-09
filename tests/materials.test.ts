@@ -11,6 +11,8 @@ const step = (reply: string, report?: object) =>
 describe("materials", () => {
   it("finds links and code paths, not fenced code or web links", () => {
     expect(fileRefs("[map](<map/a-v1.svg>) `the-gioi-v2.md` [web](https://x.io/a.md)\n```\n`b.md`\n```")).toEqual(["map/a-v1.svg", "the-gioi-v2.md"]);
+    // the owner, 2026-12-09, "All text kinds the viewer shows": a script path is a file link too
+    expect(fileRefs("`wsl/install-hayaku-wsl.sh` `a/b.ps1` `conf.yaml` `x.exe`")).toEqual(["wsl/install-hayaku-wsl.sh", "a/b.ps1", "conf.yaml"]);
   });
 
   it("families drop the -vN ending", () => {
