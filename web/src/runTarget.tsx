@@ -31,15 +31,21 @@ export function useBridges(): Bridge[] {
   return names.sort().map((name) => {
     const m = (machines ?? []).find((x) => x.name === name);
     const age = m?.seenAt ? (now - Date.parse(m.seenAt)) / 1000 : null;
-    return { name, online: age != null && age < BRIDGE_LIVE_S, providers: m?.avatar?.providers ?? null, folders: m?.folders ?? [] };
+    // or its registry entry, written every 15 minutes (registry.py KEEPALIVE_SECONDS), when its own record is not read
+    const r = reg.find((b) => b.name === name)?.seenAt;
+    const regAge = r ? (now - Date.parse(r)) / 1000 : null;
+    return { name, online: (age != null && age < BRIDGE_LIVE_S) || (regAge != null && regAge < 900 + BRIDGE_LIVE_S), providers: m?.avatar?.providers ?? null, folders: m?.folders ?? [] };
   });
 }
 
-const OLD = "this bridge publishes no provider list: restart it on the new code";
-export const provOf = (b: Bridge | undefined, p: ProviderName) =>
-  !b ? { ok: false, why: "pick a bridge", models: [] as ProvModel[] }
-    : !b.providers ? { ok: false, why: OLD, models: [] as ProvModel[] }
-    : { ok: !!b.providers[p]?.ok, why: b.providers[p]?.why || (b.providers[p] ? "" : OLD), models: b.providers[p]?.models ?? [] };
+const OLD = "this bridge runs older code with no model list: press Update on it under Bridge health";
+// a provider with no models list comes from a bridge on older code (before c0ca370): it says on, but lists nothing to pick
+export const provOf = (b: Bridge | undefined, p: ProviderName) => {
+  const x = b?.providers?.[p];
+  return !b ? { ok: false, why: "pick a bridge", models: [] as ProvModel[] }
+    : !x || !Array.isArray(x.models) ? { ok: false, why: OLD, models: [] as ProvModel[] }
+    : { ok: !!x.ok, why: x.why || "", models: x.models };
+};
 
 export type Target = { box: string; provider: ProviderName | ""; model: string; effort: string; server: string;
   models: ProvModel[]; efforts: string[] | null; bridge?: Bridge; why: string };

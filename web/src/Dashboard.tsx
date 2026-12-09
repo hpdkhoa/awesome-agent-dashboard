@@ -283,6 +283,7 @@ export function Dashboard() {
           </div>
         ) : tab === "office" ? (
           <>
+            <div className="pad"><StartForm machines={machines ?? []} /></div>
             <PlanList plans={shownPlans} items={inbox} picked={plan?.id} onPick={setPickedPlan} />
             <ul className="list"><MoreRow pager={morePlans} what="plans" /></ul>
           </>
@@ -296,6 +297,7 @@ export function Dashboard() {
           </>
         ) : tab === "inbox" ? (
           <>
+            <div className="pad"><StartForm machines={machines ?? []} /></div>
             <InboxList items={items} picked={item?.id} onPick={pickItem} />
             <ul className="list"><MoreRow pager={moreInbox} what="items" /></ul>
             <div className="pad"><CoordinatorList /></div>
@@ -303,6 +305,7 @@ export function Dashboard() {
         ) : (
         <>
         <div className="pad">
+          <StartForm machines={machines ?? []} />
           <LocalSearch onPick={setPicked} known={new Set(sessions.map((s) => s.id))} />
         </div>
         <ul className="list">

@@ -1,7 +1,7 @@
 // Where a run goes (the owner, 2026-12-09: "A: hayaku order everywhere"; "A: each bridge publishes its list"; "A: per
 // bridge"; "A: Claude only there"; vLLM "A: list it"): the picks resolve only from what each bridge publishes.
 import { describe, expect, it } from "vitest";
-import { resolve, type Bridge } from "../web/src/runTarget";
+import { provOf, resolve, type Bridge } from "../web/src/runTarget";
 
 const claude = { ok: true, why: "", models: [{ name: "claude-opus-5-5", efforts: ["low", "medium", "high"] }, { name: "claude-fable-5-2", efforts: ["low", "medium"] }] };
 const pc: Bridge = { name: "pc", online: true, folders: [], providers: {
@@ -46,6 +46,12 @@ describe("run target", () => {
     const t = resolve([pc, linux], {}, { box: "pc" }, "linux", true);
     expect([t.box, t.provider, t.model]).toEqual(["linux", "claude", ""]);
     expect(t.why).toBe("pick a model");
+  });
+  it("a bridge on code before the lists says Claude on but lists nothing: it counts as off, with Update as the fix", () => {
+    const st1: Bridge = { name: "st1", online: true, folders: [], providers: { claude: { ok: true, why: "" }, local: { ok: false, why: "no model on this box" } } };
+    const t = resolve([st1], {}, {});
+    expect(t.provider).toBe("");
+    expect(provOf(st1, "claude").why).toMatch(/Update/);
   });
   it("a bridge too old to publish its list offers nothing and says to restart it", () => {
     const t = resolve([old], {}, {});
