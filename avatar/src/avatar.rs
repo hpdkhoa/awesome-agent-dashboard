@@ -1,6 +1,6 @@
 //! Avatar per status (plan b73e97ad, step p7; the owner's picks, 2026-11-11: "Your files + built-in fallback",
 //! config "All 3", 4th status "Yes, NEEDS YOU"). The badge shows one image per status. The images live in one folder,
-//! %APPDATA%\agent-avatar\avatars, named in avatar.json there. Three ways set them: the right-click Avatar menu (pick a
+//! %APPDATA%\agent-avatar\avatars, named in avatar.json there. Three ways set them: the MENU box's AVATAR rows (pick a
 //! file), a file dropped on the badge (asks which status), or editing avatar.json (reloads live). Picked and dropped
 //! files are copied into the folder; only files inside the folder are ever read. A missing or broken file shows the
 //! built-in robot (drawn by the page).
@@ -11,12 +11,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
-use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, Wry};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-
-// the packs the menu shows (id, name): the Remove confirm names the pack (the owner, 2026-11-18: "both")
-static PACKS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+use tauri_plugin_dialog::DialogExt;
 
 pub const STATUSES: [(&str, &str); 4] =
     [("in_progress", "In progress"), ("done", "Done"), ("offline", "Offline"), ("needs_you", "Needs you")];
@@ -142,56 +139,13 @@ pub fn set(app: &AppHandle, status: &str, src: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The right-click Avatar submenu: one item per status (its file or "robot"), the folder, the robot for all; then the
-/// packs (the owner's picks 2026-11-17 "B+file", "only pictures"): the bridge's packs with a tick on the one hayaku
-/// follows, save the current pictures as a pack, export and import a .hayaku file.
-pub fn submenu(app: &AppHandle, packs: &[(String, String)], current: Option<&str>) -> tauri::Result<Submenu<Wry>> {
+/// The MENU box's AVATAR rows: each status, its label, and the file it shows now ("robot" when none).
+pub fn labels() -> Vec<(String, String, String)> {
     let c = cfg();
-    let mut items: Vec<MenuItem<Wry>> = Vec::new();
-    for (k, label) in STATUSES {
-        let now = c.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("robot");
-        items.push(MenuItem::with_id(app, format!("avatar-{k}"), format!("{label}: {now}…"), true, None::<&str>)?);
-    }
-    let sep = PredefinedMenuItem::separator(app)?;
-    let open = MenuItem::with_id(app, "avatar-open", "Open avatar folder", true, None::<&str>)?;
-    let robot = MenuItem::with_id(app, "avatar-robot", "Use built-in robot", true, None::<&str>)?;
-    let mut pitems: Vec<CheckMenuItem<Wry>> = Vec::new();
-    for (id, name) in packs.iter().take(40) {
-        pitems.push(CheckMenuItem::with_id(app, format!("pack:{id}"), name, true, current == Some(id.as_str()), None::<&str>)?);
-    }
-    let none = MenuItem::with_id(app, "pack-none", "No pack on the bridge (or not signed in)", false, None::<&str>)?;
-    let mut prefs: Vec<&dyn IsMenuItem<Wry>> = pitems.iter().map(|i| i as &dyn IsMenuItem<Wry>).collect();
-    if prefs.is_empty() {
-        prefs.push(&none);
-    }
-    let packs_menu = Submenu::with_items(app, "Packs", true, &prefs)?;
-    // Remove a pack (the owner's pick 2026-11-18 "both": here with a confirm, and Delete on the dashboard page)
-    *PACKS.lock().unwrap() = packs.iter().take(40).cloned().collect();
-    let mut ritems: Vec<MenuItem<Wry>> = Vec::new();
-    for (id, name) in packs.iter().take(40) {
-        ritems.push(MenuItem::with_id(app, format!("pack-rm:{id}"), name, true, None::<&str>)?);
-    }
-    let rnone = MenuItem::with_id(app, "pack-rm-none", "No pack to remove", false, None::<&str>)?;
-    let mut rrefs: Vec<&dyn IsMenuItem<Wry>> = ritems.iter().map(|i| i as &dyn IsMenuItem<Wry>).collect();
-    if rrefs.is_empty() {
-        rrefs.push(&rnone);
-    }
-    let remove_menu = Submenu::with_items(app, "Remove pack", true, &rrefs)?;
-    let save_pack = MenuItem::with_id(app, "pack-save", "Save current as pack", true, None::<&str>)?;
-    let export = MenuItem::with_id(app, "pack-export", "Export .hayaku…", true, None::<&str>)?;
-    let import = MenuItem::with_id(app, "pack-import", "Import .hayaku…", true, None::<&str>)?;
-    let sep2 = PredefinedMenuItem::separator(app)?;
-    let mut refs: Vec<&dyn IsMenuItem<Wry>> = items.iter().map(|i| i as &dyn IsMenuItem<Wry>).collect();
-    refs.push(&sep);
-    refs.push(&open);
-    refs.push(&robot);
-    refs.push(&sep2);
-    refs.push(&packs_menu);
-    refs.push(&remove_menu);
-    refs.push(&save_pack);
-    refs.push(&export);
-    refs.push(&import);
-    Submenu::with_items(app, "Avatar", true, &refs)
+    STATUSES.iter().map(|(k, label)| {
+        let now = c.get(*k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("robot");
+        (k.to_string(), label.to_string(), now.to_string())
+    }).collect()
 }
 
 /// A file dropped on the badge: kept here until the owner picks its status in the popup.
@@ -226,7 +180,13 @@ pub fn drop_ask(window: WebviewWindow, path: String) -> Result<(), String> {
 /// Menu ids of this module. Returns true when it handled the id.
 pub fn on_menu(app: &AppHandle, id: &str) -> bool {
     if id == "avatar-open" {
+        // the folder in the box's own file manager (it was "explorer" on every system: nothing opened on Linux or macOS)
+        #[cfg(target_os = "windows")]
         let _ = std::process::Command::new("explorer").arg(dir()).spawn();
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open").arg(dir()).spawn();
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        let _ = std::process::Command::new("xdg-open").arg(dir()).spawn();
     } else if id == "avatar-robot" {
         let mut c = cfg();
         for (k, _) in STATUSES {
@@ -251,25 +211,6 @@ pub fn on_menu(app: &AppHandle, id: &str) -> bool {
                 }
             }
         });
-    } else if let Some(pid) = id.strip_prefix("pack:") {
-        let _ = app.emit_to("main", "pack-pick", pid.to_string());
-    } else if let Some(pid) = id.strip_prefix("pack-rm:") {
-        let (app, pid) = (app.clone(), pid.to_string());
-        let name = PACKS.lock().unwrap().iter().find(|(i, _)| *i == pid).map(|(_, n)| n.clone()).unwrap_or_else(|| pid.clone());
-        std::thread::spawn(move || {
-            let yes = app
-                .dialog()
-                .message(format!("Remove the pack \"{name}\" from the bridge?\n\nIts pictures leave the bridge PC (Export .hayaku first to keep a copy). hayaku keeps the pictures it shows now."))
-                .title("Remove pack")
-                .kind(MessageDialogKind::Warning)
-                .buttons(MessageDialogButtons::OkCancelCustom("Remove".to_string(), "Cancel".to_string()))
-                .blocking_show();
-            if yes {
-                let _ = app.emit_to("main", "pack-remove", pid);
-            }
-        });
-    } else if id == "pack-save" {
-        let _ = app.emit_to("main", "pack-save", ());
     } else if id == "pack-export" {
         crate::packs::export(app);
     } else if id == "pack-import" {

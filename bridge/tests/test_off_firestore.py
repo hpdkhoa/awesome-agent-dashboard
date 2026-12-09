@@ -91,7 +91,7 @@ def test_only_these_files_open_a_firestore_client():
     makes = {p.name for p in SRC.glob("*.py") if re.search(r"(?<!class )\bFirestore\(Session", p.read_text(encoding="utf-8"))}
     assert makes == {"cli.py", "inbox.py"}
     cli = (SRC / "cli.py").read_text(encoding="utf-8")
-    assert cli.count("Firestore(Session") == 4  # sign-in check, box names in the bridge list, export, claims + bridge list
+    assert cli.count("Firestore(Session") == 5  # sign-in check, box names in the bridge list, export, claims + bridge list, leave (its own bridge list entry)
     assert (SRC / "inbox.py").read_text(encoding="utf-8").count("Firestore(Session") == 1  # the claim tool
     for p in SRC.glob("*.py"):
         assert "google.cloud" not in p.read_text(encoding="utf-8"), p.name

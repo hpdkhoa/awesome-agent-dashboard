@@ -118,6 +118,8 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("push-test", help="send a test notification to every subscribed phone")
     e = sub.add_parser("export-firestore", help="s8: the old agent data on Firestore into one file on this PC, counts compared; reads only")
     e.add_argument("--to", default="", help="the file to write (default: the data folder's exports)")
+    lv = sub.add_parser("leave", help="this box leaves the dashboard: its registry entry and this bridge's sign-in go (bridge/remove-box.sh)")
+    lv.add_argument("--dry-run", action="store_true", help="say the box's name and folders, change nothing")
     sub.add_parser("init-local", help="a new box: make an empty local database; the bridge then registers this box by itself")
     r = sub.add_parser("records-import", help="F1: import the owner feedback logs, the plans' lessons and CLAUDE.md into the records, once")
     r.add_argument("--log", action="append", default=[], metavar="PATH=AREA", help="an owner feedback log and its area")
@@ -149,6 +151,25 @@ def main(argv: list[str] | None = None) -> None:
         where = sign_in(cfg, port=a.port, open_browser=not a.no_browser)
         Firestore(Session(cfg)).check_owner()
         print(f"Signed in as the owner. Token stored in {where}.")
+        return
+
+    if a.cmd == "leave":
+        # bridge/remove-box.sh (the owner, 2026-12-09: "plug out everything when I leave"; answer "Delete the entry").
+        # The bridge service is stopped first: a running bridge would register the box again within its keepalive.
+        from .auth import forget_token
+        from .store import db_path
+
+        print(f"name={cfg.machine}")
+        print(f"data={data_dir()}")
+        print(f"db={db_path()}")
+        if a.dry_run:
+            return
+        try:
+            Firestore(Session(cfg)).delete(f"bridges/{cfg.machine}")
+            print(f"entry=deleted bridges/{cfg.machine}")
+        except (SystemExit, Exception) as e:  # not signed in, or no network: said, and the rest still goes
+            print(f"entry=failed {str(e)[:200]}")
+        print(f"signin={forget_token()}")
         return
 
     if a.cmd in ("push-setup", "push-test"):

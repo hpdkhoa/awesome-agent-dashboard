@@ -226,6 +226,60 @@ pub async fn setup_run(app: AppHandle, dir: String, url: String, roots: String, 
     stream(app, &mut cmd).await
 }
 
+// REMOVE THIS BOX (the owner, 2026-12-09: "remove hayaku, every files, every installation expect python, remove tunnel,
+// credentials, plug out everything when I leave, this remove button I'll need it stay inside hayaku config page with
+// double confim before execute"; answers "List, then type the box name", "Linux and WSL only"). The only command: the
+// repo's own bridge/remove-box.sh, the one next to this hayaku, with --list, then --yes and the typed box name.
+
+/// the dashboard repo this hayaku runs from (its program sits in <repo>/avatar/target/<profile>/)
+fn own_remove_script() -> Result<std::path::PathBuf, String> {
+    if this_os() != "linux" { return Err("REMOVE THIS BOX: Linux and WSL only".into()) }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    exe.ancestors().map(|d| d.join("bridge").join("remove-box.sh")).find(|p| p.is_file())
+        .ok_or_else(|| "no bridge/remove-box.sh in the repo this hayaku runs from".to_string())
+}
+/// the box name the script prints: the dashboard's box names, or a host name
+pub fn ok_box(s: &str) -> bool {
+    (1..=64).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+}
+/// the script's --list: NAME first, then one line per thing that goes ("- ...") or a warning ("! ...")
+pub fn parse_list(out: &str) -> serde_json::Value {
+    let name = out.lines().find_map(|l| l.strip_prefix("NAME ")).unwrap_or("").trim().to_string();
+    let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("- ") || l.starts_with("! ")).collect();
+    serde_json::json!({"name": if ok_box(&name) { name } else { String::new() }, "lines": lines})
+}
+#[tauri::command]
+pub async fn remove_list() -> Result<serde_json::Value, String> {
+    let script = own_remove_script()?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let out = Command::new("bash").arg(&script).arg("--list").stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+        if !out.status.success() { return Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(200).collect()) }
+        Ok(parse_list(&String::from_utf8_lossy(&out.stdout)))
+    }).await.map_err(|e| e.to_string())?
+}
+/// the second press: the typed name must be the box's own (the script checks it again); the script runs as its own
+/// systemd user unit (else a new session), so stopping hayaku does not stop it. Returns the log file.
+#[tauri::command]
+pub async fn remove_run(name: String) -> Result<String, String> {
+    let script = own_remove_script()?;
+    if !ok_box(&name) { return Err("not a box name".into()) }
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let out = Command::new("bash").arg(&script).arg("--list").stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+        let want = parse_list(&String::from_utf8_lossy(&out.stdout))["name"].as_str().unwrap_or("").to_string();
+        if want.is_empty() || want != name { return Err(format!("'{name}' is not this box's name: nothing removed")) }
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let log = format!("/tmp/hayaku-remove-{secs}.log");
+        let body = r#"exec bash "$0" --yes "$1" >"$2" 2>&1"#;
+        let s = script.display().to_string();
+        let unit = format!("--unit=hayaku-remove-{secs}");
+        let ok = Command::new("systemd-run").args(["--user", "--collect", "--quiet", &unit, "bash", "-c", body, &s, &name, &log])
+            .stdin(Stdio::null()).status().map(|st| st.success()).unwrap_or(false)
+            || Command::new("setsid").args(["-f", "bash", "-c", body, &s, &name, &log])
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|st| st.success()).unwrap_or(false);
+        if ok { Ok(log) } else { Err("could not start bridge/remove-box.sh (no systemd-run, no setsid)".into()) }
+    }).await.map_err(|e| e.to_string())?
+}
+
 /// START LOGIN: the bridge's sign-in page on this box (localhost only; over ssh the tunnel brings it here)
 #[tauri::command]
 pub fn setup_login(port: u32) -> Result<(), String> {
@@ -277,6 +331,14 @@ mod tests {
         }
         let mut more = ok.clone(); more["WORK_ROOTS"] = serde_json::json!("a=/x");
         assert!(env_lines(&more, "wxyz", k).is_err());
+    }
+    #[test]
+    fn the_remove_list_keeps_only_its_own_lines() {
+        let v = parse_list("NAME kai-wsl\n- services: hayaku\n! the repo has 2 changed file(s)\nnoise\n");
+        assert_eq!(v["name"], "kai-wsl");
+        assert_eq!(v["lines"].as_array().unwrap().len(), 2);
+        assert_eq!(parse_list("NAME a b;rm\n- x\n")["name"], "");
+        assert!(ok_box("kai-wsl") && ok_box("DESKTOP-1.local") && !ok_box("a b") && !ok_box("") && !ok_box("x;y") && !ok_box("$(x)"));
     }
     #[test]
     fn only_the_setup_script_runs() {

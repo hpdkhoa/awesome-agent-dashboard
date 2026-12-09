@@ -223,11 +223,13 @@ pub fn whisper_text(ctx: &whisper_rs::WhisperContext, s: &[f32]) -> Result<Strin
 
 /// where the sound file of a piece goes: TEMP_DIR (the owner, 2026-11-30: "make the rule and code to use K: to store temp
 /// files"), from the environment or the .env of the repo this program runs from; not set, or not usable: the machine's own
+#[cfg(target_os = "windows")]   // only the Windows os_text writes a sound file
 fn temp_dir() -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_default();
     temp_from(std::env::var("TEMP_DIR").ok(), &exe).unwrap_or_else(std::env::temp_dir)
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn temp_from(env: Option<String>, exe: &std::path::Path) -> Option<PathBuf> {
     let set = env.filter(|v| !v.trim().is_empty()).or_else(|| {
         let repo = exe.ancestors().find(|d| d.join("bridge").join("agent_bridge").is_dir())?;

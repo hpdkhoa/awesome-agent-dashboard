@@ -84,6 +84,26 @@ def load_token() -> str | None:
         return None
 
 
+def forget_token() -> str:
+    """bridge/remove-box.sh (the owner, 2026-12-09: "remove tunnel, credentials, plug out everything when I leave"):
+    this bridge's sign-in leaves the key store and the token file. Returns where it was taken from."""
+    said = []
+    kr = _keyring()
+    if kr is not None:
+        try:
+            if kr.get_password(SERVICE, USER):
+                kr.delete_password(SERVICE, USER)
+                said.append("the OS key store")
+        except Exception:
+            pass
+    try:
+        os.remove(_file())
+        said.append(_file())
+    except OSError:
+        pass
+    return ", ".join(said) or "no sign-in was kept"
+
+
 def sign_in(cfg: Config, port: int = 0, open_browser: bool = True, timeout: float = 300) -> str:
     """Serves the sign-in page, waits for the token, stores it. Returns where it was stored."""
     code = secrets.token_urlsafe(24)

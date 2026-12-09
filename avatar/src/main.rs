@@ -15,9 +15,9 @@ use std::net::{SocketAddr, TcpStream};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 const STATUS_PORT: u16 = 8794;
@@ -400,47 +400,41 @@ fn load(st: tauri::State<'_, Load>) -> serde_json::Value {
     serde_json::json!({ "cpu": cpu, "ram": ram, "gpu": gpu })
 }
 
-/// The box sizes in the right-click menu (the owner's pick, 2026-11-11: "S M L XL").
-const SIZES: [(&str, &str, f64); 4] = [("size-80", "S  80%", 0.8), ("size-100", "M  100%", 1.0),
-    ("size-130", "L  130%", 1.3), ("size-160", "XL  160%", 1.6)];
-
-/// The right-click menu on the box: Size (a tick on the current zoom), Avatar, Follow (p11: All or one bridge, a tick
-/// on the current pick), Sign in / Sign out (p11, only when firebase.json is set up), Hide, Quit.
+/// What the MENU box shows beside its buttons: each status's avatar file (or "robot"), the hotkey, and whether a
+/// sign-in file is here. The owner (2026-12-09): "push everything in right click into a new ring bubble like CONFIG,
+/// the right click menu action sometime not work properly especially in wsl". Size, Follow and the packs are the
+/// page's own; the rest runs through menu_do.
 #[tauri::command]
-fn menu(window: WebviewWindow, zoom: f64, bridges: Option<Vec<String>>, follow: Option<String>, signed: Option<bool>,
-    packs: Option<Vec<(String, String)>>, pack: Option<String>)
-    -> Result<(), String> {
-    let e = |e: tauri::Error| e.to_string();
-    let app = window.app_handle();
-    let mut items = Vec::new();
-    for (id, label, z) in SIZES {
-        items.push(CheckMenuItem::with_id(app, id, label, true, (zoom - z).abs() < 0.01, None::<&str>).map_err(e)?);
+fn menu_info() -> serde_json::Value {
+    serde_json::json!({ "avatar": avatar::labels(), "hotkey": hotkey::saved(), "canSignIn": auth::config().is_some() })
+}
+
+/// One action of the MENU box, the tray menu or the drop popup, by its id.
+fn menu_action(app: &AppHandle, id: &str) {
+    match id {
+        "hide" => toggle(app, Some(false)),
+        "show" => toggle(app, Some(true)),
+        "quit" => quit(app),
+        "signin" => auth::sign_in(app.clone()),
+        "hotkey" => {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.set_focus();   // the key box takes the keys
+            }
+            let _ = app.emit_to("main", "hotkey-capture", hotkey::saved());
+        }
+        "signout" => {
+            auth::clear();
+            let _ = app.emit_to("main", "signout", ());
+        }
+        id => {
+            let _ = avatar::on_menu(app, id);
+        }
     }
-    let refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = items.iter().map(|i| i as _).collect();
-    let size = Submenu::with_items(app, "Size", true, &refs).map_err(e)?;
-    let hide = MenuItem::with_id(app, "hide", "Hide", true, None::<&str>).map_err(e)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>).map_err(e)?;
-    let av = avatar::submenu(app, &packs.unwrap_or_default(), pack.as_deref()).map_err(e)?;
-    let sep = PredefinedMenuItem::separator(app).map_err(e)?;
-    let follow = follow.unwrap_or_else(|| "all".into());
-    let mut fitems = vec![CheckMenuItem::with_id(app, "follow:all", "All bridges", true, follow == "all", None::<&str>).map_err(e)?];
-    for b in bridges.unwrap_or_default() {
-        fitems.push(CheckMenuItem::with_id(app, format!("follow:{b}"), &b, true, follow == b, None::<&str>).map_err(e)?);
-    }
-    let frefs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = fitems.iter().map(|i| i as _).collect();
-    let fol = Submenu::with_items(app, "Follow", true, &frefs).map_err(e)?;
-    let has_cfg = auth::config().is_some();
-    let sign = if signed.unwrap_or(false) {
-        MenuItem::with_id(app, "signout", "Sign out", true, None::<&str>).map_err(e)?
-    } else {
-        MenuItem::with_id(app, "signin", "Sign in with Google…", has_cfg, None::<&str>).map_err(e)?
-    };
-    let sep2 = PredefinedMenuItem::separator(app).map_err(e)?;
-    // s5: the hotkey composer's key, set here (the owner's pick "Set in menu")
-    let k = hotkey::saved();
-    let hk = MenuItem::with_id(app, "hotkey", format!("Hotkey: {}…", if k.is_empty() { "none" } else { &k }), true, None::<&str>).map_err(e)?;
-    let m = Menu::with_items(app, &[&size, &av, &fol, &hk, &sep2, &sign, &sep, &hide, &quit]).map_err(e)?;
-    window.popup_menu(&m).map_err(e)
+}
+
+#[tauri::command]
+fn menu_do(app: AppHandle, id: String) {
+    menu_action(&app, &id)
 }
 
 fn toggle(app: &AppHandle, show: Option<bool>) {
@@ -478,35 +472,10 @@ fn main() {
         .manage(voice::Voice::default())   // s6: the voice toggle
         .manage(Load { sys: Mutex::new(sys), nvml: nvml_wrapper::Nvml::init().ok() })
         .manage(avatar::Pending(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![status, load, price, box_data, box_text, box_picture, box_file_text, box_open_file, open_web, open_run, open_item, open_plan, hotkey::hotkey_get, hotkey::hotkey_set, voice::voice_start, voice::voice_stop, voice::voice_on, menu, avatar::avatars, avatar::drop_ask, box_packs, packs::pack_current, packs::pack_apply, auth::fb_config,
+        .invoke_handler(tauri::generate_handler![status, load, price, box_data, box_text, box_picture, box_file_text, box_open_file, open_web, open_run, open_item, open_plan, hotkey::hotkey_get, hotkey::hotkey_set, voice::voice_start, voice::voice_stop, voice::voice_on, menu_info, menu_do, avatar::avatars, avatar::drop_ask, box_packs, packs::pack_current, packs::pack_apply, auth::fb_config,
             auth::auth_get, auth::auth_set, setup::setup_probe, setup::setup_repo, setup::setup_clone, setup::setup_env,
-            setup::setup_command, setup::setup_run, setup::setup_login])
-        .on_menu_event(|app, e| match e.id().as_ref() {
-            "hide" => toggle(app, Some(false)),
-            "show" => toggle(app, Some(true)),
-            "quit" => quit(app),
-            "signin" => auth::sign_in(app.clone()),
-            "hotkey" => {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.set_focus();   // the key box takes the keys
-                }
-                let _ = app.emit_to("main", "hotkey-capture", hotkey::saved());
-            }
-            "signout" => {
-                auth::clear();
-                let _ = app.emit_to("main", "signout", ());
-            }
-            id if id.starts_with("follow:") => {
-                let _ = app.emit_to("main", "follow", id.trim_start_matches("follow:").to_string());
-            }
-            id if avatar::on_menu(app, id) => {}
-            id => {
-                // a Size pick: the page applies it (one zoom value for corner, menu and Ctrl+wheel)
-                if let Some((_, _, z)) = SIZES.iter().find(|(i, _, _)| *i == id) {
-                    let _ = app.emit_to("main", "zoom", *z);
-                }
-            }
-        })
+            setup::setup_command, setup::setup_run, setup::setup_login, setup::remove_list, setup::remove_run])
+        .on_menu_event(|app, e| menu_action(app, e.id().as_ref()))
         .on_window_event(move |w, e| {
             // keep the position after every drag (at most twice a second), so a reboot keeps it too
             if let WindowEvent::Moved(_) = e {

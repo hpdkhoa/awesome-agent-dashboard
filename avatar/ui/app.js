@@ -75,9 +75,9 @@ function render(s, offline) {
 // avatar (later) now is a small bridge status, when click the menu appear ... the first button is the current table
 // box"; "drop from top to bottom and circle on the right around the main node"). The badge stays still on screen; the
 // window grows and moves around it so every layer fits.
-const R = 92, ANG = [-78, -28, 22, 72, 122], GLOW = 14;   // s10: CONFIG at 122 (the owner's pick "A: 5th node below")
+const R = 92, ANG = [-78, -28, 22, 72, 122, 172], GLOW = 14;   // s10: CONFIG at 122 (the owner's pick "A: 5th node below"); MENU at 172
 const BOX_X = Math.max(...ANG.slice(0, 4).map((a) => R * Math.cos(a * Math.PI / 180))) + 26 + 18;  // right of every button (CONFIG sits left)
-let layer = "closed";      // closed | menu | box | rates (p15) | send (plan c5cb9485 s1) | need (s4)
+let layer = "closed";      // closed | menu | box | rates (p15) | send (plan c5cb9485 s1) | need (s4) | key | config | more (the MENU box)
 let shown = "closed";      // the layer the window is sized for (it stays big while buttons fly back)
 let badgeAt = null;        // the badge centre in window CSS px (unzoomed), from the last layout
 let badgePx = null;        // the same in device px (zoom and Windows text size applied)
@@ -98,8 +98,8 @@ function rects(state) {
     const b4 = [R * Math.cos(ANG[3] * Math.PI / 180), R * Math.sin(ANG[3] * Math.PI / 180)];
     r.push([b4[0] + 30, b4[1] - 14, b4[0] + 150, b4[1] + 14]);  // the NEEDS YOU label on hover (s4)
   }
-  if (state === "box" || state === "rates" || state === "send" || state === "need" || state === "key" || state === "config") {
-    const w = $({ box: "wrap", rates: "rwrap", send: "swrap", need: "nwrap", key: "kwrap", config: "cwrap" }[state]).getBoundingClientRect(), z = zoom || 1;
+  if (state === "box" || state === "rates" || state === "send" || state === "need" || state === "key" || state === "config" || state === "more") {
+    const w = $({ box: "wrap", rates: "rwrap", send: "swrap", need: "nwrap", key: "kwrap", config: "cwrap", more: "mwrap" }[state]).getBoundingClientRect(), z = zoom || 1;
     const x0 = BOX_X, y0 = b1[1] - 26 - 14;
     r.push([x0, y0, x0 + w.width / z, y0 + w.height / z]);
   }
@@ -144,6 +144,10 @@ async function fitNow() {
   const b5x = R * Math.cos(ANG[4] * Math.PI / 180), b5y = R * Math.sin(ANG[4] * Math.PI / 180);
   place($("cwrap"), cx + BOX_X, cy + b1y - 26 - 14);
   place($("link5"), cx + b5x + 26, cy + b5y - 1); $("link5").style.width = `${BOX_X - b5x - 26 + 18}px`;
+  // the MENU box opens in the same place, its link from button 6
+  const b6x = R * Math.cos(ANG[5] * Math.PI / 180), b6y = R * Math.sin(ANG[5] * Math.PI / 180);
+  place($("mwrap"), cx + BOX_X, cy + b1y - 26 - 14);
+  place($("link6"), cx + b6x + 26, cy + b6y - 1); $("link6").style.width = `${BOX_X - b6x - 26 + 18}px`;
   setFly(layer !== "closed", true);
   const dpr = window.devicePixelRatio || 1, z = zoom || 1;
   // the badge's place in the window in device px; the window moves by its change, so the badge stays still on
@@ -189,6 +193,9 @@ async function go(next) {
   document.body.classList.toggle("configopen", next === "config");
   $("b5").classList.toggle("on", next === "config");
   if (next === "config") cfgOn(); else if (was === "config") cfgOff();
+  document.body.classList.toggle("moreopen", next === "more");
+  $("b6").classList.toggle("on", next === "more");
+  if (next === "more") moreOn();
   if (next === "box") load();
   if (next === "rates") ratesOn(); else if (was === "rates") ratesOff();
   if (next === "closed") {           // fly back first, then shrink
@@ -248,13 +255,14 @@ function show() {
   else if (last) render(last, false);
   if (layer === "send") renderSend();   // s1: a box going online or offline shows in the BOX picker
   if (layer === "need") renderNeed();   // s4: the badge's count shows beside the deck's
+  if (layer === "more") moreRender();   // the sign-in, the boxes and the pack line show in the MENU box
 }
 async function startFirebase() {
   try {
     const cfg = await invoke("fb_config");
     if (!cfg || !window.FB) return;                 // no firebase.json: this PC's bridge only, as before
     const user = await invoke("auth_get");
-    if (!user) return;                              // not signed in: right click > Sign in with Google
+    if (!user) return;                              // not signed in: MENU > Sign in with Google
     FB.start(cfg, user,
       (j) => { signed = !!j; if (j) { authError = ""; invoke("auth_set", { json: j }).catch(() => {}); } else { machines = null; show(); } },
       (ms) => { machines = ms; show(); },
@@ -264,7 +272,6 @@ async function startFirebase() {
 T.event.listen("auth", () => location.reload());     // signed in on the browser page: start with the stored user
 T.event.listen("auth-error", (e) => { authError = String(e.payload); show(); });
 T.event.listen("signout", async () => { if (window.FB) await FB.stop(); signed = false; machines = null; noticeClear(); show(); });
-T.event.listen("follow", (e) => { follow = String(e.payload); localStorage.setItem("follow", follow); show(); });
 startFirebase();
 
 async function load() {
@@ -277,7 +284,7 @@ async function load() {
   } catch (_) {}
 }
 
-// Size: one zoom value, set by the corner grip, the right-click Size menu or Ctrl+wheel while the box has focus (the
+// Size: one zoom value, set by the corner grip, the MENU box's SIZE row or Ctrl+wheel while the box has focus (the
 // owner's words, 2026-11-11: "Drag corner, right-click menu and Ctrl+mouse scroll when focus"; "Zoom (keep shape)").
 const ZMIN = 0.6, ZMAX = 2.0;
 let zoom = Number(localStorage.getItem("zoom")) || 1;
@@ -288,7 +295,6 @@ function setZoom(z) {
   fit();
 }
 setZoom(zoom);
-T.event.listen("zoom", (e) => setZoom(Number(e.payload)));
 
 // the corner grip: the box keeps its shape, its width follows the pointer
 const grip = $("grip");
@@ -350,21 +356,74 @@ document.addEventListener("mouseup", (e) => {
   else if (t.closest("#sopen")) { if (sRun) invoke("open_run", { id: sRun.id }).catch(() => {}); }
   else if (t.closest("#b4")) go(layer === "need" ? "menu" : "need");
   else if (t.closest("#b5")) go(layer === "config" ? "menu" : "config");
+  else if (t.closest("#b6")) go(layer === "more" ? "menu" : "more");
   else if (t.closest("#csave")) cfgSave();
   else if (t.closest("#kclear")) keySet("");
   else if (t.closest("#kclose")) go("menu");
   else if (t.closest("#nbox [data-act]")) needAct(t.closest("[data-act]"));
 });
+// The right-click menu is the MENU box now (the owner, 2026-12-09: "push everything in right click into a new ring
+// bubble like CONFIG, the right click menu action sometime not work properly especially in wsl"). A right click opens
+// the same box (in a text field it keeps the field's own menu: copy, paste).
 document.addEventListener("contextmenu", (e) => {
+  if (e.target.closest("textarea, input")) return;
   e.preventDefault();
-  invoke("menu", { zoom, bridges: machines ? machines.map((m) => m.name) : [], follow, signed,
-    packs: packList.map((p) => [p.id, p.name]), pack: packCur });
-  packSync();   // the list for the next right click
+  if (layer !== "more") go("more");
 });
+const M_SIZES = [["S", 0.8], ["M", 1.0], ["L", 1.3], ["XL", 1.6]];   // the owner's pick, 2026-11-11: "S M L XL"
+let mInfo = null, mRm = null;   // mInfo: the avatar files, the hotkey, whether a sign-in file is there; mRm: the pack asked to remove
+async function moreOn() {
+  mRm = null; moreRender();
+  packSync().then(() => { if (layer === "more") moreRender(); });
+  try { mInfo = await invoke("menu_info"); } catch (_) { mInfo = null; }
+  if (layer === "more") moreRender();
+}
+function moreRender() {
+  if (layer !== "more") return;
+  const bt = (act, label, o = {}) => `<button type="button" class="${o.cls || ""}${o.on ? " on" : ""}" data-m="${esc(act)}"${o.v != null ? ` data-v="${esc(o.v)}"` : ""}${o.off ? " disabled" : ""}>${esc(label)}</button>`;
+  const info = mInfo || {};
+  let h = `<div class="sk">SIZE</div><div class="sbt">${M_SIZES.map(([n, z]) => bt("size", `${n} ${Math.round(z * 100)}%`, { v: z, on: Math.abs(zoom - z) < 0.01 })).join("")}</div>`;
+  h += `<div class="sk">FOLLOW</div><div class="sbt">${bt("follow", "All bridges", { v: "all", on: follow === "all" })}`
+    + (machines || []).map((m) => bt("follow", m.name, { v: m.name, on: follow === m.name })).join("") + `</div>`;
+  h += `<div class="sk">AVATAR (one picture per status)</div>`
+    + (info.avatar || []).map(([k, label, now]) => `<div class="mrow"><span>${esc(label)} <i>${esc(now)}</i></span><div class="sbt">${bt("do", "PICK...", { v: "avatar-" + k, cls: "g" })}</div></div>`).join("")
+    + `<div class="sbt">${bt("do", "OPEN FOLDER", { v: "avatar-open", cls: "g" })}${bt("do", "USE ROBOT", { v: "avatar-robot", cls: "g" })}</div>`;
+  h += `<div class="sk">PACKS (on the bridge)</div>`;
+  if (!packList.length) h += `<div class="sn">${signed ? "no pack on the bridge" : "not signed in: packs live on the bridge"}</div>`;
+  for (const p of packList.slice(0, 40)) {
+    h += mRm === p.id
+      ? `<div class="sh">Remove the pack "${esc(p.name)}" from the bridge? Its pictures leave the bridge PC (EXPORT first to keep a copy). hayaku keeps the pictures it shows now.<div class="sbt">${bt("packrm2", "REMOVE", { v: p.id, cls: "r" })}${bt("packno", "CANCEL", { cls: "g" })}</div></div>`
+      : `<div class="mrow"><span>${p.id === packCur ? "● " : ""}${esc(p.name)}</span><div class="sbt">${bt("pack", "USE", { v: p.id, on: p.id === packCur })}${bt("packrm", "REMOVE", { v: p.id, cls: "g" })}</div></div>`;
+  }
+  h += `<div class="sbt">${bt("packsave", "SAVE CURRENT AS PACK", { cls: "g" })}${bt("do", "EXPORT .hayaku...", { v: "pack-export", cls: "g" })}${bt("do", "IMPORT .hayaku...", { v: "pack-import", cls: "g" })}</div>`;
+  if (packMsg) h += `<div class="sn ${packMsg.startsWith("✕") ? "bad" : "ok"}">${esc(packMsg)}</div>`;
+  h += `<div class="sk">HOTKEY (opens SEND)</div><div class="mrow"><span>${esc(info.hotkey || "none")}</span><div class="sbt">${bt("do", "SET...", { v: "hotkey", cls: "g" })}</div></div>`;
+  h += `<div class="sk">ACCOUNT</div><div class="mrow"><span>${signed ? "signed in" : "not signed in"}</span><div class="sbt">`
+    + (signed ? bt("do", "SIGN OUT", { v: "signout", cls: "o" }) : bt("do", "SIGN IN WITH GOOGLE...", { v: "signin", off: mInfo && !info.canSignIn })) + `</div></div>`;
+  if (!signed && mInfo && !info.canSignIn) h += `<div class="sn bad">no sign-in file (firebase.json) on this box</div>`;
+  if (authError) h += `<div class="sn bad">${esc(String(authError).slice(0, 120))}</div>`;
+  h += `<div class="sk">HAYAKU</div><div class="sbt">${bt("do", "HIDE", { v: "hide", cls: "g" })}${bt("do", "QUIT", { v: "quit", cls: "r" })}</div>`;
+  $("mbody").innerHTML = h;
+  if (shown === "more") fit();
+}
+$("mbody").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-m]"); if (!b || b.disabled) return;
+  const act = b.dataset.m, v = b.dataset.v;
+  if (act === "size") { setZoom(Number(v)); moreRender(); }
+  else if (act === "follow") { follow = v; localStorage.setItem("follow", follow); show(); }
+  else if (act === "pack") await packPick(v);
+  else if (act === "packsave") await packSave();
+  else if (act === "packrm") { mRm = v; moreRender(); }
+  else if (act === "packno") { mRm = null; moreRender(); }
+  else if (act === "packrm2") { mRm = null; await packRemove(v); }
+  else if (act === "do") await invoke("menu_do", { id: v }).catch((err) => packSay("✕ " + String(err)));
+  if (layer === "more") moreRender();
+});
+window.addEventListener("keydown", (e) => { if (e.key === "Escape" && layer === "more") { if (mRm) { mRm = null; moreRender(); } else go("menu"); } });
 
 // hayaku avatar packs (the owner's picks 2026-11-17: "B+file", "only pictures", "Local only"). The bridge keeps named
 // sets of the four status pictures (bridge avatarpacks.py); the dashboard's Settings > hayaku avatar shows, shares and
-// picks them. Here: the right-click Avatar > Packs list (a tick on the one followed), a pick, "Save current as pack",
+// picks them. Here: the MENU box's PACKS list (a mark on the one followed), a pick, "Save current as pack",
 // and a .hayaku file imported (menu or dropped on the badge) goes to the bridge too. Every 30 s, while signed in,
 // hayaku asks which pack is picked; a new pick is loaded once (its id and time kept in localStorage).
 let packMsgTimer = null, packBusy = false;   // packList, packCur, packMsg: declared with the sign-in state (the render reads them)
@@ -401,11 +460,12 @@ async function packPut(zip, name) {
   packList = l.packs || []; packCur = r.id;
   return r;
 }
-T.event.listen("pack-pick", async (e) => {
-  try { await FB.packs(packBox(), { op: "select", id: String(e.payload) }); await packSync(); }
+async function packPick(id) {
+  if (!signed || !window.FB) return packSay("✕ sign in first: packs live on the bridge");
+  try { await FB.packs(packBox(), { op: "select", id: String(id) }); await packSync(); }
   catch (err) { packSay("✕ " + String(err && err.message || err)); }
-});
-T.event.listen("pack-save", async () => {
+}
+async function packSave() {
   if (!signed || !window.FB) return packSay("✕ sign in first: packs live on the bridge");
   try {
     const d = new Date(), p2 = (n) => String(n).padStart(2, "0");
@@ -413,7 +473,7 @@ T.event.listen("pack-save", async () => {
     await packPut(await invoke("pack_current"), name);
     packSay(`● saved as "${name}" (rename it on the dashboard)`);
   } catch (err) { packSay("✕ save: " + String(err && err.message || err)); }
-});
+}
 T.event.listen("pack-upload", async (e) => {
   const { name, zip } = e.payload || {};
   if (!signed || !window.FB) return packSay(`● ${name} (shown here only: sign in to add it to the bridge)`);
@@ -421,17 +481,17 @@ T.event.listen("pack-upload", async (e) => {
   catch (err) { packSay(`● ${name} shown; ✕ not added to the bridge: ${String(err && err.message || err)}`); }
 });
 T.event.listen("pack-msg", (e) => packSay(String(e.payload)));
-// Avatar > Remove pack (the owner's pick 2026-11-18 "both"): main.rs asked to confirm first; the bridge deletes it
-T.event.listen("pack-remove", async (e) => {
+// PACKS > REMOVE (the owner's pick 2026-11-18 "both"): the MENU box asked to confirm first; the bridge deletes it
+async function packRemove(pid) {
   if (!signed || !window.FB) return packSay("✕ sign in first: packs live on the bridge");
-  const id = String(e.payload), name = ((packList || []).find((p) => p.id === id) || {}).name || id;
+  const id = String(pid), name = ((packList || []).find((p) => p.id === id) || {}).name || id;
   try {
     await FB.packs(packBox(), { op: "delete", id });
     const l = await FB.packs(packBox(), { op: "list" });
     packList = l.packs || []; packCur = l.current && l.current.id ? l.current.id : null;
     packSay(`● removed "${name}"`);
   } catch (err) { packSay("✕ remove: " + String(err && err.message || err)); }
-});
+}
 setInterval(packSync, PACK_MS);
 setTimeout(packSync, 5000);   // after the sign-in and the boxes start
 
@@ -539,7 +599,7 @@ function renderRates() {
   setText($("rclock"), new Date().toTimeString().slice(0, 8));
   let h = "";
   if (!window.FB || !FB.signedIn()) {
-    h = `<div class="rerr">${esc(rFirebaseErr || "Not signed in: right click > Sign in with Google to see your saved rates.")}</div>`;
+    h = `<div class="rerr">${esc(rFirebaseErr || "Not signed in: MENU > Sign in with Google to see your saved rates.")}</div>`;
   } else if (!rfx || !rgold) {
     h = `<div class="rnote">loading your saved rates…</div>`;
   } else {
@@ -709,7 +769,7 @@ async function loadSessions() {
   const name = sp.box; sSessFor = name; sSessions = null; sSessErr = ""; renderSend();
   if (!name) return;
   try {
-    if (!window.FB || !FB.signedIn()) throw new Error("not signed in: right click > Sign in with Google");
+    if (!window.FB || !FB.signedIn()) throw new Error("not signed in: MENU > Sign in with Google");
     const rows = await FB.sessions(name);
     if (sSessFor !== name) return;
     sSessions = rows;
@@ -969,7 +1029,7 @@ function renderNeed() {
   if (pg !== nPgHtml) $("npg").innerHTML = nPgHtml = pg;
   nFull = [];
   let h = "", act = "";
-  if (!window.FB || !FB.signedIn()) h = `<div class="nempty">Not signed in: right click > Sign in with Google to see what waits for you.</div>`;
+  if (!window.FB || !FB.signedIn()) h = `<div class="nempty">Not signed in: MENU > Sign in with Google to see what waits for you.</div>`;
   else if (!nItems) h = `<div class="nempty">${esc(nErr || "loading the asks from your boxes...")}</div>`;
   else if (!q) h = `<div class="nempty">Nothing waits for you.</div>`;
   else {
@@ -1564,7 +1624,7 @@ async function cfgLoad() {
   cfgPick(sendBoxes());
   const name = cBox; cKeys = null; cErr = ""; cConf = null; cfgRender();
   try {
-    if (!window.FB || !FB.signedIn()) throw new Error("not signed in: right click > Sign in with Google");
+    if (!window.FB || !FB.signedIn()) throw new Error("not signed in: MENU > Sign in with Google");
     const keys = await FB.envKeys(name);
     if (name === cBox) cKeys = keys;
   } catch (e) { if (name === cBox) cErr = String(e.message || e).slice(0, 80); }
@@ -1587,7 +1647,7 @@ function cfgSave() {   // a risky key opens the CONFIRM box first; nothing is se
   cfgSend(k, v, false);
 }
 function cfgOn() { cSay = ""; cConf = null; cfgLoad(); suAuto(); cTick = setInterval(() => setText($("cclock"), hhmmss(new Date())), 1000); }
-function cfgOff() { if (SU && SU.view !== "run") { SU = null; suRender(); } clearInterval(cTick); cTick = null; $("cval").value = ""; cKeys = null; cSay = ""; cConf = null; }
+function cfgOff() { if (RM && RM.view !== "gone") { RM = null; $("cbox").classList.remove("remove"); $("cremove").hidden = true; } if (SU && SU.view !== "run") { SU = null; suRender(); } clearInterval(cTick); cTick = null; $("cval").value = ""; cKeys = null; cSay = ""; cConf = null; }
 $("cbx").addEventListener("change", (e) => { cBox = e.target.value; localStorage.setItem("cfgBox", cBox); $("cval").value = ""; cSay = ""; cfgLoad(); });
 $("ckeys").addEventListener("click", (e) => { const r = e.target.closest(".ckey[data-k]"); if (r && !cBusy) cfgSelect(r.dataset.k); });
 $("cval").addEventListener("input", () => { cSay = ""; cfgRender(); });
@@ -1622,6 +1682,13 @@ async function suProbe() {
   suRender(); suRepo();
 }
 const suFroms = () => !window.FB || !FB.signedIn() ? [] : sendBoxes().filter((b) => b.online && FB.boxes().includes(b.name)).map((b) => b.name);
+// why the list is empty, one cause a line: not signed in, no box plugged in, or boxes plugged in but none online
+function suNoFrom() {
+  if (!window.FB || !FB.signedIn()) return "hayaku is not signed in: MENU > Sign in with Google, then open CONFIG again";
+  const n = FB.boxes().length;
+  if (!n) return authError ? `signed in, but the box list could not be read (${String(authError).slice(0, 80)})` : "signed in, but no box is plugged in on the dashboard yet";
+  return `signed in, ${n} box${n === 1 ? "" : "es"} plugged in, none online now: start a bridge on one of them`;
+}
 // the 5 shared lines in full and the page key's last 4, read once at RUN or DRY RUN (the owner's pick: "Copy 5, key from hayaku")
 async function suShared() {
   if (!SU.v.from) throw new Error("no box to copy the shared settings from");
@@ -1675,7 +1742,7 @@ function suRender() {
     h += `<div class="sk">SHARED SETTINGS</div>` + (SU.repo && SU.repo.env ? `<div class="sn">the folder's own .env is kept</div>`
       : froms.length ? `<select data-s="from">${froms.map((n) => `<option${n === SU.v.from ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`
         + `<div class="sn">from this box: Firebase project, auth domain, owner email, page origins; the page key from hayaku's sign-in, last 4 checked against the box</div>`
-      : `<div class="sn bad">no box is online to copy from: plug one in or sign in first</div>`);
+      : `<div class="sn bad">${esc(suNoFrom())}</div>`);
     const ready = ["host", "name", "url", "port", "roots", "dir"].every((k) => !suBad(k)) && SU.repo && SU.repo.script && (SU.repo.env || SU.v.from) && !SU.busy;
     const clone = SU.repo && !SU.repo.err && !SU.repo.script && !SU.repo.exists && !suBad("dir") && !SU.busy;
     h += `<div class="sbt"><button data-a="next"${ready ? "" : " disabled"}>NEXT</button>${clone ? `<button class="o" data-a="clone">CLONE</button>` : ""}<button class="g" data-a="cancel">CANCEL</button></div>`;
@@ -1772,10 +1839,69 @@ function suOpen() {
 $("csopen").addEventListener("click", suOpen);
 async function suAuto() {   // CONFIG opens SET UP BRIDGE by itself when this box has no bridge
   const p = await invoke("setup_probe").catch(() => null);
+  $("crl").hidden = !(p && p.os === "linux");   // REMOVE THIS BOX: Linux and WSL only (the owner's answer, 2026-12-09)
   if (p && !p.bridge && layer === "config" && !SU) { suOpen(); }
 }
 window.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || layer !== "config") return;
   if (SU && SU.view !== "run") { SU = null; suRender(); cfgLoad(); fit(); return; }
+  if (RM && RM.view !== "gone") { RM = null; rmRender(); return; }
   if (cConf) { cConf = null; cfgRender(); fit(); } else go("menu");
+});
+
+// REMOVE THIS BOX. The owner's words, 2026-12-09: "I'll need the remove script to remove hayaku, every files, every
+// installation expect python, remove tunnel, credentials, plug out everything when I leave, this remove button I'll
+// need it stay inside hayaku config page with double confim before execute." Answers: "List, then type the box name",
+// "Linux and WSL only". Press 1: bridge/remove-box.sh --list shows what goes, NEXT. Press 2: works only once the box's
+// name is typed. Rust starts the script as its own systemd unit, so it goes on when hayaku stops.
+let RM = null;   // {view: list | type | gone, name, lines, typed, err, busy, log}
+async function rmOpen() {
+  RM = { view: "list", name: "", lines: [], typed: "", err: "", busy: true, log: "" };
+  rmRender();
+  try { const r = await invoke("remove_list"); RM.name = r.name || ""; RM.lines = r.lines || []; }
+  catch (e) { RM.err = String(e); }
+  RM.busy = false; rmRender();
+}
+function rmRender() {
+  const el = $("cremove");
+  $("cbox").classList.toggle("remove", !!RM);
+  el.hidden = !RM;
+  if (!RM) { cfgLoad(); fit(); return; }
+  let h = `<div class="sh">REMOVE THIS BOX: everything the install put here goes, Python stays</div>`;
+  if (RM.err) h += `<div class="sn bad">${esc(RM.err)}</div>`;
+  if (RM.view === "list") {
+    h += RM.busy ? `<div class="sn">reading what is on this box...</div>`
+      : `<div class="sk">1 OF 2 · WHAT GOES FROM ${esc(RM.name)}</div><div class="rml">`
+        + RM.lines.map((l) => `<div class="sn${l.startsWith("!") ? " bad" : ""}">${esc((l.startsWith("!") ? "⚠ " : "· ") + l.replace(/^[-!] /, ""))}</div>`).join("") + `</div>`;
+    h += `<div class="sbt"><button class="r" data-r="next"${RM.busy || !RM.name ? " disabled" : ""}>NEXT</button><button class="g" data-r="cancel">CANCEL</button></div>`;
+  } else if (RM.view === "type") {
+    h += `<div class="sk">2 OF 2 · TYPE THE BOX NAME TO REMOVE IT: ${esc(RM.name)}</div>`
+      + `<input data-r="typed" autocomplete="off" spellcheck="false" placeholder="${esc(RM.name)}" value="${esc(RM.typed)}">`
+      + `<div class="sn">hayaku stops; the removal goes on by itself and writes a log</div>`
+      + `<div class="sbt"><button class="r" data-r="go"${RM.typed === RM.name && !RM.busy ? "" : " disabled"}>REMOVE EVERYTHING</button><button class="g" data-r="back">BACK</button></div>`;
+  } else {
+    h += `<div class="sn ok">Removing ${esc(RM.name)}. hayaku stops in a moment.</div><div class="sn">Log: ${esc(RM.log)}</div>`;
+  }
+  el.innerHTML = h;
+  if (RM.view === "type") { const i = el.querySelector("input"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+  fit();
+}
+$("cropen").addEventListener("click", () => { if (!SU) rmOpen(); });
+$("cremove").addEventListener("input", (e) => {
+  if (!RM || e.target.dataset.r !== "typed") return;
+  RM.typed = e.target.value;
+  const b = $("cremove").querySelector('button[data-r="go"]');
+  if (b) b.disabled = !(RM.typed === RM.name && !RM.busy);   // no new render: the field keeps its caret
+});
+$("cremove").addEventListener("click", async (e) => {
+  const a = e.target.dataset && e.target.dataset.r; if (!a || !RM || e.target.disabled) return;
+  if (a === "cancel") { RM = null; return rmRender(); }
+  if (a === "next") { RM.view = "type"; RM.typed = ""; return rmRender(); }
+  if (a === "back") { RM.view = "list"; return rmRender(); }
+  if (a === "go" && RM.typed === RM.name) {
+    RM.busy = true; rmRender();
+    try { RM.log = await invoke("remove_run", { name: RM.typed }); RM.view = "gone"; RM.err = ""; }
+    catch (err) { RM.err = String(err); }
+    RM.busy = false; rmRender();
+  }
 });
