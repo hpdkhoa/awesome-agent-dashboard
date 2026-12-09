@@ -4,7 +4,7 @@
 # "Rust changes rebuild: an update.ps1 runs git pull --ff-only, then cargo build --release --target-dir target-next
 # (so the running exe isn't locked), then stops the AgentAvatar task, copies the new exe over and starts the task"
 # "UI changes (css/js/html) refresh live: hayaku reads ui/ from disk and watches it ... A git pull then shows in about 1 s"
-# Here the task is the systemd user service "hayaku" (wsl/install-hayaku-wsl.sh makes it); without it the process.
+# Here the task is the systemd user service "hayaku" (avatar/install-hayaku-wsl.sh makes it); without it the process.
 #   Run:   bash avatar/update.sh             (--rebuild: build even when no Rust file changed, for a build of unknown commit)
 set -u
 REBUILD=0; [ "${1:-}" = --rebuild ] && REBUILD=1

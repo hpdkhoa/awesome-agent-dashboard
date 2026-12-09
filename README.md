@@ -192,6 +192,34 @@ runs. An inbox answer the session did not take live goes the same way, as a mess
 plan stays one session. The session list shows the last
 5 days; older sessions load only when asked.
 
+## hayaku, the desktop avatar
+
+hayaku (`avatar/`, Tauri) is a small always-on-top badge with a ring of buttons: status, rates, SEND, NEED,
+CONFIG and MENU. It reads the same data as the page.
+
+Install:
+
+- Windows: `cd avatar && cargo build --release`, then
+  `powershell -ExecutionPolicy Bypass -File avatar\install-startup.ps1` starts it at sign-in (task `AgentAvatar`).
+- WSL: `bash avatar/install-hayaku-wsl.sh` does the rest in one run: build tools, the build, the box's own Cloudflare
+  Tunnel, `.env`, the bridge, and hayaku as the systemd user service `hayaku`. It needs WSL 2 with apt (Ubuntu 22.04 or
+  Debian 12 or newer), WSLg and sudo. Run from a clone inside WSL, it uses that clone; anywhere else it clones to
+  `~/awesome-agent-dashboard`. Other modes: `check` (changes nothing), `start`, `update`. A `firebase.json` and
+  `box.conf` next to the script are read and are never committed.
+
+Updates (no timer: an update runs only when you ask):
+
+- `avatar/ui/` (html, css, js) is read from disk and watched: a change reloads the window about a second later, so a
+  `git pull` shows at once. A copy that has no checkout next to it shows the UI built into the exe.
+- MENU > UPDATE > CHECK runs one `git fetch` and shows the new commits and whether Rust files changed since the running
+  build. When there is something new the MENU button turns orange and says UPDATE READY.
+- UPDATE runs `avatar/update.ps1` (Windows) or `avatar/update.sh` (Linux, WSL, macOS): `git pull --ff-only`, then only
+  when Rust files changed a build into `avatar/target-next` (the running exe stays untouched), then stop hayaku, swap
+  the exe, and start it again: the task `AgentAvatar`, the service `hayaku`, or the process. A failed pull or build
+  leaves the running hayaku as it is. Log: `avatar/target-next/update.log`.
+- By hand: run the same script, or `bash avatar/install-hayaku-wsl.sh update` in WSL. A build from before these
+  scripts has no record of its commit: `bash avatar/update.sh --rebuild` (the WSL `update` mode adds it by itself).
+
 ## Checks
 
 - `npm test` runs the rules against the Firestore emulator (needs Java 11 or newer): the owner reads and writes;
