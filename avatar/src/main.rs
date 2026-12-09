@@ -9,6 +9,7 @@ mod packs;
 mod hotkey;
 mod voice;
 mod setup;
+mod update;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -474,7 +475,8 @@ fn main() {
         .manage(avatar::Pending(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![status, load, price, box_data, box_text, box_picture, box_file_text, box_open_file, open_web, open_run, open_item, open_plan, hotkey::hotkey_get, hotkey::hotkey_set, voice::voice_start, voice::voice_stop, voice::voice_on, menu_info, menu_do, avatar::avatars, avatar::drop_ask, box_packs, packs::pack_current, packs::pack_apply, auth::fb_config,
             auth::auth_get, auth::auth_set, setup::setup_probe, setup::setup_repo, setup::setup_clone, setup::setup_env,
-            setup::setup_command, setup::setup_run, setup::setup_login, setup::remove_list, setup::remove_run])
+            setup::setup_command, setup::setup_run, setup::setup_login, setup::remove_list, setup::remove_run,
+            update::update_check, update::update_run])
         .on_menu_event(|app, e| menu_action(app, e.id().as_ref()))
         .on_window_event(move |w, e| {
             // keep the position after every drag (at most twice a second), so a reboot keeps it too
@@ -492,6 +494,8 @@ fn main() {
         .setup(|app| {
             // the avatar folder watcher lives as long as the app
             app.manage(Mutex::new(avatar::watch(app.handle().clone())));
+            // the owner, 2026-12-09: ui/ changes reload the window live (update.rs)
+            app.manage(update::Ui(Mutex::new(update::watch_ui(app.handle().clone()))));
             hotkey::start(app.handle());
             // p8 fix 5: the page shows images by file link; the link reaches the avatar folder only (not its sub-folders)
             let scope = app.asset_protocol_scope();
@@ -518,7 +522,11 @@ fn main() {
                 .build(app)?;
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run({
+            let mut ctx = tauri::generate_context!();
+            update::disk_assets(&mut ctx);   // the page reads ui/ from disk first (update.rs)
+            ctx
+        })
         .expect("the avatar could not start");
 }
 

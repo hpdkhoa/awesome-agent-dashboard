@@ -153,8 +153,10 @@ async function fitNow() {
   // the badge's place in the window in device px; the window moves by its change, so the badge stays still on
   // screen when a layer opens or closes and when the zoom changes
   const px = [cx * z * dpr, cy * z * dpr];
+  // a live reload of ui/ (update.rs) starts with no badgePx: the last one is kept for the session, or the window jumps
+  if (!badgePx) try { badgePx = JSON.parse(sessionStorage.getItem("badgePx")); } catch (_) {}
   const moved = badgePx ? [px[0] - badgePx[0], px[1] - badgePx[1]] : [0, 0];
-  badgeAt = [cx, cy]; badgePx = px;
+  badgeAt = [cx, cy]; badgePx = px; sessionStorage.setItem("badgePx", JSON.stringify(px));
   try {
     if (moved[0] || moved[1]) {
       const p = await win.outerPosition();
@@ -402,6 +404,7 @@ function moreRender() {
     + (signed ? bt("do", "SIGN OUT", { v: "signout", cls: "o" }) : bt("do", "SIGN IN WITH GOOGLE...", { v: "signin", off: mInfo && !info.canSignIn })) + `</div></div>`;
   if (!signed && mInfo && !info.canSignIn) h += `<div class="sn bad">no sign-in file (firebase.json) on this box</div>`;
   if (authError) h += `<div class="sn bad">${esc(String(authError).slice(0, 120))}</div>`;
+  h += updRender(bt);
   h += `<div class="sk">HAYAKU</div><div class="sbt">${bt("do", "HIDE", { v: "hide", cls: "g" })}${bt("do", "QUIT", { v: "quit", cls: "r" })}</div>`;
   $("mbody").innerHTML = h;
   if (shown === "more") fit();
@@ -416,10 +419,50 @@ $("mbody").addEventListener("click", async (e) => {
   else if (act === "packrm") { mRm = v; moreRender(); }
   else if (act === "packno") { mRm = null; moreRender(); }
   else if (act === "packrm2") { mRm = null; await packRemove(v); }
+  else if (act === "updcheck") await updCheck();
+  else if (act === "updrun") await updRun();
   else if (act === "do") await invoke("menu_do", { id: v }).catch((err) => packSay("✕ " + String(err)));
   if (layer === "more") moreRender();
 });
 window.addEventListener("keydown", (e) => { if (e.key === "Escape" && layer === "more") { if (mRm) { mRm = null; moreRender(); } else go("menu"); } });
+
+// UPDATE (the owner, 2026-12-09: "the polling I'll need to have a manual button to execute the trigger check, and the
+// 5 mins I don't want it so trigger is manually"). CHECK runs one git fetch; when origin is ahead the MENU ring button
+// says UPDATE READY; UPDATE runs update.ps1 (pull; a build and restart only when Rust files changed; ui/ reloads live).
+let upd = { busy: false, info: null, msg: "" };
+function updRing() {
+  const ready = !!(upd.info && (upd.info.behind > 0 || upd.info.rust.length));
+  $("b6").classList.toggle("upd", ready);
+  $("b6").querySelector(".tag").textContent = ready ? "UPDATE READY" : "MENU";
+}
+function updRender(bt) {
+  const i = upd.info;
+  let h = `<div class="sk">UPDATE (checks only when you press CHECK)</div>`;
+  let line = "not checked yet";
+  if (i) line = i.behind ? `${i.behind} new on ${i.upstream}` + (i.rust.length ? ", Rust changed: rebuild + restart" : ", UI only: reloads live")
+    : i.rust.length ? `up to date, but the exe is older: rebuild + restart` : `up to date (${i.head})`;
+  h += `<div class="mrow"><span class="uline">${esc(line)}</span><div class="sbt">${bt("updcheck", upd.busy ? "..." : "CHECK", { cls: "g", off: upd.busy })}`
+    + (i && (i.behind || i.rust.length) ? bt("updrun", "UPDATE", { off: upd.busy || i.running }) : "") + `</div></div>`;
+  if (i) {
+    if (i.rust.length) h += `<div class="sn">Rust changed since the exe's build: ${esc(i.rust.slice(0, 4).map((f) => f.replace("avatar/", "")).join(", "))}${i.rust.length > 4 ? ", ..." : ""}</div>`;
+    for (const l of i.log) h += `<div class="sn">${esc(l)}</div>`;
+    if (i.ahead) h += `<div class="sn bad">${i.ahead} local commit(s) not pushed: a fast-forward pull may refuse</div>`;
+    if (i.dirty.length) h += `<div class="sn bad">${i.dirty.length} changed file(s) not committed: ${esc(i.dirty.slice(0, 3).join(", "))}</div>`;
+    if (i.last) h += `<div class="sn ${i.last.includes("FAIL") ? "bad" : ""}">last: ${esc(i.last)}</div>`;
+  }
+  if (upd.msg) h += `<div class="sn ${upd.msg.startsWith("✕") ? "bad" : "ok"}">${esc(upd.msg)}</div>`;
+  return h;
+}
+async function updCheck() {
+  upd.busy = true; upd.msg = ""; moreRender();
+  try { upd.info = await invoke("update_check"); } catch (e) { upd.info = null; upd.msg = "✕ " + String(e); }
+  upd.busy = false; updRing();
+}
+async function updRun() {
+  upd.busy = true; upd.msg = ""; moreRender();
+  try { upd.msg = await invoke("update_run"); } catch (e) { upd.msg = "✕ " + String(e); }
+  upd.busy = false;
+}
 
 // hayaku avatar packs (the owner's picks 2026-11-17: "B+file", "only pictures", "Local only"). The bridge keeps named
 // sets of the four status pictures (bridge avatarpacks.py); the dashboard's Settings > hayaku avatar shows, shares and

@@ -129,6 +129,22 @@ html,body{margin:0;background:transparent;overflow:hidden;font-family:Tahoma,Ver
 .pk b{display:block;font:normal 9px Tahoma;color:#6a7a80;letter-spacing:1px}
 .pk select{width:100%;background:#000;color:var(--green);border:0;font:12px Tahoma;outline:none;cursor:pointer;padding:0}
 .pk select option{background:#05080a;color:#cfe}
+/* Dark dropdowns everywhere: color-scheme makes WebView2 draw the popup list dark (it was white); options high contrast */
+select{color-scheme:dark}
+select option,select optgroup{background:#0b1114;color:#f8f8f8}
+select option:checked{background:#00e5ff;color:#000}
+select option:disabled{color:#7a8a90}
+/* WebView2 with a styleable select (Chromium 135+): the open list and its highlight in hayaku's colors, not Windows grey */
+@supports (appearance: base-select){
+select,::picker(select){appearance:base-select}
+select{min-height:0;border-radius:0}
+::picker(select){background:#0b1114;color:#f8f8f8;border:1px solid #00e5ff;box-shadow:0 0 10px rgba(0,229,255,.35);padding:2px 0}
+select option{padding:3px 8px;font:12px Tahoma}
+select option::checkmark{display:none}
+select option:hover,select option:focus-visible{background:#12323a;color:#fff;outline:none}
+select option:checked{background:#00e5ff;color:#000}
+select::picker-icon{color:currentColor}
+}
 .pk.wide{margin-bottom:6px}
 #smsg{width:100%;resize:none;background:#03070a;color:#dfe;border:1px solid #3a4a50;font:12px Tahoma;padding:4px 6px;outline:none;user-select:text}
 #smsg:focus{border-color:var(--pink)}
@@ -360,3 +376,7 @@ html,body{margin:0;background:transparent;overflow:hidden;font-family:Tahoma,Ver
 #cremove .sh{border-color:#ff453a;background:#2a0705}
 .rml{max-height:260px;overflow:auto}
 .sbt button.r{color:#ff453a;border-color:#ff453a}
+/* UPDATE READY on the MENU ring button after a manual CHECK finds new commits (update.rs) */
+#b6.upd{border-color:var(--orange);color:var(--orange);box-shadow:0 0 14px var(--orange)}
+#b6.upd .tag{background:var(--orange);opacity:1}
+.mrow > span.uline{white-space:normal}
