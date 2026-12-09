@@ -378,5 +378,6 @@ select::picker-icon{color:currentColor}
 .sbt button.r{color:#ff453a;border-color:#ff453a}
 /* UPDATE READY on the MENU ring button after a manual CHECK finds new commits (update.rs) */
 #b6.upd{border-color:var(--orange);color:var(--orange);box-shadow:0 0 14px var(--orange)}
-#b6.upd .tag{background:var(--orange);opacity:1}
+#b6.upd .tag{background:var(--orange)}
+#b6.upd:hover .tag{opacity:1}   /* on hover only, like the other tags: always on, it covered the badge */
 .mrow > span.uline{white-space:normal}

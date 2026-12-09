@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="560" viewBox="0 0 1000 560" font-family="Tahoma, Verdana, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9ab"/></marker>
+  </defs>
+  <rect width="1000" height="560" rx="14" fill="#1a1a1a"/>
+  <text x="30" y="42" fill="#f8f8f8" font-size="22" font-weight="bold">How the parts connect</text>
+  <!-- you -->
+  <rect x="30" y="80" width="170" height="90" rx="10" fill="#222b33" stroke="#00e5ff" stroke-width="2"/>
+  <text x="115" y="115" fill="#f8f8f8" font-size="17" text-anchor="middle" font-weight="bold">You</text>
+  <text x="115" y="140" fill="#cfe" font-size="13" text-anchor="middle">phone or laptop</text>
+  <text x="115" y="158" fill="#cfe" font-size="13" text-anchor="middle">one Google account</text>
+  <!-- page -->
+  <rect x="300" y="80" width="300" height="90" rx="10" fill="#222b33" stroke="#39ff14" stroke-width="2"/>
+  <text x="450" y="112" fill="#f8f8f8" font-size="17" text-anchor="middle" font-weight="bold">The page</text>
+  <text x="450" y="137" fill="#cfe" font-size="13" text-anchor="middle">React on Cloudflare Workers</text>
+  <text x="450" y="155" fill="#cfe" font-size="13" text-anchor="middle">Inbox · Plans · Runs · Sessions · Office</text>
+  <!-- firebase -->
+  <rect x="700" y="80" width="270" height="90" rx="10" fill="#222b33" stroke="#ffe600" stroke-width="2"/>
+  <text x="835" y="112" fill="#f8f8f8" font-size="17" text-anchor="middle" font-weight="bold">Firebase</text>
+  <text x="835" y="137" fill="#cfe" font-size="13" text-anchor="middle">sign-in (the lock) · box registry</text>
+  <text x="835" y="155" fill="#cfe" font-size="13" text-anchor="middle">money · claims · no agent data</text>
+  <line x1="200" y1="125" x2="298" y2="125" stroke="#9ab" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="600" y1="125" x2="698" y2="125" stroke="#9ab" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+  <!-- tunnels -->
+  <line x1="390" y1="170" x2="230" y2="290" stroke="#ff2bd6" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+  <line x1="510" y1="170" x2="720" y2="290" stroke="#ff2bd6" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text x="450" y="232" fill="#ff2bd6" font-size="14" text-anchor="middle">each box's own Cloudflare Tunnel</text>
+  <text x="450" y="252" fill="#ff8ae6" font-size="13" text-anchor="middle">data · files · checked against your sign-in</text>
+  <!-- box 1 -->
+  <rect x="30" y="290" width="430" height="230" rx="12" fill="#14181c" stroke="#b026ff" stroke-width="2"/>
+  <text x="50" y="320" fill="#f8f8f8" font-size="16" font-weight="bold">Box 1 (Windows, Linux, macOS, WSL)</text>
+  <rect x="50" y="338" width="180" height="70" rx="8" fill="#222b33" stroke="#00e5ff"/>
+  <text x="140" y="367" fill="#f8f8f8" font-size="15" text-anchor="middle" font-weight="bold">bridge</text>
+  <text x="140" y="390" fill="#cfe" font-size="12" text-anchor="middle">Python · runs and reads</text>
+  <rect x="260" y="338" width="180" height="70" rx="8" fill="#222b33" stroke="#00e5ff"/>
+  <text x="350" y="367" fill="#f8f8f8" font-size="15" text-anchor="middle" font-weight="bold">SQLite</text>
+  <text x="350" y="390" fill="#cfe" font-size="12" text-anchor="middle">runs · sessions · plans · inbox</text>
+  <rect x="50" y="430" width="180" height="70" rx="8" fill="#222b33" stroke="#ff8a00"/>
+  <text x="140" y="459" fill="#f8f8f8" font-size="15" text-anchor="middle" font-weight="bold">Claude Code</text>
+  <text x="140" y="482" fill="#cfe" font-size="12" text-anchor="middle">your own sign-in · claude -p</text>
+  <rect x="260" y="430" width="180" height="70" rx="8" fill="#222b33" stroke="#39ff14"/>
+  <text x="350" y="459" fill="#f8f8f8" font-size="15" text-anchor="middle" font-weight="bold">hayaku</text>
+  <text x="350" y="482" fill="#cfe" font-size="12" text-anchor="middle">desktop avatar · SEND</text>
+  <line x1="230" y1="373" x2="258" y2="373" stroke="#9ab" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+  <line x1="140" y1="408" x2="140" y2="428" stroke="#9ab" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+  <!-- box 2 -->
+  <rect x="540" y="290" width="430" height="230" rx="12" fill="#14181c" stroke="#b026ff" stroke-width="2" stroke-dasharray="6 5"/>
+  <text x="560" y="320" fill="#f8f8f8" font-size="16" font-weight="bold">Box 2, 3 ... (the same parts)</text>
+  <text x="560" y="355" fill="#cfe" font-size="14">Each box keeps its own data.</text>
+  <text x="560" y="380" fill="#cfe" font-size="14">The page asks every plugged box and</text>
+  <text x="560" y="400" fill="#cfe" font-size="14">merges the answers.</text>
+  <text x="560" y="435" fill="#cfe" font-size="14">A box that is off is named on the page;</text>
+  <text x="560" y="455" fill="#cfe" font-size="14">none of its data shows until it answers.</text>
+  <text x="560" y="495" fill="#9ab" font-size="13">Plug in: bridge/setup-box.sh or setup-box.ps1</text>
+</svg>
