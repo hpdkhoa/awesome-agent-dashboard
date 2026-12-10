@@ -31,3 +31,14 @@ describe("plan parts", () => {
     expect(linkEntries("#3", {} as Plan)).toBe("#3");
   });
 });
+
+describe("a version with only steps (the SIM office plans, 2026-12-10)", () => {
+  it("withFullParts gives every part, so each part reads as lines without a crash", async () => {
+    const { withFullParts } = await import("../web/src/data");
+    const v = withFullParts({ id: "x", planId: "sim", n: 1, text: "", note: "", createdAt: "",
+      parts: { steps: [{ id: "s1", title: "Wait", does: "wait 30 s", check: "done" }] } as unknown as Parts });
+    for (const k of ["board", "goal", "summary", "rules", "lessons", "leftover", "steps"] as (keyof Parts)[])
+      expect(() => partLines(v.parts!, k)).not.toThrow();
+    expect(partLines(v.parts!, "steps")).toHaveLength(1);
+  });
+});

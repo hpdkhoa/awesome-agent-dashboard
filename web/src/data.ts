@@ -493,10 +493,18 @@ export function usePlanVersions(planId: string | undefined): PlanVersion[] | nul
     if (!planId) return setRows(null);
     if (!active) return;
     return onSnapshot(query(collection(db, "planVersions"), where("planId", "==", planId)), (s) =>
-      (setRows(s.docs.map((d) => d.data() as PlanVersion).sort((a, b) => a.n - b.n))),
+      (setRows(s.docs.map((d) => withFullParts(d.data() as PlanVersion)).sort((a, b) => a.n - b.n))),
     );
   }, [planId, active]);
   return rows;
+}
+// A version written with only some parts (the SIM office plans hold only steps, 2026-12-10) gets the missing lists and
+// texts as empty, so no part view reads an undefined list.
+export function withFullParts(v: PlanVersion): PlanVersion {
+  if (!v.parts) return v;
+  const p = v.parts;
+  return { ...v, parts: { ...p, goal: p.goal ?? "", summary: p.summary ?? "", rules: p.rules ?? [], lessons: p.lessons ?? [],
+    leftover: p.leftover ?? [], steps: p.steps ?? [] } };
 }
 // only the items still open, answered or being delivered; the rest behind Show more (usePager)
 export const INBOX_LIVE = ["open", "answered", "delivering"];
