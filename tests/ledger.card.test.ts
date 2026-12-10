@@ -70,3 +70,21 @@ describe("the Ledger section", () => {
     expect(sent).toContain("Sent");
   });
 });
+
+describe("the Resume ledger button", () => {
+  const s = stages.find((x) => x.stage.startsWith("fresh"))!;
+  const done = stages.find((x) => x.stage.startsWith("all approved"))!;
+  const html = (st: Stage, resume?: (t: string) => void, resumed = false) =>
+    renderToStaticMarkup(createElement(LedgerBody, { led: st.ledger, features: st.features, press: () => undefined, resume, resumed }));
+  it("is on when the session has work, and says what it will do", () => {
+    const h = html(s, () => undefined);
+    expect(h).toMatch(/<button class="chip" data-press="resume">Resume ledger<\/button>/);
+    expect(h).toContain("The session will ask 6 open slots");
+  });
+  it("is off with nothing for the session, after a press, and with no session to take it", () => {
+    expect(html(done, () => undefined)).toMatch(/disabled="" data-press="resume"/);
+    expect(html(done, () => undefined)).toContain("Nothing for the session to do");
+    expect(html(s, () => undefined, true)).toContain("Sent to the plan&#x27;s session");
+    expect(html(s)).toMatch(/disabled="" data-press="resume"/);
+  });
+});

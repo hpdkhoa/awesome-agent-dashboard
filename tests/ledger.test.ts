@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buildLocked, closed, counts, featureRows, ledgerExtra, roundLine, slotOps, slotRow, type Ledger } from "../web/src/ledger";
+import { buildLocked, closed, counts, featureRows, ledgerExtra, resumeLedger, roundLine, slotOps, slotRow, type Ledger } from "../web/src/ledger";
 
 // Plan 744e27b6 s7, the step's check: "the counts match the store". The fixture is written by the bridge's own code
 // (bridge/scripts/ledger_fixture.py: ledger.py on a store, one record per stage of a run), with the bridge's counts and
@@ -74,5 +74,39 @@ describe("the section's header", () => {
     expect(ledgerExtra(a.ledger, a.features)).toBe("4 of 6 slots closed · open 2 · 0 of 2 spec lines approved · Build locked");
     expect(ledgerExtra(c.ledger, c.features)).toBe("4 of 6 slots closed · open 1 · to tick 1 · 0 of 2 spec lines approved · Build locked");
     expect(ledgerExtra(b.ledger, b.features)).toBe("6 of 6 slots closed · open 0 · 2 of 2 spec lines approved · Build not locked");
+  });
+});
+
+// Resume ledger (the owner, 2026-12-10: "add one more button in the ledge to auto resume the process of idea ledger").
+describe("Resume ledger", () => {
+  type St = { stage: string; features: string[]; ledger: Ledger };
+  const all = JSON.parse(readFileSync(new URL("./fixtures/ledger.json", import.meta.url), "utf8")) as St[];
+  const r = (name: string) => { const s = all.find((x) => x.stage.startsWith(name))!; return resumeLedger(s.ledger, s.features); };
+  it("asks every open slot and writes every missing spec line on a fresh plan", () => {
+    const x = r("fresh");
+    expect(x.todo[0]).toBe("ask 6 open slots: Goal, Done means, Limits, Out of scope, Edge cases, Walls");
+    expect(x.todo[1]).toMatch(/^write 2 spec lines: /);
+    for (const id of ["goal", "done_means", "limits", "out_of_scope", "edge_cases", "walls"]) expect(x.text).toContain(`- ${id}: `);
+    expect(x.text).toContain("ledger(op=get)");
+  });
+  it("never sends again a slot asked and waiting; lists it as the owner's", () => {
+    const x = r("round 1 asked");
+    expect(x.todo[0]).toBe("ask 2 open slots: Out of scope, Walls");
+    expect(x.text).not.toContain("- goal: ");
+    expect(x.owner[0]).toContain("Goal (round 1)");
+  });
+  it("leaves Tick and Approve to the owner", () => {
+    const x = r("one spec line approved, one waits");
+    expect(x.todo).toEqual([]);
+    expect(x.text).toBe("");
+    expect(x.owner.join(" ")).toContain("your Approve on");
+  });
+  it("asks again a slot the owner opened with Ask again", () => {
+    expect(r("goal asked again").todo).toEqual(["ask 1 open slot: Goal"]);
+  });
+  it("has nothing to send when nothing locks Build", () => {
+    const x = r("all approved");
+    expect(x.todo).toEqual([]);
+    expect(x.owner).toEqual([]);
   });
 });

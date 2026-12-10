@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { sendLedger, useCommand, useLedger, type Plan, type PlanVersion } from "./data";
+import { sendLedger, sendPlanMessage, useCommand, useLedger, type Plan, type PlanVersion } from "./data";
 import { dt as when } from "./fmt";
-import { buildLocked, closed, counts, featureRows, ledgerExtra, OP_NAME, roundLine, slotOps, slotRow, type Ledger, type LedgerOp } from "./ledger";
+import { buildLocked, closed, counts, featureRows, ledgerExtra, OP_NAME, resumeLedger, roundLine, slotOps, slotRow, type Ledger, type LedgerOp } from "./ledger";
 import { Section } from "./Section";
 
 // The Ledger section of a plan (ledger.ts; plan 744e27b6 s7). The step: "A folded Ledger section on the plan: one row
@@ -16,8 +16,9 @@ const isDate = (v?: string) => !!v && !Number.isNaN(Date.parse(v)); // an answer
 const pressKey = (p: Press) => `${p.op}:${p.slot ?? ""}:${p.feature ?? ""}`;
 
 // The section's body, drawn from the record alone (tested without a store: tests/ledger.card.test.ts).
-export function LedgerBody({ led, features, press, sent, error }: {
+export function LedgerBody({ led, features, press, sent, error, resume, resumed }: {
   led: Ledger; features: string[]; press?: (p: Press) => void; sent?: string; error?: string;
+  resume?: (text: string) => void; resumed?: boolean;
 }) {
   const [ask, setAsk] = useState(""); // the slot whose Ask again waits for a second press: it empties the slot
   const c = counts(led);
@@ -25,11 +26,20 @@ export function LedgerBody({ led, features, press, sent, error }: {
   const specs = featureRows(led, features);
   const busy = !!sent || !press;
   const names = new Map(led.slots.map((s) => [s.id, s.name]));
+  const next = resumeLedger(led, features);
   return (
     <div className="ledger">
       <div className={locks.length ? "ledger-lock locked" : "ledger-lock"} data-ledger="lock">
         <b>{locks.length ? "Build is locked" : "Nothing in the ledger locks Build"}</b>
         {locks.length > 0 && <ul>{locks.map((l) => <li key={l}>{l}</li>)}</ul>}
+      </div>
+      <div className="ledger-resume" data-ledger="resume">
+        <button className="chip" disabled={!next.todo.length || !resume || resumed} data-press="resume"
+          onClick={() => resume?.(next.text)}>Resume ledger</button>{" "}
+        {resumed ? <span className="small muted">Sent to the plan's session</span>
+          : next.todo.length ? <span className="small muted">The session will {next.todo.join("; ")}</span>
+          : <span className="small muted">Nothing for the session to do</span>}
+        {next.owner.length > 0 && <div className="small muted" data-ledger="owner-waits">Waits for you: {next.owner.join("; ")}</div>}
       </div>
       <p className="small muted" data-ledger="counts">
         Slots: open {c.open} · answered {c.answered} · assumed, to tick {c.assumed} · ticked {c.ticked} · waived {c.waived}
@@ -121,6 +131,7 @@ export function LedgerSection({ plan, v }: { plan: Plan; v?: PlanVersion }) {
   const led = useLedger(plan.id);
   const [sent, setSent] = useState<{ id: string; key: string; at: string } | null>(null);
   const [error, setError] = useState("");
+  const [resumed, setResumed] = useState(""); // the ledger's updatedAt when Resume was pressed; a change frees the button
   const cmd = useCommand(sent?.id ?? "");
   const features = (v?.parts?.board?.product ?? []).map((f) => f.feature);
   // the press is over when the bridge changed the ledger, or refused the command
@@ -131,6 +142,13 @@ export function LedgerSection({ plan, v }: { plan: Plan; v?: PlanVersion }) {
       setSent(null);
     } else if (led && (led.updatedAt ?? "") !== sent.at) setSent(null);
   }, [cmd, led, sent]);
+  useEffect(() => { if (resumed && led && (led.updatedAt ?? "") !== resumed) setResumed(""); }, [led, resumed]);
+  // Resume ledger: an Action message to the plan's session (data.ts sendPlanMessage), its text from resumeLedger
+  const resume = (text: string) => {
+    setError("");
+    setResumed(led?.updatedAt || "sent");
+    sendPlanMessage(plan, "action", text).catch((e) => (setResumed(""), setError(String((e as { code?: string })?.code ?? e))));
+  };
   const press = (p: Press) => {
     setError("");
     const key = pressKey(p);
@@ -144,7 +162,8 @@ export function LedgerSection({ plan, v }: { plan: Plan; v?: PlanVersion }) {
     <Section id="plan.ledger" title="Ledger" open={false}
       extra={led === undefined ? "reading" : led === null ? "none: this plan is not locked by it" : ledgerExtra(led, features)}>
       {led === null && <p className="muted small">This plan was opened before the idea ledger: it has no slots, and nothing of the ledger locks Build.</p>}
-      {led && <LedgerBody led={led} features={features} press={press} sent={sent?.key} error={error} />}
+      {led && <LedgerBody led={led} features={features} press={press} sent={sent?.key} error={error}
+        resume={plan.sessionId ? resume : undefined} resumed={!!resumed} />}
     </Section>
   );
 }

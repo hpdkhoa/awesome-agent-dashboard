@@ -103,3 +103,42 @@ export function ledgerExtra(led: Ledger, features: string[]): string {
 }
 
 export const OP_NAME: Record<LedgerOp, string> = { waive: "Waive", tick: "Tick", reopen: "Ask again", approve_spec: "Approve" };
+
+// Resume ledger (the owner, 2026-12-10: "add one more button in the ledge to auto resume the process of idea ledger"):
+// one press sends the plan's session the ledger's next moves, worked out from the record alone, so the owner does not
+// type them. The session's moves only: ask the open slots that are not asked yet (one round, one question per slot)
+// and write a spec line for each feature with none. The owner's moves (an answer to a slot asked and waiting, a Tick, an
+// Approve) are listed as waiting for the owner and never sent to the session. todo is [] when the session has nothing to
+// do; then the button is off and says what waits for the owner.
+export type Resume = { todo: string[]; owner: string[]; text: string };
+export function resumeLedger(led: Ledger, features: string[]): Resume {
+  const toAsk = led.slots.filter((s) => s.state === "open" && !s.askedRound);
+  const asked = led.slots.filter((s) => s.state === "open" && !!s.askedRound);
+  const rows = featureRows(led, features);
+  const noLine = rows.filter((r) => !r.line).map((r) => r.feature);
+  const todo: string[] = [];
+  if (toAsk.length) todo.push(`ask ${toAsk.length} open slot${toAsk.length > 1 ? "s" : ""}: ${toAsk.map((s) => s.name).join(", ")}`);
+  if (noLine.length) todo.push(`write ${noLine.length} spec line${noLine.length > 1 ? "s" : ""}: ${noLine.join(", ")}`);
+  const owner: string[] = [];
+  if (asked.length) owner.push(`your answer on ${asked.map((s) => `${s.name} (round ${s.askedRound})`).join(", ")}`);
+  const tick = led.slots.filter((s) => s.state === "assumed" && !s.ticked).map((s) => s.name);
+  if (tick.length) owner.push(`your Tick on ${tick.join(", ")}`);
+  const approve = rows.filter((r) => r.line && !r.approved).map((r) => r.feature);
+  if (approve.length) owner.push(`your Approve on ${approve.join(", ")}`);
+  if (!todo.length) return { todo, owner, text: "" };
+  const lines = [
+    "Resume the idea ledger of this plan. Read it first with ledger(op=get); act on what it holds then, which may differ from this list.",
+    ...(toAsk.length ? [
+      "Ask these open slots in one round: one inbox_ask question per slot, with slot=<id>, each option with an example (a picture, a code diff with a benchmark, or a draft):",
+      ...toAsk.map((s) => `- ${s.id}: ${s.asks}`),
+    ] : []),
+    ...(noLine.length ? [
+      "Write the spec line of each feature with none, with ledger(op=spec, feature=<name>): what the feature must do, from the plan's steps and the owner's words:",
+      ...noLine.map((f) => `- ${f}`),
+    ] : []),
+    "Never ask again a slot that is closed or asked and waiting, and never tick, waive or approve: those are the owner's moves.",
+    ...(owner.length ? [`Waiting for the owner, not for you: ${owner.join("; ")}.`] : []),
+    "End with what you did and what still locks Build.",
+  ];
+  return { todo, owner, text: lines.join("\n") };
+}
