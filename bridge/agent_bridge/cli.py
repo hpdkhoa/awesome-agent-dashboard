@@ -123,7 +123,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("init-local", help="a new box: make an empty local database; the bridge then registers this box by itself")
     r = sub.add_parser("records-import", help="F1: import the owner feedback logs, the plans' lessons and CLAUDE.md into the records, once")
     r.add_argument("--log", action="append", default=[], metavar="PATH=AREA", help="an owner feedback log and its area")
-    r.add_argument("--claude-md", default=str(Path.home() / ".claude" / "CLAUDE.md"))
+    r.add_argument("--claude-md", default=str(Path.home() / ".claude" / "RULES-FULL.md"))
     a = p.parse_args(argv)
 
     if a.cmd == "inbox":

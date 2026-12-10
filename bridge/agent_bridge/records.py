@@ -39,6 +39,11 @@ DUP = 0.90    # same fact: 95% of 60 paraphrases (same fact, conditions, outcome
 MATCH = 0.73  # matches a run: the 99th percentile (0.7262) of 43,680 cosines between 80 plan-step messages and every
 #               record; under it a record is no closer to the run than 99% of all records are
 GIVE = 6      # at most this many go into one run: 1% of 546 records pass MATCH on average, 5.5 per run
+FAMILY = 2    # at most this many parts of one family (a record and the parts linked to it with parent) go into one run;
+#               the parent is named beside them, not given (the owner, 2026-12-10: "A. Family link", the proposal: "the
+#               run gets only the 1 or 2 best-matching children, plus 'see rule:34'")
+RULES_MD = Path.home() / ".claude" / "RULES-FULL.md"  # the full text of every owner rule (the owner, 2026-12-10: "read
+#               from RULES-FULL.md"); CLAUDE.md holds one-line copies, so its last sections swallowed the one-liners
 WORDS_ONLY = "words only (Ollama did not answer)"
 PAGE = 500  # the data API's most per read (dataapi.py MAX_LIMIT)
 
@@ -244,12 +249,21 @@ class Records:
             self._vec(rid, text)
         return n
 
-    def link(self, rid: str, plan: str = "", step: str = "", files: list[str] | None = None) -> None:
+    def link(self, rid: str, plan: str = "", step: str = "", files: list[str] | None = None, parent: str = "") -> None:
+        """parent: the record this one is a part of (rule:24 to rule:33, the board lines B1 to B10, are parts of
+        rule:34); a run then gets at most FAMILY parts of one family and never the parent beside its parts."""
         r = self.get(rid)
         if not r:
             raise ValueError(f"no record {rid}")
+        if parent:
+            p = self.get(parent)
+            if not p or parent == rid:
+                raise ValueError(f"no record {parent} to be the parent of {rid}")
+            if p.get("parent"):
+                raise ValueError(f"{parent} is itself a part of {p['parent']}: a family has one level")
         self.store.update(f"records/{rid}", {"plan": plan or r.get("plan", ""), "step": step or r.get("step", ""),
-                                             "files": list(dict.fromkeys((r.get("files") or []) + (files or []))), "updatedAt": now_iso()})
+                                             "files": list(dict.fromkeys((r.get("files") or []) + (files or []))),
+                                             "parent": parent or r.get("parent", ""), "updatedAt": now_iso()})
 
     def reindex(self) -> int:
         """Embeds every record whose vector is missing or older than its text. Returns how many."""
@@ -271,14 +285,15 @@ class Records:
         strong = [r for r in got["results"] if r.get("meaning") is not None and r["meaning"] >= MATCH]
         if got["how"] == WORDS_ONLY:
             strong = [r for r in got["results"] if r.get("wordShare", 0) >= 0.5]
-        give = (pinned + strong)[:GIVE]
+        give = families(pinned + strong, rows)[:GIVE]
         if not give:
             return {"ids": [], "how": got["how"], "block": ""}
         lines = []
         for r in give:
             extra = f"; outcome {r['status']}" + (f", why: {r['why']}" if r.get("why") else "") if r["type"] == "att" else ""
             ver = f" v{len(r.get('versions') or [1])}" if len(r.get("versions") or []) > 1 else ""
-            lines.append(f"- {r['id']}{ver} [{TYPES[r['type']]}{extra}] {r['title'][:300]}" + (f" (source: {r['source']})" if r.get("source") else ""))
+            part = f" (part of {r['parent']})" if r.get("parent") else ""
+            lines.append(f"- {r['id']}{ver} [{TYPES[r['type']]}{extra}] {r['title'][:300]}{part}" + (f" (source: {r['source']})" if r.get("source") else ""))
         block = ("<kb-records>\nKB first: these records match this run (the dashboard's knowledge base). Read them before "
                  "you design or build. Never repeat a rejected attempt without a new reason. In your step_update reply, "
                  "cite each id: how you used it, or why it does not apply. Add what you decide, try or find with "
@@ -364,6 +379,27 @@ class Records:
             return {"area": area, "text": self.human_copy(area), "areas": self.areas()}
         got = self.search(str(body.get("records") or ""), str(body.get("type") or ""), 30)
         return {"how": got["how"], "results": [{k: r.get(k) for k in ("id", "meaning", "wordShare")} for r in got["results"]]}
+
+
+def families(ranked: list[dict], rows: list[dict]) -> list[dict]:
+    """ranked, strongest first, with at most FAMILY parts per family, and a parent left out when any of its live parts
+    is in ranked (the parts are the precise lines; the run sees "part of <parent>" beside them)."""
+    has = {r.get("parent") for r in ranked if r.get("parent")}
+    live = {r["id"] for r in rows}
+    out, count = [], {}
+    for r in ranked:
+        fam = r.get("parent")
+        if not fam:
+            if r["id"] not in has:
+                out.append(r)
+            continue
+        if fam not in live:
+            out.append(r)
+            continue
+        count[fam] = count.get(fam, 0) + 1
+        if count[fam] <= FAMILY:
+            out.append(r)
+    return out
 
 
 # -- the one-time import ------------------------------------------------------------------------------------------

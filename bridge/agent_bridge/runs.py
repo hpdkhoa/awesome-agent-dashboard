@@ -1377,11 +1377,11 @@ class Runs:
         synced to rule records first (a changed one makes its next version), then the records that match this run (its
         plan step's own, then the message's strongest matches) go into the message, and the run row keeps their ids
         and the rule versions. The KB never stops a run: a KB that fails is written on the row and the run goes."""
-        from .records import Records, ollama_embed
+        from .records import RULES_MD, Records, ollama_embed
 
         rec = Records(self.store, lambda t, k="document": ollama_embed(t, k, timeout=30), by="bridge")
         try:
-            rules = rec.sync_rules(claude_md or Path.home() / ".claude" / "CLAUDE.md")
+            rules = rec.sync_rules(claude_md or RULES_MD)
             got = rec.gate_for_run(text, str(c.get("planId") or ""), str(c.get("stepId") or ""))
         except Exception as e:  # noqa: BLE001: the run goes on, the row says why it got no records
             return text, {"kb": {"given": [], "error": f"{type(e).__name__}: {str(e)[:200]}", "at": now_iso()}}

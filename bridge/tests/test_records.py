@@ -141,3 +141,25 @@ def test_reads_page_past_the_data_api_cap(rec, monkeypatch):
     monkeypatch.setattr(R, "PAGE", 2)
     ids = [rec.add("dec", f"decision number {i} about topic {i * 7}", check=False) for i in range(5)]
     assert [r["id"] for r in rec.all("dec")] == ids and len(rec._vecs()) == 5
+
+
+def test_family_gives_at_most_two_parts_and_names_the_parent(rec):
+    # the owner, 2026-12-10: "A. Family link": rule:24 to rule:33 are parts of rule:34; a run gets at most 2 parts
+    from agent_bridge.records import FAMILY, families
+
+    p = rec.add("rule", "Report board attention rules")
+    kids = [rec.add("rule", f"Board B{i} line {w}", new=True) for i, w in enumerate(["one", "two", "three"], 1)]
+    for k in kids:
+        rec.link(k, parent=p)
+    other = rec.add("rule", "Commit only what is done", new=True)
+    rows = rec.all()
+    by = {r["id"]: r for r in rows}
+    got = [r["id"] for r in families([by[i] for i in kids + [p, other]], rows)]
+    assert FAMILY == 2 and got == kids[:2] + [other]
+    assert [r["id"] for r in families([by[p], by[other]], rows)] == [p, other]
+    with pytest.raises(ValueError):
+        rec.link(p, parent=kids[0])  # a part can not be a parent: one level
+    with pytest.raises(ValueError):
+        rec.link(kids[0], parent="rule:99")
+    block = rec.gate_for_run("Board B1 line one")["block"]
+    assert f"{kids[0]} [rule] Board B1 line one (part of {p})" in block
