@@ -11,7 +11,16 @@ import { STALE_HOURS, approved, type OAsk, type OCmd, type OfficePlan } from "./
 export type TrackLine = { text: string; kind: string; at: string };
 export type Track = { id: string; planId: string; stepId: string; sessionId: string; machine: string; n: number; files: number; text: string; kind: string; at: string; last: TrackLine[] };
 // bridge orders.py: one line per decision
-export type Order = { id: string; at: string; level: "room" | "field"; who: string; what: string; why: string; planId: string; stepId: string; sessionId: string; runId: string; machine: string };
+// bridge orders.py v2 (the owner, 2026-12-09): hlc = the hybrid logical clock "<ms>.<counter>.<machine>"; rebuilt = made from
+// older records ("Rebuild from records, marked")
+export type Order = { id: string; at: string; hlc?: string; rebuilt?: boolean; level: "room" | "field"; who: string; what: string; why: string; planId: string; stepId: string; sessionId: string; runId: string; machine: string };
+
+/** The sort key of an order: its hlc; an older line with none sorts by its wall time, the same way the bridge does. */
+export const stampOf = (o: Pick<Order, "hlc" | "at" | "machine">) =>
+  o.hlc || `${String(Math.max(0, Date.parse(o.at) || 0)).padStart(13, "0")}.0000.${o.machine ?? ""}`;
+/** Newest first by the clock, not by each box's wall time: close events from two boxes keep their cause order. */
+export const byClock = <T extends Pick<Order, "hlc" | "at" | "machine">>(rows: T[] | null): T[] | null =>
+  rows && [...rows].sort((a, b) => stampOf(b).localeCompare(stampOf(a)));
 
 export const NO_PLAN = ""; // the room of the sessions that work outside any plan
 export type Worker = {

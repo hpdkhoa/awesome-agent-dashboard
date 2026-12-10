@@ -101,9 +101,11 @@ class Claims:
         else:
             raise ValueError("A claim is a step or a folder.")
         mine = {"key": key, "kind": kind, "planId": plan_id, "stepId": step_id, "folder": folder, "machine": self.machine,
-                "sessionId": session_id, "runId": run_id, "by": by, "at": now_iso()}
+                "sessionId": session_id, "runId": run_id, "by": by, "at": now_iso(),
+                "hlc": orders.now_stamp(self.local, self.machine)}  # the hybrid logical clock (orders.py)
         if not self.fs.create(f"claims/{key}", mine):
             held = self.fs.get(f"claims/{key}") or {}
+            orders.receive(str(held.get("hlc") or ""))  # its box's stamp: this box's next order comes after it
             if held and not self.ours(str(held.get("machine") or "")):
                 age = self.dead(held["machine"])
                 if age is None:
@@ -115,10 +117,12 @@ class Claims:
                                     "silentMinutes": round(age / 60)}
             # this box's own claim (or it was released between the two calls): take it again, refreshed
             self.fs.put_many({f"claims/{key}": mine})
-        self.local.put_many({f"{LOCAL}/{key}": mine})
-        if kind == "step" and mine.get("tookOver"):
+        if kind == "step" and mine.get("tookOver"):  # event sourced: the local copy of the taken claim is the order's change
             orders.note(self.local, orders.FIELD, "claims", f"Took the run of step {step_id} over from box {mine['tookOver']['machine']}",
-                        f"that box was silent for {mine['tookOver']['silentMinutes']} minutes", plan=plan_id, step=step_id, session=session_id, run=run_id, machine=self.machine)
+                        f"that box was silent for {mine['tookOver']['silentMinutes']} minutes", plan=plan_id, step=step_id, session=session_id, run=run_id, machine=self.machine,
+                        changes={"put": {f"{LOCAL}/{key}": mine}})
+        else:
+            self.local.put_many({f"{LOCAL}/{key}": mine})
         return True, mine
 
     def release(self, key: str) -> bool:

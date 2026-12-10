@@ -237,9 +237,8 @@ class Forks:
                 if pf.get("folders"):
                     docs[f"{cp.FOLDERS}/{new}"] = {"id": new, "planId": new, "machine": self.machine, "folders": cp.text_lines(pf["folders"]),
                                                    "skip": str(pf.get("skip") or ""), "live": cp.text_lines(pf.get("live")), "updatedAt": at}
-                self.store.put_many(docs)
                 orders.note(self.store, orders.FIELD, "owner", f"Opened a new plan as a fork of {pid}", f"the owner's Fork on {r['stepId']} run {r.get('run')}, with its own goal",
-                            plan=new, machine=self.machine)
+                            plan=new, machine=self.machine, changes={"put": docs})  # event sourced: the new plan is the order's change
             except Exception as e:
                 self._drop(rec)
                 raise e if isinstance(e, ForkError) else ForkError(str(e)) from e

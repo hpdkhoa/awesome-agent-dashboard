@@ -860,10 +860,11 @@ class Runs:
         text = str(res.get("result") or "")
         at = at or reset_time(text, datetime.now(timezone.utc))
         auto = self._auto_runs()
+        sets = {}  # event sourced (orders.py, the owner 2026-12-09: "Event sourced"): the pause is the order's change
         with self.auto_lock:
             for k in [k for k, a in auto.items() if a["by"] == "last"]:
                 del auto[k]
-                self.store.update(f"commands/{k}", {"autoContinue": False, "autoBy": None})
+                sets[f"commands/{k}"] = {"autoContinue": False, "autoBy": None}
             if at is not None:
                 auto[cid] = {"due": at.timestamp() + LIMIT_MARGIN, "by": "last"}
         fields = {"status": "paused", "endedAt": now_iso(), "error": redact(text, 300),
@@ -872,11 +873,12 @@ class Runs:
                   "autoContinue": at is not None, "autoBy": "last" if at else None}
         if stage:
             fields["stage"] = stage
-        self.store.update(f"commands/{cid}", fields)
+        sets[f"commands/{cid}"] = fields
         c = self.store.get(f"commands/{cid}") or {}
         orders.note(self.store, orders.FIELD, "usage limit", "Paused a run" + (f" of step {c['stepId']}" if c.get("stepId") else ""),
                     (stage or "the usage limit cut it") + (f"; it goes on by itself at {fields['pausedUntil']}" if at else "; no reset time was read"),
-                    plan=c.get("planId", ""), step=c.get("stepId") or "", session=c.get("sessionId", ""), run=cid, machine=self.machine)
+                    plan=c.get("planId", ""), step=c.get("stepId") or "", session=c.get("sessionId", ""), run=cid, machine=self.machine,
+                    changes={"set": sets})
 
     def retry_lost_server(self, cid: str, error: str) -> str | None:
         """Sends a run that failed because the inbox server was missing again, once: the new command's id, or None
@@ -1395,7 +1397,9 @@ class Runs:
         no plan is touched without the button or a step run."""
         plan_id = str(c.get("planId") or "")
         by_button = bool(c.get("boardUpdate"))
-        step_run = bool(c.get("stepId")) and not c.get("kind")
+        # a side run (a Together step or Run selected, its own fresh session) never gets it: only the plan's own
+        # session updates the board, so parallel runs never each rewrite the same board (the leak of 2026-12-09)
+        step_run = bool(c.get("stepId")) and not c.get("kind") and not c.get("side")
         if not plan_id or not (by_button or step_run):
             return text, {}
         plan = self.store.get(f"plans/{plan_id}") or {}
@@ -1405,7 +1409,7 @@ class Runs:
         gaps = board_gaps(parts)
         if step_run and not by_button and not gaps:
             return text, {}
-        return update_block(gaps, by_button) + "\n\n" + text, {"boardUpdated": {"gaps": gaps, "by": "button" if by_button else "step", "at": now_iso()}}
+        return update_block(gaps, by_button, plan_id) + "\n\n" + text, {"boardUpdated": {"gaps": gaps, "by": "button" if by_button else "step", "at": now_iso()}}
 
     def _start(self, c: dict) -> str:
         path = f"commands/{c['id']}"

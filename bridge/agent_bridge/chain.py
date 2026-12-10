@@ -138,9 +138,10 @@ class Chains:
 
     def _stop(self, ch: dict, why: str, state: str = "stopped") -> str:
         pid = ch["planId"]
-        self.store.update(f"planChains/{pid}", {"state": state, "reason": why, "endedAt": now_iso(), "updatedAt": now_iso()})
+        # event sourced (orders.py): the chain's end is its order's change
         orders.note(self.store, orders.ROOM, "chain", f"{self._name(ch)}: {'all steps done' if state == 'done' else 'stopped'}", why, plan=pid,
-                    step=str(ch.get("stepId") or ""), machine=self.machine)
+                    step=str(ch.get("stepId") or ""), run=str(ch.get("runId") or ""), machine=self.machine,
+                    changes={"set": {f"planChains/{pid}": {"state": state, "reason": why, "endedAt": now_iso(), "updatedAt": now_iso()}}})
         plan = self.store.get(f"plans/{pid}") or {}
         if self.push is not None:
             title = (f"{self._name(ch)} stopped" if state != "done" else
@@ -179,7 +180,7 @@ class Chains:
         """The room lead's question: a coordinator record of kind "lead" and its run on the plan's machine."""
         qid, cid, at = uuid.uuid4().hex[:20], uuid.uuid4().hex[:20], now_iso()
         ids = ", ".join(st["id"] for st in ready)
-        self.store.put_many({
+        docs = {
             f"coordinator/{qid}": {
                 "id": qid, "kind": "lead", "route": "coordinator", "topic": "lead", "sessionId": plan.get("sessionId", ""),
                 "machine": plan.get("machine") or self.machine, "cwd": plan.get("cwd", ""), "planId": plan["id"], "stepId": "",
@@ -188,7 +189,11 @@ class Chains:
                 "recommended": 0, "status": "open", "createdAt": at, "commandId": cid, "answer": None, "error": None},
             f"commands/{cid}": {"id": cid, "action": "coordinator", "questionId": qid, "planId": plan["id"],
                                 "machine": plan.get("machine") or self.machine, "folder": plan.get("cwd", ""), "status": "new", "createdAt": at},
-        })
+        }
+        orders.note(self.store, orders.ROOM, "chain", f"Asked the room lead which step starts: {ids}",
+                    "two or more steps may start by the rules and the plan's room lead is on", plan=plan["id"],
+                    session=plan.get("sessionId", ""), run=cid, machine=self.machine,
+                    changes={"put": docs})  # event sourced: the lead's question and its run are the order's change
         return qid
 
     def lead_answer(self, qid: str) -> str | None:
@@ -254,8 +259,10 @@ class Chains:
         # kind "lead"). It picks among the steps the rules allow, never another; no answer or a wrong one: the rules'
         # order, as with the switch off.
         lead_pick, lead_why = "", ""
+        # A step with no needs set goes in order; the next ones with none set count as ready beside it while they and
+        # it are ticked Together (the owner, 2026-12-10, on review 9d9e4e5d: "Together counts as ready").
         if only is None and picks.get("lead") and not live:
-            ready, in_order = [], False
+            ready, in_order, beside_ok = [], False, False
             for st in left:
                 sid = st["id"]
                 if sid in running or sid in fails or held_by(needs, sid, fails):
@@ -263,7 +270,11 @@ class Chains:
                 if needs[sid] is None:
                     if not in_order:
                         ready.append(st)
-                        in_order = True
+                        in_order, beside_ok = True, together(sid)
+                    elif beside_ok and together(sid):
+                        ready.append(st)
+                    else:
+                        beside_ok = False  # in order it waits, and so do the steps after it
                 elif all(states.get(x) == "done" for x in direct(needs, sid)):
                     ready.append(st)
             ids = [st["id"] for st in ready]
@@ -322,10 +333,10 @@ class Chains:
                 w.pop("fresh")
             nid = uuid.uuid4().hex[:20]
             text = step_text(st, note, needs[sid])
-            self.store.put_many({f"commands/{nid}": {
+            run_doc = {
                 "id": nid, "action": "message", "machine": plan.get("machine") or self.machine, "sessionId": plan.get("sessionId", ""),
                 "cwd": plan.get("cwd", ""), "prompt": text, "ownerText": text, "planId": pid, "stepId": sid,
-                "chain": True, "status": "new", "createdAt": now_iso(), **w, **({"side": True} if side else {})}})
+                "chain": True, "status": "new", "createdAt": now_iso(), **w, **({"side": True} if side else {})}
             beside = [s for s in live if s != sid]
             why = (f"the room lead picked it: {lead_why}" if sid == lead_pick else
                    f"it runs beside {', '.join(beside)}: ticked Together, at most {n} at once" if beside and only is None else
@@ -336,16 +347,20 @@ class Chains:
             if lead_why and sid != lead_pick and not beside:
                 why += f"; {lead_why}"
             orders.note(self.store, orders.ROOM, "room lead" if sid == lead_pick else "chain", f"Started step {sid}", why, plan=pid, step=sid,
-                        session="" if side else plan.get("sessionId", ""), run=nid, machine=self.machine)
+                        session="" if side else plan.get("sessionId", ""), run=nid, machine=self.machine,
+                        changes={"put": {f"commands/{nid}": run_doc}})  # event sourced: the new run is the order's change
             running[sid] = nid
             live.append(sid)
             sent.append(f"{sid} as {nid}")
             if not side:
                 break  # an unticked or heavy step runs alone
         held = {st["id"]: held_by(needs, st["id"], fails) for st in left if st["id"] not in fails and st["id"] not in running}
+        held_now = [s for s, by in held.items() if by]
         for s, by in held.items():
             if by and s not in (ch.get("held") or []):
-                orders.note(self.store, orders.ROOM, "chain", f"Holds step {s}", f"it needs {', '.join(by)}, which failed", plan=pid, step=s, machine=self.machine)
+                orders.note(self.store, orders.ROOM, "chain", f"Holds step {s}", f"it needs {', '.join(by)}, which failed", plan=pid, step=s,
+                            run=str(ch.get("runId") or ""), machine=self.machine,
+                            changes={"set": {f"planChains/{pid}": {"held": held_now}}})  # event sourced: the hold is the order's change
         first = next(iter(fails), None)
         last = list(running.items())[-1] if running else (first or ch.get("stepId"), ch.get("runId"))
         self.store.update(f"planChains/{pid}", {

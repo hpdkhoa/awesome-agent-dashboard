@@ -1515,7 +1515,7 @@ class Inbox:
             raise ValueError("Only owner items go to the owner's inbox; a coordinator question goes to the plan's session.")
         extra.update(route="owner", topic=extra.get("topic") or ("hook" if extra.get("via") == "hook" else kind))
         created = now_iso()
-        self.store.put_many({f"inbox/{item_id}": {
+        item = {f"inbox/{item_id}": {
             "id": item_id,
             "kind": kind,
             "sessionId": self.session_id,
@@ -1531,11 +1531,14 @@ class Inbox:
             "createdAt": created,
             "answer": None,
             **extra,
-        }})
-        if kind == "question":  # the field lead's level: this question is the owner's to decide (orders.py)
+        }}
+        if kind == "question":  # the field lead's level: this question is the owner's to decide; event sourced (orders.py)
             orders.note(self.store, orders.FIELD, "question routing", f"Sent a question to the owner's inbox: {redact(title, 100)}",
                         f"its route is owner (topic {extra['topic']}): only the owner decides it",
-                        plan=extra.get("planId", ""), step=extra.get("stepId") or "", session=self.session_id, machine=self.machine)
+                        plan=extra.get("planId", ""), step=extra.get("stepId") or "", session=self.session_id, run=item_id, machine=self.machine,
+                        changes={"put": item})
+        else:  # a result or an idea is not a routing decision
+            self.store.put_many(item)
         if self.pending_dir is not None and kind != "result":  # a result's file: result() below, with its report
             # the whole item as a file in the project folder (the owner, 2026-12-07: "mỗi đề xuất hay điều cần được
             # duyệt thì phải có 1 thư mục với file riêng biệt"); a file that cannot be written never stops the ask

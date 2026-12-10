@@ -91,7 +91,8 @@ def test_the_room_lead_is_asked_only_among_the_steps_the_rules_allow_and_its_pic
     c = store.get("planChains/p1")
     q = store.get(f"coordinator/{c['leadAsk']}")
     assert q["kind"] == "lead" and [o["label"] for o in q["options"]] == ["S1", "S2"]  # S3 needs S1: not offered
-    assert not c.get("runId") and not lines(store)  # nothing started while the lead thinks
+    assert not c.get("runId")  # nothing started while the lead thinks; the one order is the ask
+    assert [(o["who"], o["what"]) for o in lines(store)] == [("chain", "Asked the room lead which step starts: S1, S2")]
     assert ch.resume() == []  # still thinking: no second question
     assert len(store.where("coordinator", "planId", "p1")) == 1
     run = store.get(f"commands/{q['commandId']}")
@@ -192,6 +193,8 @@ def test_the_track_row_follows_the_runs_calls_and_goes_when_the_run_is_gone(tmp_
     t[0] += 6
     w.scan()
     assert r.store.get("runTracks/r1") is None
+    kept = r.store.get("commands/r1")["track"]  # the last 8 lines stay with the run for the replay
+    assert (kept["n"], kept["files"], len(kept["last"])) == (14, 1, KEEP) and kept["last"][0]["text"] == row["last"][0]["text"]
 
 
 # ---- Ask

@@ -407,6 +407,7 @@ span[data-state], b[data-state], p[data-state], .board-feat[data-state] .board-k
 .of-dot.failed { background: #e0605a; }
 .of-dot.todo { background: #4c9be8; }
 .of-dot.checking { background: #8f84e8; }
+.of-dot.track { background: #9fd0ff; } /* a kept fast-track line (bridge stuck.py, the last 8) */
 .of-scroll { overflow-x: auto; }
 
 /* Word wrap (the owner, 2026-12-08: "step box in the plan got a word overflow, in the report card and every textbox I

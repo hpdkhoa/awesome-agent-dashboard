@@ -39,3 +39,11 @@ def test_button_always_and_other_messages_never(tmp_path):
     assert t.startswith("Board update") and "pressed Update board" in t and f["boardUpdated"]["by"] == "button"
     for c in ({"planId": "p", "kind": "qa"}, {"planId": "p", "kind": "action", "stepId": "s1"}, {"stepId": "s1"}):
         assert runs_with(tmp_path, OLD).board_first(c, "hi") == ("hi", {})
+
+
+def test_a_side_run_never_gets_the_board_update_and_the_block_names_its_own_plan(tmp_path):
+    """The leak of 2026-12-09 (the owner, review 9d9e4e5d: "fix leak"): 5 Together sub agents each got the board update
+    and read "plan 44fc4979 s6" as another plan's work outside their step."""
+    assert runs_with(tmp_path, OLD).board_first({"planId": "p", "stepId": "s2", "side": True}, "hi") == ("hi", {})
+    t, _ = runs_with(tmp_path, OLD).board_first({"planId": "p", "stepId": "s2"}, "Work on step s2")
+    assert t.startswith("Board update of this plan (p).") and "part of this run's scope" in t and "not a target" in t

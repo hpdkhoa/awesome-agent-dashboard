@@ -2,7 +2,7 @@ import { needsNote, type OwnNeeds } from "./needs";
 import type { Phase } from "./phases";
 import { checkHash, itemHash, type HarnessItem, type HarnessTicks } from "./harness";
 import type { Ledger, LedgerOp } from "./ledger";
-import type { Order, Track } from "./field";
+import { byClock, type Order, type Track } from "./field";
 import type { Base, Format, Kind } from "./planCheck";
 import type { Intent } from "./IntentBox";
 import type { MissedKind } from "./Missed";
@@ -331,6 +331,8 @@ export type Run = {
   kb?: { given: string[]; cited?: string[]; how?: string; error?: string };
   // F2: the session's headline (inbox tool headline): now, next; done/total and pct, eta for heavy work; at = when set
   headline?: { now: string; next?: string; done?: number; total?: number; pct?: number; eta?: string; at: string };
+  // bridge stuck.py: the last 8 fast-track lines kept when the run ends (the owner, 2026-12-09: "Keep the last 8 lines")
+  track?: { n: number; files: number; last: { text: string; kind: string; at: string }[] };
   // F11 run end guard (bridge endguard.py): the last reply's promise lines ("I will ..."), or a Run step with no step
   // report this run (the owner's pick 2026-11-19 "No report this run")
   endGuard?: { promise?: string[]; openStep?: string; error?: string; at: string };
@@ -840,8 +842,12 @@ export function useLeads(): Record<string, boolean> {
 // The Office field (field.ts): each going run's fast track (bridge track.py) and the orders log (bridge orders.py)
 export const useTracks = () => useCollection<Track>("runTracks");
 export const useRoomOrders = (planId: string | undefined) =>
-  useCollection<Order>(`orders@room:${planId ?? "-"}`, where("planId", "==", planId ?? "-"), orderBy("at", "desc"), limit(40));
-export const useFieldOrders = () => useCollection<Order>("orders@field", where("level", "==", "field"), orderBy("at", "desc"), limit(40));
+  useByClock(useCollection<Order>(`orders@room:${planId ?? "-"}`, where("planId", "==", planId ?? "-"), orderBy("at", "desc"), limit(40)));
+export const useFieldOrders = () => useByClock(useCollection<Order>("orders@field", where("level", "==", "field"), orderBy("at", "desc"), limit(40)));
+// the same rows keep the same array, so a reader's memo or effect does not run again for nothing
+function useByClock(rows: Order[] | null): Order[] | null {
+  return useMemo(() => byClock(rows), [rows]);
+}
 // "Ask: what are you doing?" (bridge askrun.py): a fork of the session answers on the command row; the run is not touched
 export const sendAsk = async (w: { machine: string; sessionId: string; cwd: string; planId: string; step: string; runId: string }, question: string, rw?: RunWith) => {
   const id = newId();

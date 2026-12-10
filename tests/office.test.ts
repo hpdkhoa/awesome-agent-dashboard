@@ -159,3 +159,20 @@ describe("office: XP", () => {
     expect([0, 29, 30, 65].map(level)).toEqual([1, 1, 2, 3]);
   });
 });
+
+describe("office: kept fast-track lines in the replay (the owner, 2026-12-09: \"Keep the last 8 lines\")", () => {
+  const kept = run("k", "kkkkkk11", 0, 1500, { stepId: "s1", headline: { now: "Builds", at: iso(1) },
+    track: { n: 20, files: 3, last: [{ text: "Edits office.ts", kind: "edit", at: iso(400) }, { text: "Reads field.ts", kind: "read", at: iso(100) }] } });
+  const q = buildPlan(plan, versions, steps, [kept], [], T0 + 20100);
+  it("the lines come oldest first and the avatar shows the newest line before the time", () => {
+    expect(q.cmds[0].tail!.map((l) => l.text)).toEqual(["Reads field.ts", "Edits office.ts"]);
+    expect(stateAt(q, T0 + 50).agents[0].text).toBe("Builds");
+    expect(stateAt(q, T0 + 200).agents[0].text).toBe("Reads field.ts");
+    expect(stateAt(q, T0 + 500).agents[0].text).toBe("Edits office.ts");
+  });
+  it("each kept line is an event on the timeline", () => {
+    const tl = timeline(q, scenesOf(q)[0]);
+    expect(tl.ev.filter((e) => e.cls === "track").map((e) => e.text)).toEqual(["s1: session kkkkkk: Reads field.ts", "s1: session kkkkkk: Edits office.ts"]);
+  });
+  it("a run with no kept lines has no tail", () => expect(p.cmds[0].tail).toBeUndefined());
+});

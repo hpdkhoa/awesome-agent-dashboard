@@ -34,7 +34,8 @@ const CHECK_ACTIONS = new Set(["evidence", "step_check", "check"]);
 
 export type OStep = { id: string; title: string };
 export type OEv = { step: string; state: string; at: number };
-export type OCmd = { id: string; s: string; step?: string; role: "work" | "check"; a: number; b: number | null; status: string; now: string; cost: number };
+export type OLine = { t: number; text: string };
+export type OCmd = { id: string; s: string; step?: string; role: "work" | "check"; a: number; b: number | null; status: string; now: string; cost: number; tail?: OLine[] };
 export type OAsk = { id: string; kind: "result" | "question"; s: string; step?: string; a: number; b: number | null; title: string; ok: boolean };
 export type OfficePlan = { id: string; title: string; phase: string; steps: OStep[]; ev: OEv[]; cmds: OCmd[]; asks: OAsk[]; stale: number };
 
@@ -74,7 +75,7 @@ export function buildPlan(plan: Plan, versions: PlanVersion[], steps: PlanStep[]
       else { stale++; continue; }
     }
     cmds.push({ id: c.id, s: short(c.sessionId), step: c.stepId || c.answerStep || undefined, role: CHECK_ACTIONS.has(c.action) ? "check" : "work",
-      a, b, status: c.status, now: c.headline?.now ?? "", cost: c.costUsd ?? 0 });
+      a, b, status: c.status, now: c.headline?.now ?? "", cost: c.costUsd ?? 0, tail: tailOf(c) });
   }
   cmds.sort((x, y) => x.a - y.a);
 
@@ -88,6 +89,13 @@ export function buildPlan(plan: Plan, versions: PlanVersion[], steps: PlanStep[]
   }
   asks.sort((x, y) => x.a - y.a);
   return { id: plan.id, title: plan.title, phase: plan.phase ?? "", steps: list, ev, cmds, asks, stale };
+}
+
+/** The run's kept fast-track lines (newest first on the bridge), oldest first here. */
+function tailOf(c: Run): OLine[] | undefined {
+  const out: OLine[] = [];
+  for (const l of c.track?.last ?? []) { const t = ts(l.at); if (t !== null && l.text) out.push({ t, text: l.text }); }
+  return out.length ? out.sort((x, y) => x.t - y.t) : undefined;
 }
 
 /** A run that gets an avatar: still going, or at least MIN_RUN long. */
@@ -136,6 +144,7 @@ export function timeline(p: OfficePlan, sc: Scene): Timeline {
     if (!shown(c)) continue;
     const w = (c.step || "plan") + ": session " + c.s;
     add(c.a, c.role === "check" ? "checking" : "working", w + (c.role === "check" ? " starts a check" : " starts work") + (c.now ? " · " + c.now : ""));
+    for (const l of c.tail ?? []) add(l.t, "track", `${w}: ${l.text}`);
     if (c.b !== null) add(c.b, c.status === "failed" ? "failed" : "", `${w} ends its run (${c.status}, ${dur(c.b - c.a)}, $${c.cost.toFixed(2)})`);
   }
   for (const x of p.asks) {
@@ -198,7 +207,8 @@ export function stateAt(p: OfficePlan, t: number): OfficeState {
     if (c.a > t) continue;
     if (c.b !== null && c.b <= t) { cost += c.cost; minutes += (c.b - c.a) / 60; continue; }
     if (!shown(c)) continue;
-    ag[c.s] = { s: c.s, st: "working", step: c.step, role: c.role, text: c.now || (c.role === "check" ? "Checks the step" : "Works"), since: c.a, asks: 0 };
+    const line = (c.tail ?? []).filter((l) => l.t <= t).pop()?.text; // a kept fast-track line beats the headline
+    ag[c.s] = { s: c.s, st: "working", step: c.step, role: c.role, text: line || c.now || (c.role === "check" ? "Checks the step" : "Works"), since: c.a, asks: 0 };
   }
   for (const x of p.asks) {
     if (x.a > t || (x.b !== null && x.b <= t)) continue;

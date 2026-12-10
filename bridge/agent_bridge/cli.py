@@ -18,7 +18,7 @@ from pathlib import Path
 from .auth import Session, sign_in
 from .config import Config, data_dir
 from .firestore import Firestore
-from . import pendingfiles
+from . import orders, pendingfiles
 from .deliver import deliver, find_claude, settle_cancels
 from .runs import Runs
 from .sync import run
@@ -356,6 +356,7 @@ def main(argv: list[str] | None = None) -> None:
     stamp = lambda: time.strftime("%Y-%m-%d %H:%M:%S")
     next_sync = 0.0
     next_minute = 0.0
+    next_archive = 0.0
     while True:
         try:
             if time.time() >= next_sync:
@@ -396,6 +397,11 @@ def main(argv: list[str] | None = None) -> None:
                     print(f"{stamp()} registry waits: {str(e).splitlines()[0][:120]}", flush=True)
                 if is_local(store):
                     store.trim_changes(store.seq() - KEEP_CHANGES)  # the page's live updates never look further back
+                    if time.time() >= next_archive:  # the owner, 2026-12-09: "Move to a monthly file after 90 days"
+                        next_archive = time.time() + 24 * 3600
+                        moved = orders.archive(store, data_dir() / "orders")
+                        if moved:
+                            print(f"{stamp()} orders: {moved} older than {orders.KEEP_DAYS} days moved to their monthly file", flush=True)
             if publisher is not None:
                 # p11: every 5 s turn; writes only when a value changed (an avatar sees it within ~5 s), else nothing
                 publisher.publish(status.publish_state())

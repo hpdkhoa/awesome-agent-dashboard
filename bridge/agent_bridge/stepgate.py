@@ -80,14 +80,15 @@ def ask(store, plan: dict, sid: str, kind: str, detail: str, machine: str, push=
     text = (f"- {WHY[kind]}\n" + (f"- Check command: `{command}`\n" if command else "")
             + (f"- {detail.strip()}\n" if detail.strip() else "")
             + "- The step waits as checking; nothing runs until you answer. Writing ok picks the recommended option.")
-    store.put_many({f"inbox/{iid}": {
+    item = {f"inbox/{iid}": {
         "id": iid, "kind": "question", "sessionId": plan.get("sessionId") or "", "machine": plan.get("machine") or machine, "cwd": plan.get("cwd", ""),
         "title": redact(f"Step {sid}{f', run {run}' if run and run > 1 else ''}: how is it checked?", 200), "text": redact(text, 4000), "options": opts,
         "recommended": 0, "files": [], "status": "open", "createdAt": now_iso(), "answer": None,
         "planId": pid, "stepId": sid, "round": int(plan.get("current", 0)), "route": "owner", "topic": "approval",
         "stepGate": {"kind": kind, "at": now_iso()}, **({"resultId": rid} if rid else {}),
-    }})
-    orders.note(store, orders.ROOM, "step gate", f"Holds step {sid} as checking and asks the owner", WHY[kind], plan=pid, step=sid)
+    }}
+    orders.note(store, orders.ROOM, "step gate", f"Holds step {sid} as checking and asks the owner", WHY[kind], plan=pid, step=sid,
+                run=iid, changes={"put": item})  # event sourced: the gate question is the order's change
     if push is not None:
         push.notify(f"Step {sid} waits for you", WHY[kind][:160], f"/?item={iid}", iid)
     return iid
