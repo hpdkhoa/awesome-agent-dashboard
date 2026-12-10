@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buildLocked, closed, counts, featureRows, ledgerExtra, resumeLedger, roundLine, slotOps, slotRow, type Ledger } from "../web/src/ledger";
+import { buildLocked, closed, counts, featureRows, ledgerExtra, refusalNow, resumeLedger, roundLine, slotOps, slotRow, type Ledger } from "../web/src/ledger";
 
 // Plan 744e27b6 s7, the step's check: "the counts match the store". The fixture is written by the bridge's own code
 // (bridge/scripts/ledger_fixture.py: ledger.py on a store, one record per stage of a run), with the bridge's counts and
@@ -108,5 +108,33 @@ describe("Resume ledger", () => {
     const x = r("all approved");
     expect(x.todo).toEqual([]);
     expect(x.owner).toEqual([]);
+  });
+});
+
+// The status bar's refused phase move as it stands now (the owner, 2026-12-10: "why this red line still on? the status
+// need to reflect the real current one, not stale or deprecated").
+describe("refused phase move, as it stands now", () => {
+  type St = { stage: string; features: string[]; ledger: Ledger };
+  const all = JSON.parse(readFileSync(new URL("./fixtures/ledger.json", import.meta.url), "utf8")) as St[];
+  const at = (name: string) => all.find((x) => x.stage.startsWith(name))!;
+  const old = "Build is locked by the idea ledger (the owner's pick \"3 gates\"): gate 2, features with no spec line: Late list. Only the owner closes these, on the plan page. Nothing was saved.";
+  it("shows nothing once the ledger locks nothing (the owner's case)", () => {
+    const s = at("all approved");
+    expect(refusalNow(old, "build", "explore", s.ledger, s.features)).toBe("");
+  });
+  it("shows the lines of now, not the old ones, while the ledger still locks", () => {
+    const s = at("one spec line approved, one waits");
+    const now = refusalNow(old, "build", "explore", s.ledger, s.features);
+    expect(now).toMatch(/^Build is locked by the idea ledger: gate 2, spec lines the owner has not approved: /);
+    expect(now).not.toContain("no spec line: Late list");
+  });
+  it("shows nothing while the ledger is not read yet", () => {
+    expect(refusalNow(old, "build", "explore", undefined, [])).toBe("");
+  });
+  it("shows nothing once the plan is in the asked phase", () => {
+    expect(refusalNow("some other reason", "build", "build", null, [])).toBe("");
+  });
+  it("keeps any other reason as the bridge gave it", () => {
+    expect(refusalNow("no plan p9", "build", "explore", null, [])).toBe("no plan p9");
   });
 });

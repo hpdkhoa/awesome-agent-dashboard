@@ -312,6 +312,7 @@ export type Run = {
   planCheck?: boolean; // sent by the plan's Check button (planCheck.ts)
   generate?: { kinds: Kind[]; formats?: Format[]; base?: Base; note?: string }; // the owner's Generate order (planCheck.ts)
   phaseOrder?: boolean; // the owner's order to move the plan's phase (phases.ts)
+  phase?: string; // a phase order: the phase it asks for
   quotes?: { checked: number; marked: number }; // plan from a session: quotes in the notes not found on their page
   waitReason?: "turn" | "app" | "upgrade" | "resources" | "round" | "copy" | "steps" | "heavy";
   // beside steps (bridge beside.py): the tick, the steps it ran beside, the files both wrote, its BESIDE-WAIT and send again

@@ -142,3 +142,18 @@ export function resumeLedger(led: Ledger, features: string[]): Resume {
   ];
   return { todo, owner, text: lines.join("\n") };
 }
+
+// The status bar's refused phase move, as it stands now (the owner, 2026-12-10: "why this red line still on? the status
+// need to reflect the real current one, not stale or deprecated"). A refused order stays in the store with the reason
+// the bridge gave then; the bar shows it only while it still holds. "" when it no longer does:
+// - the plan is in the asked phase now (a later order moved it);
+// - a ledger lock: the reason is drawn again from the live ledger (buildLocked); none left, nothing shows; some left,
+//   the lines of now replace the old ones. A ledger not read yet shows nothing rather than an old reason.
+export const LEDGER_LOCK = "Build is locked by the idea ledger";
+export function refusalNow(error: string, to: string | undefined, now: string, led: Ledger | null | undefined, features: string[]): string {
+  if (!error || (to && to === now)) return "";
+  if (!error.startsWith(LEDGER_LOCK)) return error;
+  if (!led) return "";
+  const live = buildLocked(led, features);
+  return live.length ? `${LEDGER_LOCK}: ${live.join("; ")}. Only you close these, on the plan page.` : "";
+}

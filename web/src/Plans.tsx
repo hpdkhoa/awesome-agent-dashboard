@@ -3,11 +3,12 @@ import { PlanReading } from "./PlanReading";
 import { useState } from "react";
 import { CopyPlanLink, RenamePlan } from "./RenamePlan";
 import { useKept } from "./kept";
-import { chooseVersion, isClosed, reopenItem, setPlanStatus, sendApproveGenerated, sendGenerate, usePlanGenerated, sendPhaseOrder, sendPlanCheck, usePlanVersions, type InboxItem, type Plan, type PlanVersion, type Run, type Session } from "./data";
+import { chooseVersion, isClosed, reopenItem, setPlanStatus, sendApproveGenerated, sendGenerate, usePlanGenerated, sendPhaseOrder, sendPlanCheck, useLedger, usePlanVersions, type InboxItem, type Plan, type PlanVersion, type Run, type Session } from "./data";
 import { approvals, approvedFiles, checkGenerate, compareBase, FORMATS, generateFolder, generatePrompt, relPath, versionFolderOf, kindName, lastOrder, ownKind, PICK, resumePrompt, type Base, type Format, type GenerateCheck, type Kind } from "./planCheck";
 import { openFile } from "./FileView";
 import { HarnessSection } from "./HarnessView";
 import { LedgerSection } from "./LedgerView";
+import { refusalNow } from "./ledger";
 import { GeneratedSection } from "./GeneratedView";
 import { PHASES, phaseName, phaseOf, phaseOrder, phaseStarts } from "./phases";
 import { MoreMenu } from "./MoreMenu";
@@ -201,13 +202,17 @@ export function StatusChips({ plan }: { plan: Plan }) {
 // The status bar on each plan (the owner's choice, 2026-11-09, "Both"): Status Open or Closed, set only by the owner;
 // Phase as five steps, the current one lit, any other one a Move or Back order (phases.ts). Closed is a label only:
 // every button works on a closed plan ("phase can be move back and forth by me so no blocking my action").
-function StatusBar({ plan, runs }: { plan: Plan; runs: Run[] }) {
+function StatusBar({ plan, runs, versions }: { plan: Plan; runs: Run[]; versions?: PlanVersion[] | null }) {
   const [error, setError] = useState("");
   const now = phaseOf(plan);
   const at = PHASES.findIndex((p) => p.id === now);
   const mine = runs.filter((r) => r.planId === plan.id && r.phaseOrder);
   const going = mine.some((r) => r.status === "new" || r.status === "running");
   const refused = mine.filter((r) => r.status === "failed" && r.action === "phase").sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))[0];
+  // the refusal as it stands now, never the old reason (ledger.ts refusalNow)
+  const led = useLedger(plan.id);
+  const features = (versions?.find((x) => x.n === plan.current)?.parts?.board?.product ?? []).map((f) => f.feature);
+  const why = refused ? refusalNow(refused.error ?? "", refused.phase, now, led, features) : "";
   const fail = (e: unknown) => setError(String((e as { code?: string })?.code ?? e));
   const closed = isClosed(plan);
   return (
@@ -227,7 +232,7 @@ function StatusBar({ plan, runs }: { plan: Plan; runs: Run[] }) {
           </button>
         ))}
         {going && <span className="small muted">Order sent</span>}
-        {!going && refused?.error && <span className="small bad">Phase move refused: {refused.error}</span>}
+        {!going && why && <span className="small bad" data-refused={refused?.id}>Phase move refused: {why}</span>}
       </div>
       <p className="small muted">{phaseName(now)}: {PHASES[at]?.means}</p>
       {error && <p className="bad small">{error}</p>}
@@ -347,7 +352,7 @@ export function PlanView({ plan, items, session, runs = [], runsRead = true, ite
           </button>
         ))}
       </div>
-      <StatusBar plan={plan} runs={runs} />
+      <StatusBar plan={plan} runs={runs} versions={versions} />
       <GenerateBox plan={plan} items={items} runs={runs} versions={versions} />
       {versions && plan.kind !== "parts" && (() => {
         const cur = versions.find((x) => x.n === plan.current);
