@@ -555,7 +555,8 @@ class Copies:
                                 f"Joined {starts[0].get('stepId')} run {starts[0].get('run')} with {x.get('stepId')} run {x.get('run')} for step {sid}",
                                 f"the run starts from both results: {len(m['taken'])} files taken, {len(m['merged'])} merged line by line, "
                                 f"{len(m['clashes'])} with clashes left for the run to settle, {len(m['beside'])} kept beside",
-                                plan=pid, step=sid, session=c.get("sessionId") or "", run=c["id"], machine=self.machine)
+                                plan=pid, step=sid, session=c.get("sessionId") or "", run=c["id"], machine=self.machine,
+                                changes={"set": {f"{COLL}/{rid}": {"merge": rec["merge"]}}})  # event sourced: the joins are the order's change
             self._manifest(rec, skip)
             rec = {**rec, "state": "ready", "seconds": round(time.time() - t0, 2), "error": None}
         except Exception as e:

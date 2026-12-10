@@ -149,7 +149,7 @@ def apply(store, changes: dict | None) -> None:
     if ch.get("put"):
         store.put_many(ch["put"])
     for path, fields in (ch.get("set") or {}).items():
-        if not store.update(path, fields):
+        if store.update(path, fields) is False:  # False: no such document (a store whose update returns nothing made it)
             store.put_many({path: dict(fields)})
     for path in ch.get("drop") or []:
         store.delete(path)

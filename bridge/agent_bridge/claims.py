@@ -117,10 +117,12 @@ class Claims:
                                     "silentMinutes": round(age / 60)}
             # this box's own claim (or it was released between the two calls): take it again, refreshed
             self.fs.put_many({f"claims/{key}": mine})
-        self.local.put_many({f"{LOCAL}/{key}": mine})
-        if kind == "step" and mine.get("tookOver"):
+        if kind == "step" and mine.get("tookOver"):  # event sourced: the local copy of the taken claim is the order's change
             orders.note(self.local, orders.FIELD, "claims", f"Took the run of step {step_id} over from box {mine['tookOver']['machine']}",
-                        f"that box was silent for {mine['tookOver']['silentMinutes']} minutes", plan=plan_id, step=step_id, session=session_id, run=run_id, machine=self.machine)
+                        f"that box was silent for {mine['tookOver']['silentMinutes']} minutes", plan=plan_id, step=step_id, session=session_id, run=run_id, machine=self.machine,
+                        changes={"put": {f"{LOCAL}/{key}": mine}})
+        else:
+            self.local.put_many({f"{LOCAL}/{key}": mine})
         return True, mine
 
     def release(self, key: str) -> bool:

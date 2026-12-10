@@ -56,8 +56,9 @@ def after(needs: dict, sid: str) -> set[str]:
     return out - {sid}
 
 
-def choose(store, pid: str, rid: str, kind: str, nxt: str = "") -> dict:
-    """Makes the result's branch the chosen one; returns the move, saved. Raises ValueError with why not."""
+def choose(store, pid: str, rid: str, kind: str, nxt: str = "", save: bool = True) -> dict:
+    """Makes the result's branch the chosen one; returns the move, saved (save False: the caller's order puts it,
+    orders.py). Raises ValueError with why not."""
     r = store.get(f"{results.COLL}/{rid}")
     if not r or r.get("planId") != pid:
         raise ValueError("no such result on this plan")
@@ -101,7 +102,8 @@ def choose(store, pid: str, rid: str, kind: str, nxt: str = "") -> dict:
     store.update(f"plans/{pid}", {"updatedAt": at, "reviseDue": due,
                                   "activeStep": None if plan.get("activeStep") in move["cleared"] else plan.get("activeStep")})
     move["backward"] = kind == "back" or bool(move["cleared"]) or bool(move["shown"])
-    store.put_many({f"{COLL}/{mid}": move})
+    if save:
+        store.put_many({f"{COLL}/{mid}": move})
     return move
 
 
@@ -168,20 +170,20 @@ def act(store, c: dict, machine: str, cwd: str = "") -> str:
         cmd = run_command(store, pid, r["stepId"], list(r.get("from") or []), r, machine, None, kind)
         move = {"id": uuid.uuid4().hex[:20], "planId": pid, "kind": kind, "resultId": rid, "stepId": r["stepId"], "run": r.get("run"),
                 "next": r["stepId"], "shown": {}, "cleared": [], "backward": False, "runId": cmd["id"], "at": now_iso(), "by": "owner"}
-        store.put_many({f"{COLL}/{move['id']}": move, f"commands/{cmd['id']}": {**cmd, "moveId": move["id"]}})
         orders.note(store, orders.ROOM, "owner", f"Runs step {r['stepId']} again", f"the owner's move Again on run {r.get('run')} of that step",
-                    plan=pid, step=r["stepId"], run=cmd["id"])
+                    plan=pid, step=r["stepId"], run=cmd["id"],  # event sourced: the move and its run are the order's change
+                    changes={"put": {f"{COLL}/{move['id']}": move, f"commands/{cmd['id']}": {**cmd, "moveId": move["id"]}}})
         return f"{r['stepId']} run {r.get('run')}: run again as {cmd['id']}"
-    move = choose(store, pid, rid, kind, nxt if kind == "continue" else "")
-    if kind == "back":
+    move = choose(store, pid, rid, kind, nxt if kind == "continue" else "", save=False)
+    if kind == "back":  # event sourced: the move is the order's change
         orders.note(store, orders.ROOM, "owner", f"Went back to step {r['stepId']} run {r.get('run')}",
-                    "the owner's move Back; waiting for a new run: " + (", ".join(move["cleared"]) or "none"), plan=pid, step=r["stepId"])
+                    "the owner's move Back; waiting for a new run: " + (", ".join(move["cleared"]) or "none"), plan=pid, step=r["stepId"],
+                    run=move["id"], changes={"put": {f"{COLL}/{move['id']}": move}})
         return f"went back to {r['stepId']} run {r.get('run')}; waiting for a run: {', '.join(move['cleared']) or 'none'}"
     start = results.started_from(store, pid, nxt)
     box = str(c.get("box") or "")
     cmd = run_command(store, pid, nxt, start, r, machine, move, kind, box, cwd)
-    store.put_many({f"commands/{cmd['id']}": cmd})
-    store.update(f"{COLL}/{move['id']}", {"runId": cmd["id"]})
     orders.note(store, orders.ROOM, "owner", f"Started step {nxt} from the result of {r['stepId']} run {r.get('run')}",
-                "the owner's move Continue chose that result" + (f"; box {box}" if box else ""), plan=pid, step=nxt, run=cmd["id"])
+                "the owner's move Continue chose that result" + (f"; box {box}" if box else ""), plan=pid, step=nxt, run=cmd["id"],
+                changes={"put": {f"commands/{cmd['id']}": cmd, f"{COLL}/{move['id']}": {**move, "runId": cmd["id"]}}})
     return f"continue from {r['stepId']} run {r.get('run')}: {nxt} as {cmd['id']}" + (f" on {box}" if box else "")

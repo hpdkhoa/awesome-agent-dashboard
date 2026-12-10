@@ -91,7 +91,8 @@ def test_the_room_lead_is_asked_only_among_the_steps_the_rules_allow_and_its_pic
     c = store.get("planChains/p1")
     q = store.get(f"coordinator/{c['leadAsk']}")
     assert q["kind"] == "lead" and [o["label"] for o in q["options"]] == ["S1", "S2"]  # S3 needs S1: not offered
-    assert not c.get("runId") and not lines(store)  # nothing started while the lead thinks
+    assert not c.get("runId")  # nothing started while the lead thinks; the one order is the ask
+    assert [(o["who"], o["what"]) for o in lines(store)] == [("chain", "Asked the room lead which step starts: S1, S2")]
     assert ch.resume() == []  # still thinking: no second question
     assert len(store.where("coordinator", "planId", "p1")) == 1
     run = store.get(f"commands/{q['commandId']}")

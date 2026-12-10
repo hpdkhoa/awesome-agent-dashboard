@@ -150,3 +150,77 @@ def test_old_records_become_orders_marked_rebuilt_at_their_own_time_and_a_second
     first = min(lines, key=orders.stamp_of)
     assert (first["what"], first["at"]) == ("Started step s1", "2026-11-01T10:00:00Z")
     assert orders.HLC_KV not in store.kv  # a rebuilt line never moves the live clock
+
+
+# ---- "Together counts as ready" (the owner, 2026-12-10, review 9d9e4e5d)
+
+def _together_plan(store, rows):
+    from test_chain import plan
+    plan(store)
+    store.put_many({"planPicks/p1": {"planId": "p1", "lead": True, "maxTogether": 5, "steps": rows}})
+
+
+def test_steps_with_no_needs_set_that_are_ticked_together_are_all_offered_to_the_room_lead():
+    from agent_bridge.chain import Chains
+    from test_chain import Push
+    store = KvStore()
+    _together_plan(store, {"S1": {"together": True}, "S2": {"together": True}, "S3": {"together": True}})
+    Chains(store, "PC", Push()).resume()
+    q = store.get(f"coordinator/{store.get('planChains/p1')['leadAsk']}")
+    assert [o["label"] for o in q["options"]] == ["S1", "S2", "S3"]
+
+
+def test_an_unticked_step_with_no_needs_still_waits_its_turn_and_so_do_the_ones_after_it():
+    from agent_bridge.chain import Chains
+    from test_chain import Push
+    store = KvStore()
+    _together_plan(store, {"S1": {"together": True}, "S2": {}, "S3": {"together": True}})
+    Chains(store, "PC", Push()).resume()
+    c = store.get("planChains/p1")
+    assert c["stepId"] == "S1" and not store.where("coordinator", "planId", "p1")  # one ready step: nobody asked
+
+
+# ---- "Everything": every decider's write is its order's change
+
+def test_every_chain_decision_is_rebuilt_from_the_orders_alone():
+    from agent_bridge.chain import Chains
+    from test_chain import Push
+    store = KvStore()
+    _together_plan(store, {"S1": {"together": True}, "S2": {"together": True}, "S3": {"together": True}})
+    ch = Chains(store, "PC", Push())
+    ch.resume()
+    qid = store.get("planChains/p1")["leadAsk"]
+    orders.note(store, orders.ROOM, "room lead", "Picked the step that starts", "choice S2", plan="p1", run="lead-run",  # as coordinator.finished
+                changes={"set": {f"coordinator/{qid}": {"status": "answered", "answer": {"choice": "S2", "text": "x"}}}})
+    ch.lead_answer(qid)
+    runs = [c for c in store.where("commands", "planId", "p1") if c.get("chain")]
+    state = orders.replay(orders.every(store))
+    assert len(runs) == 3 and all(state.get(f"commands/{c['id']}") == c for c in runs)  # each start's run came from its order
+    assert state.get(f"coordinator/{qid}", {}).get("kind") == "lead"  # the ask too
+    assert orders.drift(store) == []
+    lost = KvStore()  # a lost store: the orders alone bring the runs back
+    lost.put_many({f"orders/{o['id']}": o for o in orders.every(store)})
+    orders.rebuild(lost)
+    assert all(lost.get(f"commands/{c['id']}") == c for c in runs)
+
+
+def test_a_chain_stop_writes_its_state_through_its_order():
+    from agent_bridge.chain import Chains
+    from test_chain import Push, end, plan
+    store = KvStore()
+    plan(store)
+    ch = Chains(store, "PC", Push())
+    ch.resume()
+    end(store, ch, "failed")
+    ch.resume()
+    o = [x for x in orders.every(store) if x["what"] == "Run all steps: stopped"][0]
+    assert o["changes"]["set"]["planChains/p1"]["state"] == "stopped" == store.get("planChains/p1")["state"]
+
+
+def test_an_owner_question_and_a_coordinator_question_are_put_by_their_orders():
+    from test_inbox import make
+    store = KvStore()
+    ib = make(store)
+    iid = ib.post("question", "Which way?", "Pick one", [{"label": "A", "differs": "d"}, {"label": "B", "differs": "d"}], 0)
+    o, = store.where("orders", "who", "question routing")
+    assert f"inbox/{iid}" in o["changes"]["put"] and store.get(f"inbox/{iid}")["status"] == "open"

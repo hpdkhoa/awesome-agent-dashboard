@@ -132,7 +132,7 @@ def post(inbox, title: str, text: str, options: list[dict] | None, recommended: 
     if recommended is not None and not 0 <= recommended < len(opts):
         recommended = None
     at = now_iso()
-    inbox.store.put_many({
+    docs = {
         f"coordinator/{qid}": {
             "id": qid, "kind": "question", "route": COORDINATOR, "topic": COORDINATOR, "sessionId": inbox.session_id,
             "machine": inbox.machine, "cwd": inbox.cwd, "planId": plan["id"], "stepId": step,
@@ -142,10 +142,11 @@ def post(inbox, title: str, text: str, options: list[dict] | None, recommended: 
             "id": cid, "action": "coordinator", "questionId": qid, "planId": plan["id"],
             "machine": plan.get("machine") or inbox.machine, "folder": plan.get("cwd", ""), "status": "new",
             "createdAt": at},
-    })
+    }
     orders.note(inbox.store, orders.ROOM, "question routing", f"Took a worker's question for the room lead: {redact(title, 100)}",
                 "its route is coordinator: the plan's session answers, it never reaches the owner's inbox",
-                plan=plan["id"], step=step or "", session=inbox.session_id, machine=inbox.machine)
+                plan=plan["id"], step=step or "", session=inbox.session_id, run=cid, machine=inbox.machine,
+                changes={"put": docs})  # event sourced (orders.py): the question and its run are the order's change
     return qid
 
 
@@ -260,12 +261,11 @@ class Coordinator:
             return
         a = parse_answer(result, q.get("options") or []) if status == "done" else None
         if a and (a["choice"] or a["text"]):
-            store.update(f"coordinator/{qid}", {"status": "answered", "updatedAt": now_iso(),
-                                                "answer": {**a, "by": "plan session", "runId": c["id"], "at": now_iso()}})
-            if q.get("kind") != "lead":  # the lead's own pick is written by the chain when it starts the step
-                orders.note(store, orders.ROOM, "room lead", f"Answered a worker's question: {q.get('title', '')[:100]}",
-                            (f"choice {a['choice']}; " if a["choice"] else "") + a["text"][:200], plan=q.get("planId", ""), step=q.get("stepId") or "",
-                            session=q.get("sessionId", ""), run=c["id"])
+            answered = {"status": "answered", "updatedAt": now_iso(), "answer": {**a, "by": "plan session", "runId": c["id"], "at": now_iso()}}
+            what = ("Picked the step that starts" if q.get("kind") == "lead" else "Answered a worker's question") + f": {q.get('title', '')[:100]}"
+            orders.note(store, orders.ROOM, "room lead", what,  # event sourced: the answer is the order's change
+                        (f"choice {a['choice']}; " if a["choice"] else "") + a["text"][:200], plan=q.get("planId", ""), step=q.get("stepId") or "",
+                        session=q.get("sessionId", ""), run=c["id"], changes={"set": {f"coordinator/{qid}": answered}})
         else:
             store.update(f"coordinator/{qid}", {"status": "failed", "updatedAt": now_iso(),
                                                 "error": redact(error or f"The coordinator run {status} with no answer line.", 500)})

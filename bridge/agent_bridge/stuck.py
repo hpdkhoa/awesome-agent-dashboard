@@ -180,11 +180,12 @@ class Watchdog:
                 self.flagged[cid] = tid
                 c = r.store.get(f"commands/{cid}") or {}
                 orders.note(r.store, orders.FIELD, "stuck watch", f"Flagged a stuck call: {x['tool']}", f"it runs over {n:g} minutes ({mins} now)",
-                            plan=c.get("planId", ""), step=c.get("stepId", ""), session=c.get("sessionId", ""), run=cid)
+                            plan=c.get("planId", ""), step=c.get("stepId", ""), session=c.get("sessionId", ""), run=cid,
+                            changes={"set": {f"commands/{cid}": {"stuckCall": row}}})  # event sourced: the flag is the order's change
                 log.append(f"{cid}: stuck call {x['tool']} {mins} min ({x['input'][:60]}), pushed to {pushed}")
-            else:
+            else:  # the minutes of a flag already given: a count, not a new decision
                 row["pushed"] = (r.store.get(f"commands/{cid}") or {}).get("stuckCall", {}).get("pushed", 0)
-            r.store.update(f"commands/{cid}", {"stuckCall": row})
+                r.store.update(f"commands/{cid}", {"stuckCall": row})
         for cid in list(self.calls):
             if cid not in live:
                 self.calls.pop(cid, None)
