@@ -36,14 +36,18 @@ def board_gaps(parts: dict | None) -> list[str]:
     return gaps
 
 
-def update_block(gaps: list[str], by_button: bool) -> str:
-    """The board-update order put in a run's message."""
-    why = ("The owner pressed Update board on this plan's page." if by_button else
-           "This plan's board is older than the latest board format; bring it up to date first, then work the step.")
+def update_block(gaps: list[str], by_button: bool, plan_id: str = "") -> str:
+    """The board-update order put in a run's message. It names the run's own plan; where the rule came from is said as
+    its source only (the leak of 2026-12-09: sub agents read "plan 44fc4979 s6" as another plan's work outside their step)."""
+    this = f"this plan ({plan_id})" if plan_id else "this plan"
+    why = (f"The owner pressed Update board on the page of {this}." if by_button else
+           f"The board of {this} is older than the latest board format. This update is part of this run's scope: "
+           "bring the board up to date first, then work the step.")
     have = "\n".join(f"- {g}" for g in gaps) if gaps else "- none found; refresh Done / Missed and the glossary from the latest work"
-    return (f"Board update (plan 44fc4979 s6, the owner's words 2026-11-21: \"I want the update button so I can do manual "
+    return (f"Board update of {this}. {why} (Source of the rule, not a target: the owner's words 2026-11-21, kept on plan "
+            f"44fc4979 step s6: \"I want the update button so I can do manual "
             f"update for the roll out, the next run steps on a plan will auto generate to selfupdate the work to keep up "
-            f"with latest work\"). {why}\nGaps:\n{have}\n"
+            f"with latest work\".)\nGaps:\n{have}\n"
             "Do: read the plan with plan_get and its step reports; write board.stepCards for every step (step, for, action = one short line of what "
             "the step does, how, done, missed in plain words, src), board.glossary for the plan's own terms ({group, term, means}), idea "
             "groups when the idea has more than 4 lines, a source chip on every line (rules B1 to B10, "

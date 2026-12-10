@@ -1397,7 +1397,9 @@ class Runs:
         no plan is touched without the button or a step run."""
         plan_id = str(c.get("planId") or "")
         by_button = bool(c.get("boardUpdate"))
-        step_run = bool(c.get("stepId")) and not c.get("kind")
+        # a side run (a Together step or Run selected, its own fresh session) never gets it: only the plan's own
+        # session updates the board, so parallel runs never each rewrite the same board (the leak of 2026-12-09)
+        step_run = bool(c.get("stepId")) and not c.get("kind") and not c.get("side")
         if not plan_id or not (by_button or step_run):
             return text, {}
         plan = self.store.get(f"plans/{plan_id}") or {}
@@ -1407,7 +1409,7 @@ class Runs:
         gaps = board_gaps(parts)
         if step_run and not by_button and not gaps:
             return text, {}
-        return update_block(gaps, by_button) + "\n\n" + text, {"boardUpdated": {"gaps": gaps, "by": "button" if by_button else "step", "at": now_iso()}}
+        return update_block(gaps, by_button, plan_id) + "\n\n" + text, {"boardUpdated": {"gaps": gaps, "by": "button" if by_button else "step", "at": now_iso()}}
 
     def _start(self, c: dict) -> str:
         path = f"commands/{c['id']}"
