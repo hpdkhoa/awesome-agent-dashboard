@@ -33,3 +33,4 @@ avatar/target-next/
 # install-hayaku-wsl.sh reads these next to it: a box's own sign-in file and values, never committed
 avatar/firebase.json
 avatar/box.conf
+*.tsbuildinfo
