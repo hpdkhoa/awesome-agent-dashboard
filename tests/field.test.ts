@@ -153,3 +153,38 @@ describe("field: the guest page without a store", () => {
     expect(JSON.stringify(wp)).not.toContain("K:/w");
   });
 });
+
+// The owner, 2026-12-10: the last sim office as a guest preview with the no plan room, "Option B, live for you only";
+// a ticket team preview with rooms as tickets and Frontend, Backend, Tester, DBA headlines, "Option A, scripted".
+import { simCopy, ticketCopy } from "../web/src/field";
+describe("field: the guest preview sessions", () => {
+  it("the ticket team is invented, the same every time, each room a ticket with its roles, and empty at the end", () => {
+    const a = ticketCopy();
+    expect(a).toEqual(ticketCopy());
+    expect(a.kind).toBe("ticket");
+    expect(a.rooms.map((r) => r.name.split(" ")[0])).toEqual(["PAY-214", "AUTH-88", "SHOP-301"]);
+    for (const r of a.rooms) expect(r.roles!.length).toBe(r.workers);
+    expect(new Set(a.rooms.flatMap((r) => r.roles))).toEqual(new Set(["Frontend", "Backend", "DBA", "Tester"]));
+    for (let i = 1; i < a.events.length; i++) expect(a.events[i].t).toBeGreaterThanOrEqual(a.events[i - 1].t);
+    // every worker uses its own role index; every ticket ends with a hand-in approved and nobody left
+    a.events.forEach((e) => expect(e.worker).toBeLessThan(a.rooms[e.room].workers));
+    a.rooms.forEach((_, i) => expect(a.events.filter((e) => e.room === i && e.kind === "approved").length).toBe(1));
+    const end = guestAt(a, a.length);
+    expect(end.rooms.every((r) => r.workers.length === 0)).toBe(true);
+    expect(end.waiting).toBe(0);
+    expect(a.numbers).toEqual({ plans: 3, results: 4, approved: 3 });
+    // a worker on the floor carries its scripted words
+    const mid = guestAt(a, a.events[5].t);
+    expect(mid.rooms.flatMap((r) => r.workers).some((w) => !!w.say)).toBe(true);
+  });
+  it("the last sim office is the newest SIM office plan over its runs' time, with the No plan room beside it", () => {
+    const ps = [...plans, { id: "simOld", title: "SIM office: round 1" }, { id: "simNew", title: "SIM office round 3" }] as typeof plans;
+    const runs = [run("o1", "sess-old1", "simOld", -5000, { endedAt: iso(-4800), status: "done" }),
+      run("s1", "aaa111", "simNew", -900, { endedAt: iso(-800), status: "done" }), run("s2", "bbb222", "simNew", -890, { endedAt: iso(-780), status: "done" }),
+      run("n1", "sess-free", undefined, -950, { endedAt: iso(-760), status: "done" }), run("a1", "sess-alpha", "pA", -850, { endedAt: iso(-750), status: "done" })];
+    const c = simCopy(ps, runs, [], NOW)!;
+    expect(c.rooms.map((r) => [r.name, r.workers])).toEqual([["SIM office round 3", 2], ["No plan", 1]]);
+    expect(guestAt(c, c.length).rooms.every((r) => r.workers.length === 0)).toBe(true);
+    expect(simCopy(plans, runs.filter((r) => r.planId !== "simNew" && r.planId !== "simOld"), [], NOW)).toBeNull();
+  });
+});

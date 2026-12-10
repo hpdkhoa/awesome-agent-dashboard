@@ -120,14 +120,16 @@ export const PLAIN: Record<string, string> = {
   kb: "checks past decisions, so nothing is done twice", helper: "calls in a helper", other: "uses a tool",
   in: "comes in and takes a desk", out: "finishes and leaves", check: "checks another worker's work", approved: "gets its work approved by the owner",
   back: "gets its work sent back by the owner", answered: "gets the owner's answer", done: "finishes a step", failed: "hits a failed step and tries again",
+  test: "runs the tests on the change", fix: "fixes what the tests found",
 };
 
 // The guest's copy (Guest.tsx): one replay, made only when the owner presses Publish. It holds no id, no file or step
 // name, no cost, no question or result text; a room's name is the plan's title only when the owner ticks it.
-export type GuestEvent = { t: number; room: number; worker: number; kind: string };
+// say: the scripted ticket team's own words for an event, in place of PLAIN; roles: a room's worker headlines
+export type GuestEvent = { t: number; room: number; worker: number; kind: string; say?: string };
 export type GuestCopy = {
-  v: 1; publishedAt: string; from: string; to: string; names: boolean;
-  rooms: { name: string; workers: number }[]; events: GuestEvent[]; length: number;
+  v: 1; publishedAt: string; from: string; to: string; names: boolean; kind?: "replay" | "ticket";
+  rooms: { name: string; workers: number; roles?: string[] }[]; events: GuestEvent[]; length: number;
   numbers: { plans: number; results: number; approved: number };
 };
 export const GUEST_MAX_EVENTS = 400;
@@ -170,8 +172,8 @@ export function guestCopy(plans: OfficePlan[], lo: number, hi: number, names: bo
 }
 
 /** Who is in each room of a guest replay at play second pp, and what each does: from the copy alone. */
-export function guestAt(copy: GuestCopy, pp: number): { rooms: { name: string; workers: { n: number; kind: string }[] }[]; story: GuestEvent[]; waiting: number } {
-  const here: Map<number, string>[] = copy.rooms.map(() => new Map()), atWork: Set<number>[] = copy.rooms.map(() => new Set());
+export function guestAt(copy: GuestCopy, pp: number): { rooms: { name: string; workers: { n: number; kind: string; say?: string }[] }[]; story: GuestEvent[]; waiting: number } {
+  const here: Map<number, GuestEvent>[] = copy.rooms.map(() => new Map()), atWork: Set<number>[] = copy.rooms.map(() => new Set());
   let waiting = 0;
   const story: GuestEvent[] = [];
   for (const e of copy.events) {
@@ -182,11 +184,11 @@ export function guestAt(copy: GuestCopy, pp: number): { rooms: { name: string; w
     if (e.kind === "out") atWork[e.room].delete(e.worker);
     // a worker leaves when its run ends; one that only waited for the owner leaves when the owner has answered
     if (e.kind === "out" || (closes && !atWork[e.room].has(e.worker))) here[e.room].delete(e.worker);
-    else here[e.room].set(e.worker, e.kind);
+    else here[e.room].set(e.worker, e);
     if (e.kind === "result" || e.kind === "ask") waiting++;
     if (e.kind === "approved" || e.kind === "back" || e.kind === "answered") waiting = Math.max(0, waiting - 1);
   }
-  return { rooms: copy.rooms.map((r, i) => ({ name: r.name, workers: [...here[i]].sort((a, b) => a[0] - b[0]).map(([n, kind]) => ({ n, kind })) })), story, waiting };
+  return { rooms: copy.rooms.map((r, i) => ({ name: r.name, workers: [...here[i]].sort((a, b) => a[0] - b[0]).map(([n, e]) => ({ n, kind: e.kind, say: e.say })) })), story, waiting };
 }
 
 /** The numbers a guest sees: the results handed in and approved inside the replayed time, over the plans given. */
@@ -251,4 +253,61 @@ export function sampleCopy(): GuestCopy {
   const events = raw.map((e) => { t += Math.max(GAP_MIN, Math.min(GAP_MAX, (e.at - last) / 6)); last = e.at; return { t: Math.round(t * 10) / 10, room: e.room, worker: e.worker, kind: e.kind }; });
   return { v: 1, publishedAt: "", from: "sample", to: "sample", names: false, rooms: [{ name: "Project A", workers: 3 }, { name: "Project B", workers: 2 }, { name: "Project C", workers: 4 }],
     events, length: Math.round((t + 4) * 10) / 10, numbers: { plans: 3, results: raw.filter((e) => e.kind === "result").length, approved: raw.filter((e) => e.kind === "approved").length } };
+}
+
+/** The last sim office, for the signed-in owner only (the owner, 2026-12-10: "I want to have the last sim office as the
+ *  guest preview session, it will include the no plan room"; where it comes from: "Option B, live for you only: built
+ *  from the bridges like the real replay"). The newest plan titled "SIM office", over the time its runs ran, with the
+ *  No plan room of that time beside it. null: no sim plan with runs in the records read. */
+export function simCopy(plans: Plan[], runs: Run[], inbox: InboxItem[], now: number): GuestCopy | null {
+  const at = (c: Run) => Date.parse(c.startedAt ?? (c as { createdAt?: string }).createdAt ?? "") / 1000;
+  const sims = plans.filter((p) => /^SIM office/i.test(p.title ?? "") && runs.some((c) => c.planId === p.id))
+    .sort((a, b) => Math.max(...runs.filter((c) => c.planId === b.id).map(at)) - Math.max(...runs.filter((c) => c.planId === a.id).map(at)));
+  const sim = sims[0];
+  if (!sim) return null;
+  const mine = runs.filter((c) => c.planId === sim.id);
+  const lo = Math.min(...mine.map(at)) - 30, hi = Math.max(...mine.map((c) => (c.endedAt ? Date.parse(c.endedAt) / 1000 : at(c)))) + 30;
+  const wp = windowPlans(plans, runs, inbox, now).filter((p) => p.id === sim.id || p.id === NO_PLAN).map((p) => (p.id === NO_PLAN ? { ...p, title: "No plan" } : p));
+  return guestCopy(wp, lo, hi, true, guestNumbers(wp, lo, hi), new Date(now * 1000).toISOString());
+}
+
+/** The ticket team (the owner, 2026-12-10: "another preview session with the name of the room will be change into a
+ *  Jira or git ticket, the headline will become Frontend, Backend, Tester, DBA,... to stimulate a team pf agents come to
+ *  implement or fix a ticket then test and give the result back for review"; data: "Option A, scripted ... invented
+ *  tickets played by code, like the current sample"). Invented, the same every time; any visitor may see it. */
+export function ticketCopy(): GuestCopy {
+  type Line = [worker: number, kind: string, say?: string];
+  const tickets: { name: string; roles: string[]; start: number; lines: Line[] }[] = [
+    { name: "PAY-214 · Fix double charge on retry", roles: ["Backend", "DBA", "Frontend", "Tester"], start: 0, lines: [
+      [0, "in", "picks up the ticket and reads the payment code"], [1, "in", "looks for orders that were charged twice"],
+      [0, "write", "makes a retry reuse the first payment's key"], [1, "write", "adds a unique key so one order is charged once"],
+      [2, "in", "reads the checkout page"], [2, "write", "greys out the Pay button while a payment runs"],
+      [3, "check", "comes in to test the change"], [3, "test", "runs 14 checkout tests: 13 pass, 1 fails"],
+      [0, "fix", "fixes the failing retry case"], [3, "test", "runs the 14 tests again: all pass"],
+      [3, "result", "hands the ticket in for the owner's review"], [3, "approved", "gets the ticket approved: it can ship"],
+      [1, "out"], [2, "out"], [0, "out"], [3, "out"]] },
+    { name: "AUTH-88 · Login page times out", roles: ["Frontend", "Backend", "Tester"], start: 9, lines: [
+      [0, "in", "makes the slow login happen again"], [1, "in", "traces the login call on the server"],
+      [1, "write", "adds the missing index to the session lookup"], [0, "write", "shows a clear message instead of an endless spinner"],
+      [2, "check", "comes in to test the change"], [2, "test", "runs the login tests: all pass"],
+      [2, "result", "hands the ticket in for the owner's review"], [2, "back", "gets it sent back: the owner wants a slow network test"],
+      [2, "write", "adds a test for a slow network"], [2, "test", "runs the login tests again: all pass"],
+      [2, "result", "hands the ticket in again"], [2, "approved", "gets the ticket approved: it can ship"],
+      [0, "out"], [1, "out"], [2, "out"]] },
+    { name: "SHOP-301 · Add order history page", roles: ["DBA", "Backend", "Frontend", "Tester"], start: 18, lines: [
+      [0, "in", "plans the order history query"], [1, "in", "reads the orders service"],
+      [0, "write", "adds an index on orders by customer and date"], [1, "ask", "asks the owner how many orders to show per page"],
+      [1, "answered", "gets the owner's answer: 20 per page"], [1, "write", "adds the order history endpoint"],
+      [2, "in", "reads the account pages"], [2, "write", "builds the order history page"],
+      [3, "check", "comes in to test the change"], [3, "test", "runs 9 new tests: all pass"],
+      [3, "result", "hands the ticket in for the owner's review"], [3, "approved", "gets the ticket approved: it can ship"],
+      [0, "out"], [1, "out"], [2, "out"], [3, "out"]] },
+  ];
+  const STEP = 4.5, events: GuestEvent[] = [];
+  tickets.forEach((tk, room) => tk.lines.forEach(([worker, kind, say], i) => events.push({ t: tk.start + 2 + i * STEP, room, worker, kind, ...(say ? { say } : {}) })));
+  events.sort((a, b) => a.t - b.t || a.room - b.room);
+  const length = events[events.length - 1].t + 4;
+  return { v: 1, publishedAt: "", from: "sample", to: "sample", names: true, kind: "ticket",
+    rooms: tickets.map((tk) => ({ name: tk.name, workers: tk.roles.length, roles: tk.roles })), events, length,
+    numbers: { plans: tickets.length, results: events.filter((e) => e.kind === "result").length, approved: events.filter((e) => e.kind === "approved").length } };
 }
