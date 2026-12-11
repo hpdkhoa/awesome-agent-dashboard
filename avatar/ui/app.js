@@ -75,9 +75,9 @@ function render(s, offline) {
 // avatar (later) now is a small bridge status, when click the menu appear ... the first button is the current table
 // box"; "drop from top to bottom and circle on the right around the main node"). The badge stays still on screen; the
 // window grows and moves around it so every layer fits.
-const R = 92, ANG = [-78, -28, 22, 72, 122, 172], GLOW = 14;   // s10: CONFIG at 122 (the owner's pick "A: 5th node below"); MENU at 172
+const R = 92, ANG = [-78, -28, 22, 72, 122, 172, 222], GLOW = 14;   // s10: CONFIG at 122 (the owner's pick "A: 5th node below"); MENU at 172; ALARM at 222
 const BOX_X = Math.max(...ANG.slice(0, 4).map((a) => R * Math.cos(a * Math.PI / 180))) + 26 + 18;  // right of every button (CONFIG sits left)
-let layer = "closed";      // closed | menu | box | rates (p15) | send (plan c5cb9485 s1) | need (s4) | key | config | more (the MENU box)
+let layer = "closed";      // closed | menu | box | rates (p15) | send (plan c5cb9485 s1) | need (s4) | key | config | more (the MENU box) | alarm
 let shown = "closed";      // the layer the window is sized for (it stays big while buttons fly back)
 let badgeAt = null;        // the badge centre in window CSS px (unzoomed), from the last layout
 let badgePx = null;        // the same in device px (zoom and Windows text size applied)
@@ -98,8 +98,8 @@ function rects(state) {
     const b4 = [R * Math.cos(ANG[3] * Math.PI / 180), R * Math.sin(ANG[3] * Math.PI / 180)];
     r.push([b4[0] + 30, b4[1] - 14, b4[0] + 150, b4[1] + 14]);  // the NEEDS YOU label on hover (s4)
   }
-  if (state === "box" || state === "rates" || state === "send" || state === "need" || state === "key" || state === "config" || state === "more") {
-    const w = $({ box: "wrap", rates: "rwrap", send: "swrap", need: "nwrap", key: "kwrap", config: "cwrap", more: "mwrap" }[state]).getBoundingClientRect(), z = zoom || 1;
+  if (state === "box" || state === "rates" || state === "send" || state === "need" || state === "key" || state === "config" || state === "more" || state === "alarm") {
+    const w = $({ box: "wrap", rates: "rwrap", send: "swrap", need: "nwrap", key: "kwrap", config: "cwrap", more: "mwrap", alarm: "awrap" }[state]).getBoundingClientRect(), z = zoom || 1;
     const x0 = BOX_X, y0 = b1[1] - 26 - 14;
     r.push([x0, y0, x0 + w.width / z, y0 + w.height / z]);
   }
@@ -148,6 +148,10 @@ async function fitNow() {
   const b6x = R * Math.cos(ANG[5] * Math.PI / 180), b6y = R * Math.sin(ANG[5] * Math.PI / 180);
   place($("mwrap"), cx + BOX_X, cy + b1y - 26 - 14);
   place($("link6"), cx + b6x + 26, cy + b6y - 1); $("link6").style.width = `${BOX_X - b6x - 26 + 18}px`;
+  // the ALARM box opens in the same place, its link from button 7
+  const b7x = R * Math.cos(ANG[6] * Math.PI / 180), b7y = R * Math.sin(ANG[6] * Math.PI / 180);
+  place($("awrap"), cx + BOX_X, cy + b1y - 26 - 14);
+  place($("link7"), cx + b7x + 26, cy + b7y - 1); $("link7").style.width = `${BOX_X - b7x - 26 + 18}px`;
   setFly(layer !== "closed", true);
   const dpr = window.devicePixelRatio || 1, z = zoom || 1;
   // the badge's place in the window in device px; the window moves by its change, so the badge stays still on
@@ -198,6 +202,9 @@ async function go(next) {
   document.body.classList.toggle("moreopen", next === "more");
   $("b6").classList.toggle("on", next === "more");
   if (next === "more") moreOn();
+  document.body.classList.toggle("alarmopen", next === "alarm");
+  $("b7").classList.toggle("on", next === "alarm");
+  if (next === "alarm") alarmOn();
   if (next === "box") load();
   if (next === "rates") ratesOn(); else if (was === "rates") ratesOff();
   if (next === "closed") {           // fly back first, then shrink
@@ -359,6 +366,7 @@ document.addEventListener("mouseup", (e) => {
   else if (t.closest("#b4")) go(layer === "need" ? "menu" : "need");
   else if (t.closest("#b5")) go(layer === "config" ? "menu" : "config");
   else if (t.closest("#b6")) go(layer === "more" ? "menu" : "more");
+  else if (t.closest("#b7")) go(layer === "alarm" ? "menu" : "alarm");
   else if (t.closest("#csave")) cfgSave();
   else if (t.closest("#kclear")) keySet("");
   else if (t.closest("#kclose")) go("menu");
@@ -1317,7 +1325,7 @@ const ntSeen = ntRead("notice.seen", {});          // box -> the ids of its newe
 const ntPend = new Set(ntRead("notice.open", [])); // open before a restart, their box not heard yet
 function noticeSave() {
   localStorage.setItem("notice.seen", JSON.stringify(ntSeen));
-  localStorage.setItem("notice.open", JSON.stringify([...ntList.map((n) => n.id), ...ntPend]));
+  localStorage.setItem("notice.open", JSON.stringify([...ntList.filter((n) => !n.local).map((n) => n.id), ...ntPend]));
 }
 function noticeGot(box, docs) {
   const first = !ntSeen[box], seen = new Set(ntSeen[box] || []), here = new Set(ntList.map((n) => n.id));
@@ -1369,10 +1377,11 @@ function noticeDrop(n) {
   ntList.splice(i, 1); ntFull.delete(n.id);
   if (ntAt > i || ntAt >= ntList.length) ntAt = Math.max(0, ntAt - 1);
   noticeSave(); noticeShow();
+  if (n.local) alStop(n.alarmId, true);   // an alarm's notice closed (x or a click): the alarm stops
 }
 // the owner, 2026-12-01: "hayaku noti bubble need a close all button": every notice in the list goes; one of a box not
 // heard yet was never counted, so it still shows when its box answers
-function noticeCloseAll() { ntList = []; ntAt = 0; ntFull.clear(); noticeSave(); noticeShow(); }
+function noticeCloseAll() { const loc = ntList.filter((n) => n.local); ntList = []; ntAt = 0; ntFull.clear(); noticeSave(); noticeShow(); for (const n of loc) alStop(n.alarmId, true); }
 async function noticeClick(t) {
   const n = ntList[ntAt];
   if (!n) return;
@@ -1948,3 +1957,150 @@ $("cremove").addEventListener("click", async (e) => {
     RM.busy = false; rmRender();
   }
 });
+
+// ALARM (ring node 7). The owner, 2026-12-11: "I want hayaku has a alarm clock built-in which use system clock and use
+// exact input timer and countdown timer, display in another bubble in hayaku menu".
+// Every alarm keeps its ring time as a system-clock epoch (ms): an exact-time alarm from the typed HH:MM:SS (today, or
+// tomorrow when that time has passed), a countdown from now + its length. A worker ticks every 100 ms (tick.js; a page
+// timer slows down while hayaku is hidden) and an alarm rings when Date.now() reaches its time, so a clock change or a
+// sleep never shifts it. Kept in localStorage: one that came due while hayaku was off rings at the next start, marked late.
+// Ringing: a beep each second (5 min at most), the ring node pulses orange, a notice shows and hayaku comes out of
+// hiding; STOP, the notice's x or a click on the notice stops it.
+const AL_SOUND_MS = 5 * 60 * 1000;
+let alList = ntRead("alarms", []);   // { id, kind: "at" | "cd", label, due (ms) | left (ms, paused), total (cd, ms), ringing (ms), late (ms) }
+let alSayT = "", alSayK = "", alBeepAt = 0, alCtx = null, alShape = "";
+const alPad = (n) => String(n).padStart(2, "0");
+const alHms = (ms) => { const d = new Date(ms); return `${alPad(d.getHours())}:${alPad(d.getMinutes())}:${alPad(d.getSeconds())}`; };
+function alFmt(ms) {   // a length, rounded up to the second: 4:05 or 1:04:05
+  const s = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return (h ? `${h}:${alPad(m)}` : `${m}`) + `:${alPad(s % 60)}`;
+}
+function alSave() { localStorage.setItem("alarms", JSON.stringify(alList)); }
+function alSay(t, k = "ok") { alSayT = t; alSayK = k; const el = $("asay"); el.className = "asay " + k; setText(el, t); if (shown === "alarm") fit(); }
+// the sound: WebAudio beeps (no file); the context is made on a press (SET, START) so the page may play it later
+function alAudio() { try { alCtx = alCtx || new AudioContext(); if (alCtx.state === "suspended") alCtx.resume(); } catch (_) { alCtx = null; } return alCtx; }
+function alBeep() {
+  const c = alAudio(); if (!c || c.state !== "running") return;
+  const t = c.currentTime;
+  for (const [d, f] of [[0, 880], [0.18, 880], [0.36, 1175]]) {
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = "square"; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.2, t + d + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.15);
+    o.connect(g).connect(c.destination); o.start(t + d); o.stop(t + d + 0.16);
+  }
+}
+const alId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function alSetAt() {
+  alAudio();
+  const v = $("aat").value, m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(v);
+  if (!m) return alSay("type a time first (hours, minutes, seconds)", "bad");
+  const now = Date.now(), d = new Date(now);
+  d.setHours(+m[1], +m[2], +(m[3] || 0), 0);
+  if (d.getTime() <= now) d.setDate(d.getDate() + 1);   // the time passed today: tomorrow
+  const a = { id: alId(), kind: "at", label: $("aatl").value.trim(), due: d.getTime() };
+  alList.push(a); alSave(); $("aatl").value = "";
+  alSay(`rings ${alHms(a.due)} ${new Date(now).getDate() === d.getDate() ? "today" : "tomorrow"} (in ${alFmt(a.due - now)})`);
+  alRender();
+}
+function alStart(sec, label) {
+  alAudio();
+  if (!(sec > 0)) return alSay("set hours, minutes or seconds first", "bad");
+  if (sec > 99 * 3600 + 59 * 60 + 59) return alSay("99:59:59 at most", "bad");
+  const now = Date.now(), a = { id: alId(), kind: "cd", label: label || "", total: sec * 1000, due: now + sec * 1000 };
+  alList.push(a); alSave();
+  alSay(`${alFmt(a.total)} countdown, rings ${alHms(a.due)}`);
+  alRender();
+}
+function alStartTyped() {
+  const n = (id) => Math.max(0, Math.floor(Number($(id).value) || 0));
+  alStart(n("ah") * 3600 + n("am") * 60 + n("as"), $("acdl").value.trim());
+  if (alSayK === "ok") for (const id of ["ah", "am", "as", "acdl"]) $(id).value = "";
+}
+function alPause(a) {
+  const now = Date.now();
+  if (a.due != null) { a.left = Math.max(0, a.due - now); a.due = null; }
+  else { a.due = now + (a.left || 0); delete a.left; }
+  alSave(); alRender();
+}
+function alAgain(a) { alStop(a.id); alStart(a.total / 1000, a.label); }
+function alStop(id, fromNotice) {
+  const i = alList.findIndex((a) => a.id === id);
+  if (i < 0) return;
+  alList.splice(i, 1); alSave();
+  if (!fromNotice) { const n = ntList.find((x) => x.id === "alarm-" + id); if (n) noticeDrop(n); }
+  alRender();
+}
+function alRing(a, now) {
+  a.ringing = now; if (now - a.due > 2000) a.late = now - a.due;   // came due while hayaku was off or asleep
+  alSave();
+  const title = a.kind === "at" ? `Alarm ${alHms(a.due)}` : `Countdown ${alFmt(a.total)} done`;
+  const text = (a.label ? a.label + "\n\n" : "") + (a.late ? `Late by ${alFmt(a.late)}: hayaku was off or asleep at ${alHms(a.due)}.\n\n` : "")
+    + "Click or close this notice to stop the alarm.";
+  const id = "alarm-" + a.id;
+  if (!ntList.some((n) => n.id === id)) {
+    ntList.unshift({ id, local: true, alarmId: a.id, title, text, at: new Date(now).toISOString() });
+    ntFull.set(id, text); ntAt = 0; noticeShow();
+  }
+  invoke("menu_do", { id: "show" }).catch(() => {});   // out of hiding
+  alRender();
+}
+// the list: drawn when its shape changes (an alarm added, paused, ringing, gone); the times are set each tick
+function alRender() {
+  const n = alList.length, ring = alList.some((a) => a.ringing);
+  $("b7n").hidden = !n; setText($("b7n"), String(n || ""));
+  $("b7").classList.toggle("ring", ring);
+  setText($("b7t"), ring ? "RINGING" : "ALARM");
+  if (layer !== "alarm") { alShape = ""; return; }
+  const shape = JSON.stringify(alList.map((a) => [a.id, a.due == null, !!a.ringing]));
+  if (shape === alShape) return;
+  alShape = shape;
+  const bt = (act, id, label, cls = "") => `<button type="button" class="${cls}" data-a="${act}" data-id="${esc(id)}">${esc(label)}</button>`;
+  const rows = [...alList].sort((x, y) => (y.ringing ? 1 : 0) - (x.ringing ? 1 : 0) || (x.due ?? Infinity) - (y.due ?? Infinity));
+  setText($("alh"), `RUNNING (${n})`);
+  $("alist").innerHTML = !n ? `<div class="anone">no alarm or countdown</div>` : rows.map((a) => {
+    const what = a.kind === "at" ? `at ${alHms(a.due)}` : `${alFmt(a.total)}`;
+    const cls = "aitem" + (a.ringing ? " ring" : a.due == null ? " paused" : "");
+    const btns = a.ringing ? bt("stop", a.id, "STOP", "o") + (a.kind === "cd" ? bt("again", a.id, "AGAIN", "g") : "")
+      : (a.kind === "cd" ? bt("pause", a.id, a.due == null ? "RESUME" : "PAUSE", "g") : "") + bt("del", a.id, "✕", "r");
+    return `<div class="${cls}"><span class="ak${a.kind === "cd" ? " cd" : ""}">${a.kind === "at" ? "AT" : "CD"}</span>`
+      + `<span class="an">${esc(a.label || (a.kind === "at" ? "alarm" : "countdown"))} <i>${esc(what)}</i></span>`
+      + `<span class="aleft" data-left="${esc(a.id)}"></span><div class="sbt">${btns}</div></div>`;
+  }).join("");
+  alLive(Date.now());
+  if (shown === "alarm") fit();
+}
+function alLive(now) {
+  setText($("anow"), alHms(now)); setText($("aclock"), alHms(now));
+  setText($("adate"), new Date(now).toLocaleDateString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric" }));
+  for (const el of $("alist").querySelectorAll("[data-left]")) {
+    const a = alList.find((x) => x.id === el.dataset.left);
+    if (a) setText(el, a.ringing ? "00:00" : alFmt(a.due == null ? a.left : a.due - now));
+  }
+}
+function alTick() {
+  const now = Date.now();
+  for (const a of alList) if (!a.ringing && a.due != null && now >= a.due) alRing(a, now);
+  if (alList.some((a) => a.ringing && now - a.ringing < AL_SOUND_MS) && now - alBeepAt >= 1000) { alBeepAt = now; alBeep(); }
+  if (layer === "alarm") alLive(now);
+}
+function alarmOn() { alShape = ""; alRender(); alSay(alSayT, alSayK); }
+$("aset").addEventListener("click", alSetAt);
+$("astart").addEventListener("click", alStartTyped);
+$("aquick").addEventListener("click", (e) => { const b = e.target.closest("button[data-q]"); if (b) alStart(Number(b.dataset.q), $("acdl").value.trim()); });
+$("alist").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-a]"); if (!b) return;
+  const a = alList.find((x) => x.id === b.dataset.id); if (!a) return;
+  if (b.dataset.a === "pause") alPause(a);
+  else if (b.dataset.a === "again") alAgain(a);
+  else alStop(a.id);   // stop, del
+});
+for (const id of ["aat", "aatl"]) $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") alSetAt(); });
+for (const id of ["ah", "am", "as", "acdl"]) $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") alStartTyped(); });
+window.addEventListener("keydown", (e) => { if (e.key === "Escape" && layer === "alarm") go("menu"); });
+(() => {   // a worker that fails to load falls back to a page timer
+  let live = false;
+  try { const w = new Worker("tick.js"); w.onmessage = () => { live = true; alTick(); }; w.onerror = () => { if (!live) setInterval(alTick, 100); }; }
+  catch (_) { setInterval(alTick, 100); }
+})();
+for (const a of alList) if (a.ringing) { delete a.ringing; a.due = a.due ?? Date.now(); }   // rang before a restart: rings again
+alRender(); alTick();

@@ -381,3 +381,40 @@ select::picker-icon{color:currentColor}
 #b6.upd .tag{background:var(--orange)}
 #b6.upd:hover .tag{opacity:1}   /* on hover only, like the other tags: always on, it covered the badge */
 .mrow > span.uline{white-space:normal}
+/* the ALARM node and box (green): the owner, 2026-12-11: "I want hayaku has a alarm clock built-in which use system clock
+   and use exact input timer and countdown timer, display in another bubble in hayaku menu" */
+.btn.clk{border-color:var(--green);color:var(--green);box-shadow:0 0 10px var(--green)}.btn.clk svg{width:24px}
+#b7:hover,#b7.on{color:#fff;box-shadow:0 0 16px var(--green),0 0 4px var(--green) inset;background:#021a08}
+#b7 .tag{background:var(--green)}#b7:hover .tag{opacity:1}.alarmopen #b7 .tag{display:none}
+.btn.clk .cnt{position:absolute;right:-6px;top:-6px;background:var(--green);color:#000;border-radius:9px;font:bold 11px Tahoma;padding:1px 5px;box-shadow:0 0 6px var(--green)}
+.btn.clk .cnt[hidden]{display:none}
+#b7.ring{border-color:var(--orange);color:var(--orange);background:#1a0c00;animation:aring .8s ease-in-out infinite}
+#b7.ring .tag{background:var(--orange)}#b7.ring .cnt{background:var(--orange)}
+@keyframes aring{50%{box-shadow:0 0 22px var(--orange),0 0 6px var(--orange) inset}}
+.link.clk{background:linear-gradient(90deg,var(--green),transparent);box-shadow:0 0 6px var(--green)}
+.alarmopen #link7{display:block}
+#awrap{display:none}.alarmopen #awrap{display:block}
+.wrap.clk{--c:var(--green)}#abox{width:340px}
+.anow{display:flex;align-items:baseline;gap:10px;margin:2px 0 2px}
+.anow b{font:bold 30px Consolas,monospace;color:var(--green);text-shadow:0 0 8px var(--green);letter-spacing:1px}
+.anow span{font-size:11px;color:#9ab}
+.arow{display:flex;gap:5px;align-items:center}
+.arow input{min-width:0;background:#000;border:1px solid #3a4a50;color:#cfe;font:12px Tahoma;padding:3px 5px;outline:none;user-select:text;color-scheme:dark}
+.arow input:focus{border-color:var(--green)}
+.arow input[type=number]{width:42px;flex:none}
+.arow .al{flex:1}#aat{flex:none;width:122px}
+.arow button{flex:none;font:12px Tahoma;color:var(--green);border:1px solid var(--green);background:transparent;padding:2px 10px;cursor:pointer}
+.aq{margin-top:5px}.aq button{padding:1px 8px}
+.asay{font-size:10px;color:#7a8a90;margin-top:4px;white-space:normal}.asay:empty{display:none}.asay.ok{color:var(--green)}.asay.bad{color:var(--orange)}
+#alist{max-height:220px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#3a4a50 transparent}
+.anone{font-size:11px;color:#7a8a90}
+.aitem{display:flex;align-items:center;gap:6px;border:1px solid #1f3a40;padding:3px 6px;margin-bottom:3px;font-size:11px;color:#cfe}
+.aitem .ak{flex:none;font:9px Tahoma;letter-spacing:1px;color:#000;background:var(--green);padding:0 4px}
+.aitem .ak.cd{background:var(--blue)}
+.aitem .an{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aitem .an i{font-style:normal;color:#7a8a90}
+.aitem .aleft{flex:none;font:bold 13px Consolas,monospace;color:var(--green)}
+.aitem.paused .aleft{color:#7a8a90}
+.aitem.ring{border-color:var(--orange);background:#2a1a05}.aitem.ring .aleft{color:var(--orange)}.aitem.ring .ak{background:var(--orange)}
+.aitem .sbt{margin:0;flex:none;flex-wrap:nowrap;gap:4px}
+.aitem .sbt button{padding:1px 6px}

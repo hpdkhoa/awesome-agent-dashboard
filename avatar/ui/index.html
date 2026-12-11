@@ -14,7 +14,23 @@
  <div class="btn cfg" id="b5" data-i="4"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span class="tag">CONFIG</span></div>
  <!-- button 6: the MENU box (the owner, 2026-12-09: "push everything in right click into a new ring bubble like CONFIG") -->
  <div class="btn more" id="b6" data-i="5" title="MENU"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span class="tag">MENU</span></div>
- <div class="link" id="link"></div><div class="link gold" id="link2"></div><div class="link pink" id="link3"></div><div class="link red" id="link4"></div><div class="link cfg" id="link5"></div><div class="link more" id="link6"></div>
+ <!-- button 7: the ALARM box (the owner, 2026-12-11: "I want hayaku has a alarm clock built-in which use system clock and
+      use exact input timer and countdown timer, display in another bubble in hayaku menu") -->
+ <div class="btn clk" id="b7" data-i="6"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M5 3.5L2.5 6M19 3.5L21.5 6"/></svg><span class="cnt" id="b7n" hidden></span><span class="tag" id="b7t">ALARM</span></div>
+ <div class="link" id="link"></div><div class="link gold" id="link2"></div><div class="link pink" id="link3"></div><div class="link red" id="link4"></div><div class="link cfg" id="link5"></div><div class="link more" id="link6"></div><div class="link clk" id="link7"></div>
+ <!-- layer 2: the ALARM box: the system clock, an alarm at an exact time, a countdown, the running list -->
+ <div class="wrap clk" id="awrap"><div class="glow"><i></i></div><div class="glow2"><i></i></div><div class="box" id="abox">
+  <div class="title"><span>ALARM//CLOCK</span><span id="aclock"></span></div>
+  <div class="anow"><b id="anow">--:--:--</b><span id="adate"></span></div>
+  <div class="sk">ALARM AT (exact time, system clock)</div>
+  <div class="arow"><input type="time" id="aat" step="1"><input class="al" id="aatl" maxlength="40" placeholder="label" spellcheck="false"><button type="button" id="aset">SET</button></div>
+  <div class="sk">COUNTDOWN (h m s)</div>
+  <div class="arow"><input type="number" id="ah" min="0" max="99" placeholder="h"><input type="number" id="am" min="0" max="59" placeholder="m"><input type="number" id="as" min="0" max="59" placeholder="s"><input class="al" id="acdl" maxlength="40" placeholder="label" spellcheck="false"><button type="button" id="astart">START</button></div>
+  <div class="sbt aq" id="aquick"><button type="button" data-q="60">1m</button><button type="button" data-q="300">5m</button><button type="button" data-q="600">10m</button><button type="button" data-q="1500">25m</button><button type="button" data-q="3600">1h</button></div>
+  <div class="asay" id="asay"></div>
+  <div class="sk" id="alh">RUNNING</div>
+  <div id="alist"></div>
+ </div></div>
  <!-- layer 2: the CONFIG box (s10): box picker, the allowed keys (masked, last 4), one key field, SAVE -->
  <div class="wrap cfg" id="cwrap"><div class="glow"><i></i></div><div class="glow2"><i></i></div><div class="box" id="cbox">
   <div class="title"><span>CONFIG//BOX</span><span id="cclock"></span></div>

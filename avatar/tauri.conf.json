@@ -9,7 +9,8 @@
     "windows": [{
       "label": "main", "title": "hayaku", "width": 312, "height": 330,
       "decorations": false, "transparent": true, "alwaysOnTop": true, "skipTaskbar": true,
-      "resizable": false, "shadow": false, "maximizable": false, "minimizable": false
+      "resizable": false, "shadow": false, "maximizable": false, "minimizable": false,
+      "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required"
     }],
     "security": { "csp": "default-src 'self'; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://asset.localhost https://firestore.googleapis.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com https://www.googleapis.com",
       "assetProtocol": { "enable": true, "scope": [] } }
