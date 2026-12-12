@@ -3,6 +3,7 @@ import { bridgePostAny } from "./bridge";
 export { bridgePostEach, filesUrl } from "./bridge";
 import { Section } from "./Section";
 import { Md } from "./Markdown";
+import { Clamp } from "./Clamp";
 import { dt, nf } from "./fmt";
 import { getSettings } from "./prefs";
 
@@ -95,9 +96,9 @@ export function PcText({ session, run, reply, cwd }: { session?: string; run?: s
           <button disabled={got.n >= total} onClick={() => setTurn(got.n! + 1)} aria-label="later turn">
             ›
           </button>
-          {got.prompt && <> · asked: {got.prompt}</>}
         </p>
       )}
+      {session && got.prompt && <div className="small muted asked">asked: <Clamp lines={4}>{got.prompt}</Clamp></div>}
       {run && <p className="small muted">{nf(got.chars)} chars, whole, from the PC</p>}
       <Md text={got.text} cwd={cwd} />
     </div>

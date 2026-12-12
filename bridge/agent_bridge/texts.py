@@ -306,7 +306,9 @@ class Texts:
         if not turns:
             raise ValueError("no turn in this session's log yet")
         n = turn if turn and 1 <= turn <= len(turns) else len(turns)
-        t = turns[n - 1]
+        t = dict(turns[n - 1])
+        # P6 (the owner, 2026-12-12: "Yes, propose P6"): the shown turn's prompt whole; the page clamps it with Show more
+        t["prompt"] = turns_of(path, NO_CAP)[n - 1]["prompt"]
         self._name(t["text"], _log_cwd(path))
         return {"n": n, "at": t["at"], "prompt": t["prompt"], "text": t["text"], "chars": len(t["text"]),
                 "turns": [{"n": x["n"], "at": x["at"], "prompt": x["prompt"], "chars": len(x["text"])} for x in turns]}

@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { nf } from "./fmt";
 import { useUpKey, type QueryDocumentSnapshot } from "./fs";
+import { Clamp } from "./Clamp";
 import { MoreMenu } from "./MoreMenu";
 import { COLLECTIONS, countAll, listPage, removeRows, type Row } from "./storeData";
 
 const kb = (n: number) => (n < 1024 ? n + " B" : (n / 1024).toFixed(1) + " KB");
 const cell = (v: unknown) => {
   const s = typeof v === "string" ? v : v === undefined || v === null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
-  return s.length > 60 ? s.slice(0, 60) + "…" : s;
+  // P6 (the owner, 2026-12-12: "Yes, propose P6"): the whole value, 3 lines then Show more, never cut with "…"
+  return s.length > 60 ? <Clamp lines={3}>{s}</Clamp> : s;
 };
 
 export function StorageSide({ picked, onPick }: { picked: string; onPick: (name: string) => void }) {

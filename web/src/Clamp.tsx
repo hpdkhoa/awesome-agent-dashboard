@@ -24,7 +24,7 @@ export function Clamp({ lines = 4, children }: { lines?: number; children: React
         {children}
       </div>
       {(long || more) && (
-        <button className="link small" onClick={() => setMore(!more)}>{more ? "Show less" : "Show more"}</button>
+        <button className="link small" onClick={(e) => { e.stopPropagation(); setMore(!more); }}>{more ? "Show less" : "Show more"}</button>
       )}
     </div>
   );
