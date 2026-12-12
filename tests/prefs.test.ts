@@ -4,13 +4,13 @@ import { describe, expect, it } from "vitest";
 import { DEFAULTS, diff, normalize } from "../web/src/prefs";
 
 describe("browser settings", () => {
-  it("defaults are the page as it was: 16 px root, line height 1.5, system font and theme", () => {
-    expect(DEFAULTS).toMatchObject({ size: 16, lineHeight: 1.5, font: "system", theme: "system", density: "normal", startTab: "inbox" });
+  it("defaults: P1 text size, 32 px root (body 30 px) and 19 px on a phone; line height 1.5, system font and theme", () => {
+    expect(DEFAULTS).toMatchObject({ size: 32, phoneSize: 19, lineHeight: 1.5, font: "system", theme: "system", density: "normal", startTab: "inbox" });
     expect(diff(DEFAULTS)).toEqual({});
   });
   it("unknown keys go, wrong values fall back, numbers are clamped", () => {
     const s = normalize({ size: 99, lineHeight: "big", theme: "neon", font: "tahoma", evil: 1, phoneSize: 5 });
-    expect(s.size).toBe(24);
+    expect(s.size).toBe(40);
     expect(s.lineHeight).toBe(1.5);
     expect(s.theme).toBe("system");
     expect(s.font).toBe("tahoma");

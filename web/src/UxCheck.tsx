@@ -4,7 +4,7 @@
 // builds nothing (dec:704, the owner: "Agent proposes, you approve").
 import { useState } from "react";
 import { startRun } from "./data";
-import { RunTargetPicker, useRunTarget } from "./runTarget";
+import { RunTargetPicker, folderShort, useRunTarget } from "./runTarget";
 
 export const UX_PROMPT = [
   "UX check, started from the dashboard's Settings tab.",
@@ -40,8 +40,9 @@ export function UxCheck() {
       <RunTargetPicker t={t} bridges={bridges} set={(r) => (setRaw(r), setMsg(""))} claudeOnly="the UX check is a Claude session" />
       <select value={path} onChange={(e) => setFolder(e.target.value)} aria-label="work folder">
         {!folders.length && <option value="">no work folder on {t.box || "this bridge"}</option>}
-        {folders.map((f) => <option key={f.path} value={f.path}>{f.workType} · {f.path}</option>)}
+        {folders.map((f) => <option key={f.path} value={f.path}>{folderShort(f)}</option>)}
       </select>
+      {path && <p className="muted small pick-full">{path}</p>}
       <p className="small muted">Measures all 10 tabs, desktop and phone, against the 4 readability walls. Posts one review card; builds no fix. Pick the bridge that holds the signed-in profile (K:\tmp\uxlab-profile).</p>
       <button className="primary" disabled={busy || !!t.why} title={t.why} onClick={start}>Run UX check</button>
       {msg && <p className="small">{msg}</p>}

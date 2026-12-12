@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Section } from "./Section";
-import { useBridges } from "./runTarget";
+import { shortModel, useBridges } from "./runTarget";
 import { DEFAULT_MODEL, openPlaySession, stopPlaySession, usePlayCalls, usePlayGuard, usePlaySessions, type PlayCall, type PlaySession } from "./data";
 
 // s123 (plan b903c5db; the owner, 2026-12-03: "gọi qua dashboard/hayaku và tôi cần thấy cách control lần gọi cũng như
@@ -74,7 +74,7 @@ function OpenForm() {
       <label>Player <input value={player} onChange={(e) => setPlayer(e.target.value)} required maxLength={40} size={10} /></label>
       <label>Claude calls cap <input type="number" min={1} max={1000} value={calls} onChange={(e) => setCalls(Number(e.target.value))} style={{ width: "5em" }} /></label>
       <label>Minutes cap <input type="number" min={1} max={720} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} style={{ width: "5em" }} /></label>
-      <label>Model <select value={model} onChange={(e) => setModel(e.target.value)}>{!models.length && <option value="">no bridge lists Claude</option>}{models.map((m) => <option key={m}>{m}</option>)}</select></label>
+      <label>Model <select value={model} onChange={(e) => setModel(e.target.value)}>{!models.length && <option value="">no bridge lists Claude</option>}{models.map((m) => <option key={m} value={m}>{shortModel(m)}</option>)}</select>{model && <span className="muted small pick-full"> {model}</span>}</label>
       <button type="submit" disabled={busy || !player.trim() || !model}>Open session</button>
     </form>
   );

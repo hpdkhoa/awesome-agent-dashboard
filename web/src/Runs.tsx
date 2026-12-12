@@ -7,7 +7,7 @@ import {
   addRoot, localRun, newestFirst, PAGE, cancelMessage, checkSession, continueRun, forceMessage, setAutoContinue, planFromSession, PLAN_KINDS, searchRun, sendMessage, setRunMode, startRun, stopRun, clearJob, stopJob, useRunMode,
   FRESH_OVER, STUCK_MINUTES, setRunPrefs, useRunPrefs, type Fresh, type RunWith,
   type LocalModel, type Machine, type Run, type Session, type Job } from "./data";
-import { BridgeSettings, ClaudePicker, RunTargetPicker, useBridges, useRunTarget } from "./runTarget";
+import { BridgeSettings, ClaudePicker, RunTargetPicker, folderShort, useBridges, useRunTarget } from "./runTarget";
 import { postTo, registry } from "./bridge";
 import { boxFor } from "./eachBox";
 import { num, usd } from "./Dashboard";
@@ -48,11 +48,12 @@ export function RunWithPicker({ box, value, onChange, compact = false, fresh = f
       {fresh && (
         <select value={value.fresh ?? "auto"} onChange={(e) => onChange({ ...value, fresh: e.target.value as Fresh })} aria-label="fresh session with a handoff"
           title="A fresh session with a handoff keeps turns fast; auto follows the size rule on the Runs tab">
-          <option value="auto">handoff: auto{prefs ? ` (over ${prefs.freshOver ? num(prefs.freshOver) : "off"})` : ""}</option>
-          <option value="always">fresh with a handoff</option>
-          <option value="never">resume as is</option>
+          <option value="auto">auto</option>
+          <option value="always">fresh</option>
+          <option value="never">resume</option>
         </select>
       )}
+      {fresh && <span className="muted small pick-full">handoff {value.fresh === "always" ? "fresh with a handoff" : value.fresh === "never" ? "resume as is" : `auto${prefs ? `: fresh over ${prefs.freshOver ? num(prefs.freshOver) : "off"}` : ""}`}</span>}
     </span>
   );
 }
@@ -98,10 +99,11 @@ export function StartForm({ plan = false }: { machines?: Machine[]; plan?: boole
         <select value={path} onChange={(e) => setFolder(e.target.value)} aria-label="work folder">
           {!folders.length && <option value="">no work folder on {t.box || "this bridge"}</option>}
           {folders.map((f) => (
-            <option key={f.path} value={f.path}>{f.workType} · {f.path}</option>
+            <option key={f.path} value={f.path}>{folderShort(f)}</option>
           ))}
         </select>
       )}
+      {!local && path && <p className="muted small pick-full">{path}</p>}
       {local && t.box && <FilePicker key={t.box} machine={t.box} picked={files} onChange={setFiles} />}
       {!plan && !local && (
         <label className="small keep-session">
@@ -188,6 +190,7 @@ export function SearchBox({ machines, runs }: { machines: Machine[]; runs: Run[]
   const [mine, setMine] = useState<string | null>(null);
   const [error, setError] = useState("");
   const bridges = useBridges(); // every bridge with its state, as on the other pickers (2026-12-09)
+  const looks = useLooks();
   const name = box || (bridges.find((b) => b.online) ?? bridges[0])?.name || machines[0]?.name || "";
   const r = runs.find((x) => x.id === mine);
   async function go() {
@@ -205,12 +208,13 @@ export function SearchBox({ machines, runs }: { machines: Machine[]; runs: Run[]
     <Section id="runs.search" title="Search the web (Gemini Flash + Google Search)" extra={r ? r.status : ""}>
       <div className="search-row">
         <select value={name} onChange={(e) => setBox(e.target.value)}>
-          {bridges.map((b) => <option key={b.name} value={b.name}>{b.name} ({b.online ? "online" : "offline"})</option>)}
+          {bridges.map((b) => <option key={b.name} value={b.name}>{lookFor(looks, b.name).label}</option>)}
         </select>
         <input value={q} placeholder="ask the web..." onChange={(e) => (setQ(e.target.value), setError(""))}
           onKeyDown={(e) => e.key === "Enter" && go()} />
         <button className="primary" disabled={!!r && LIVE.has(r.status)} onClick={go}>Search</button>
       </div>
+      {name && <p className="muted small pick-full">{name} {bridges.find((b) => b.name === name)?.online ? "online" : "offline"}</p>}
       {error && <p className="bad small">{error}</p>}
       <p className="muted small">Runs on that machine's bridge with the Gemini key in its .env; the question goes to Google. Each search is a run.</p>
       {mine && !r && <p className="muted small">sent…</p>}

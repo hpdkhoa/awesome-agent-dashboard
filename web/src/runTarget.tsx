@@ -4,7 +4,8 @@
 // Model, then Effort. Every list comes from what the bridges publish (status.py providers); the page keeps none.
 // Places tied to a Claude session ("A: Claude only there") fix the bridge to the session's and the provider to Claude.
 import { useEffect, useState } from "react";
-import { BoxTag } from "./boxLook";
+import { BoxTag, useLooks } from "./boxLook";
+import { lookFor } from "./look";
 import { registry, type Box } from "./bridge";
 import {
   BRIDGE_LIVE_S, DEFAULT_EFFORT, DEFAULT_MODEL, setBoxPrefs, useMachines, useRunPrefs,
@@ -86,20 +87,27 @@ export function useRunTarget(fixedBox = "", claudeOnly = false) {
   return { t, raw, setRaw, bridges };
 }
 
-const label = (b: Bridge) => `${b.name} (${b.online ? "online" : "offline"})`;
+// P1 dropdowns (the owner, 2026-12-12: "Short text in the box"): the box shows the short name; the long part (online,
+// the full model id, its server and size) shows as a line of text under the picks, so nothing is cut in the box.
+export const shortModel = (n: string) => { const m = n.match(/^claude-([a-z]+)-(\d+)-(\d+)$/); return m ? `${m[1]} ${m[2]}.${m[3]}` : n; };
+export const folderShort = (f: { workType?: string; path: string }) => f.workType || f.path.split(/[\/]/).filter(Boolean).pop() || f.path;
 
 // The four picks in the owner's order. Off providers stay visible, greyed, with why.
 export function RunTargetPicker({ t, bridges, set, fixedBox = false, claudeOnly = "", compact = false }: {
   t: Target; bridges: Bridge[]; set: (r: Raw) => void; fixedBox?: boolean; claudeOnly?: string; compact?: boolean;
 }) {
   const off = PROVIDERS.filter(([p]) => !provOf(t.bridge, p).ok);
+  const looks = useLooks(); // the box shows the bridge's shown name (the owner's look); its own name and state go below
+  const pm = t.models.find((x) => x.name === t.model);
+  const full = [t.bridge && !fixedBox ? `${t.box} ${t.bridge.online ? "online" : "offline"}` : "",
+    pm ? [pm.name, pm.server && pm.server !== "ollama" ? pm.server : "", pm.params ?? ""].filter(Boolean).join(" · ") : ""].filter(Boolean).join(" · ");
   return (
     <div className={"run-target" + (compact ? " compact" : "")} data-mark="run-target">
       <span className="label">Run on</span>
       {fixedBox ? <BoxTag name={t.box} /> : (
         <select value={t.box} aria-label="bridge" onChange={(e) => set({ box: e.target.value })}>
           {!bridges.length && <option value="">no bridge yet</option>}
-          {bridges.map((b) => <option key={b.name} value={b.name}>{label(b)}</option>)}
+          {bridges.map((b) => <option key={b.name} value={b.name}>{lookFor(looks, b.name).label}</option>)}
         </select>
       )}
       <span className="prov-pick" role="group" aria-label="provider">
@@ -115,7 +123,7 @@ export function RunTargetPicker({ t, bridges, set, fixedBox = false, claudeOnly 
       <select value={t.model} aria-label="model" disabled={!t.provider} onChange={(e) => set({ box: t.box, provider: t.provider || undefined, model: e.target.value })}>
         <option value="">{t.provider ? "pick a model" : "pick a provider first"}</option>
         {t.models.map((m) => (
-          <option key={m.name} value={m.name}>{m.name}{m.server && m.server !== "ollama" ? ` · ${m.server}` : ""}{m.params ? ` · ${m.params}` : ""}</option>
+          <option key={m.name} value={m.name}>{shortModel(m.name)}</option>
         ))}
       </select>
       <select value={t.effort} aria-label="effort" disabled={!t.efforts?.length}
@@ -125,6 +133,7 @@ export function RunTargetPicker({ t, bridges, set, fixedBox = false, claudeOnly 
           : !t.efforts.length ? <option value="">no effort</option>
           : <>{!t.effort && <option value="">pick an effort</option>}{t.efforts.map((x) => <option key={x} value={x}>{x}</option>)}</>}
       </select>
+      {full && <span className="muted small pick-full" data-mark="pick-full">{full}</span>}
       {!compact && !claudeOnly && off.length > 0 && (
         <span className="muted small prov-why">{off.map(([p, l]) => `${l} off: ${provOf(t.bridge, p).why}`).join(" · ")}</span>
       )}

@@ -37,15 +37,16 @@ export type Settings = {
   phoneGraph: boolean;
 };
 
-// The defaults keep the page exactly as it was before the Settings tab.
+// The defaults: P1 text size (the owner, 2026-12-12: "P1 after P4 Office labels"; walls W3: body 30 px desktop, 17 px
+// phone): root 32 px desktop (body 0.9375rem = 30 px) and 19 px phone (17.8 px). Before P1 the root was 16 px everywhere.
 export const DEFAULTS: Settings = {
-  font: "system", fontCustom: "", size: 16, lineHeight: 1.5, mono: "default", monoCustom: "", codeScale: 1,
+  font: "system", fontCustom: "", size: 32, lineHeight: 1.5, mono: "default", monoCustom: "", codeScale: 1,
   tabular: false, theme: "system", accent: "", contrast: "normal", density: "normal", width: "full",
   startTab: "inbox", hiddenTabs: [], reduceMotion: false, foldDefault: false, clock: "system", ago: "relative",
-  numbers: "system", phoneSize: 16, phoneDensity: "normal", lazyImages: false, phoneGraph: true,
+  numbers: "system", phoneSize: 19, phoneDensity: "normal", lazyImages: false, phoneGraph: true,
 };
 
-export const LIMITS = { size: [12, 24], lineHeight: [1.2, 2], codeScale: [0.8, 1.5], phoneSize: [13, 22] } as const;
+export const LIMITS = { size: [12, 40], lineHeight: [1.2, 2], codeScale: [0.8, 1.5], phoneSize: [13, 26] } as const;
 
 const ONE_OF: { [K in keyof Settings]?: readonly string[] } = {
   font: ["system", "tahoma", "verdana", "georgia", "custom"], mono: ["default", "consolas", "cascadia", "custom"],

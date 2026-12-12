@@ -19,8 +19,8 @@
         window.aadApplySettings = function (s) {
           var r = document.documentElement, st = r.style, c = r.classList;
           var put = function (k, v) { v ? st.setProperty(k, v) : st.removeProperty(k); };
-          put("--root", s.size && s.size !== 16 ? s.size + "px" : "");
-          put("--root-phone", s.phoneSize && s.phoneSize !== 16 ? s.phoneSize + "px" : "");
+          put("--root", s.size && s.size !== 32 ? s.size + "px" : ""); // defaults 32 / 19 px: P1 (prefs.ts DEFAULTS)
+          put("--root-phone", s.phoneSize && s.phoneSize !== 19 ? s.phoneSize + "px" : "");
           put("--lh", s.lineHeight && s.lineHeight !== 1.5 ? String(s.lineHeight) : "");
           put("--font", s.font === "custom" ? (s.fontCustom ? s.fontCustom + ", system-ui, sans-serif" : "") : FONTS[s.font] || "");
           put("--mono", s.mono === "custom" ? (s.monoCustom ? s.monoCustom + ", ui-monospace, monospace" : "") : MONOS[s.mono] || "");
