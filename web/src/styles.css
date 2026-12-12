@@ -416,6 +416,7 @@ html.w-narrow .main > * { max-width: 56rem; margin-left: auto; margin-right: aut
 .set-row .set-what { display: flex; flex-direction: column; }
 .set-row .set-ctl { display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: center; }
 .set-row select, .set-row input[type="text"] { font: inherit; padding: 0.25rem 0.5rem; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: inherit; }
+.set-row select { width: auto; field-sizing: content; max-width: 100%; margin-bottom: 0; } /* P1: as wide as its picked text, never squeezed to a sliver */
 .set-row input[type="range"] { flex: 1 1 10rem; max-width: 18rem; }
 .set-sample { padding: 0.5rem 0.75rem; border: 1px dashed var(--line); border-radius: 8px; }
 @media (max-width: 560px) { .set-row { grid-template-columns: 1fr; } }

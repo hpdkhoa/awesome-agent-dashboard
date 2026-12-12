@@ -135,9 +135,10 @@ export function Dashboard() {
   const drag = (side: "left" | "right") => (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const startX = e.clientX, start = layout[side];
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16; // widths are base px (layout.ts)
     const move = (ev: PointerEvent) => {
-      const dx = ev.clientX - startX;
-      setLayout((l) => ({ ...l, [side]: clampWidth(side === "left" ? start + dx : start - dx, window.innerWidth) }));
+      const dx = ((ev.clientX - startX) * 16) / root;
+      setLayout((l) => ({ ...l, [side]: clampWidth(side === "left" ? start + dx : start - dx, window.innerWidth, root) }));
     };
     const up = () => (window.removeEventListener("pointermove", move), window.removeEventListener("pointerup", up));
     window.addEventListener("pointermove", move);

@@ -72,10 +72,11 @@ describe("panel layout", () => {
     expect(clampWidth(50, 1200)).toBe(180);
     expect(clampWidth(900, 1200)).toBe(720);
     expect(clampWidth(300, 1200)).toBe(300);
+    expect(clampWidth(900, 1200, 32)).toBe(360); // at a 32 px root, 60% of 1200 drawn px is 360 base px
   });
   it("a hidden panel and its handle take no room", () => {
-    expect(gridColumns(DEFAULT_LAYOUT)).toBe("320px 6px 1fr 6px 300px");
-    expect(gridColumns({ ...DEFAULT_LAYOUT, leftHidden: true })).toBe("0 0 1fr 6px 300px");
-    expect(gridColumns({ ...DEFAULT_LAYOUT, rightHidden: true })).toBe("320px 6px 1fr 0 0");
+    expect(gridColumns(DEFAULT_LAYOUT)).toBe("min(20rem, 35vw) 6px 1fr 6px min(18.75rem, 35vw)");
+    expect(gridColumns({ ...DEFAULT_LAYOUT, leftHidden: true })).toBe("0 0 1fr 6px min(18.75rem, 35vw)");
+    expect(gridColumns({ ...DEFAULT_LAYOUT, rightHidden: true })).toBe("min(20rem, 35vw) 6px 1fr 0 0");
   });
 });
