@@ -9,7 +9,7 @@
 .sec-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .chev { display: inline-block; transition: transform 0.15s; color: var(--muted); font-size: 0.75rem; }
 .sec.open > .sec-head .chev, .sec.open > .sec-wrap > .sec-head .chev { transform: rotate(90deg); }
-.sec-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sec-title { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; } /* P3: section titles wrap */
 .sec-extra { color: var(--muted); font-size: 0.75rem; font-weight: 400; }
 .sec-body { padding: 0 0.875rem 0.875rem; }
 .sec-body > h2:first-child { margin-top: 0; }
@@ -203,7 +203,9 @@ textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset:
 [data-kind="suggestion"] { --kind: #8957e5; }
 [data-kind="approval"] { --kind: #d29922; }
 .kind-chip { display: inline-block; margin-right: 0.4rem; padding: 0 0.5rem; border-radius: 999px; font-size: 0.75rem;
-  font-weight: 700; vertical-align: middle; background: var(--kind); color: #fff; text-transform: uppercase; }
+  font-weight: 700; vertical-align: middle; background: var(--kind); color: #0b0b0a; text-transform: uppercase; }
+/* P2: dark text on the green question chip; white stays on the blue result and purple suggestion chips (the ui-ux agent's measure: dark on blue is 4.25) */
+.kind-chip[data-kind="result"], .kind-chip[data-kind="suggestion"] { color: #fff; }
 .kind-chip[data-kind="approval"] { color: #000; }
 .list .row[data-kind] { border-left: 4px solid var(--kind); }
 .inbox-card[data-kind] { border-left: 4px solid var(--kind); padding-left: 0.75rem; }
@@ -491,7 +493,7 @@ textarea, input, select { max-width: 100%; }
   background: transparent; color: inherit; font-weight: 500; text-align: left; }
 .tab-menu-btn:hover:not(:disabled), .tab-menu-item:hover:not(:disabled) { filter: none; box-shadow: none; background: var(--card); }
 .tab-menu-icon { flex: none; font-size: 1.125rem; line-height: 1; }
-.tab-menu-now { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-menu-now { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; } /* P3: the tab name wraps */
 .tab-menu-other { flex: none; white-space: nowrap; }
 .tab-menu-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .tab-menu-item { border: none; border-radius: 0; border-left: 2px solid transparent; padding: 0.5rem 0.75rem 0.5rem 2.25rem; background: transparent;
@@ -515,3 +517,6 @@ textarea, input, select { max-width: 100%; }
 .look-swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; margin: 0.5rem 0; }
 .look-swatches .swatch { width: 1.75rem; height: 1.75rem; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid transparent; }
 .look-swatches .swatch.on { border-color: var(--fg, #f8f8f8); box-shadow: 0 0 0 2px var(--bg); outline: 2px solid var(--fg, #f8f8f8); }
+
+/* P3 (W2): small table cells wrap instead of hiding text */
+td.small { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }

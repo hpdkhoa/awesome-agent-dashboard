@@ -120,12 +120,16 @@ button.danger { border-color: var(--bad); background: var(--danger-bg); color: v
 .chips { display: flex; flex-wrap: wrap; gap: 0.375rem; padding: 0.75rem; border-bottom: 1px solid var(--line); }
 .chip { padding: 0.0625rem 0.625rem; border-radius: 999px; font-size: 0.8125rem; border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
 .chip.on { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.chip .muted { color: inherit; } /* P2: chip counts in the chip's colour */
 .chip.second { border-color: var(--second); background: var(--second-bg); color: var(--second); }
 .list { list-style: none; margin: 0; padding: 0; }
 .row { display: flex; gap: 0.625rem; align-items: flex-start; padding: 0.625rem 0.75rem; border-bottom: 1px solid var(--line); cursor: pointer; }
 .row.on { background: var(--accent-bg); }
+/* P2 (W1 contrast 4.5:1, the owner's OK 2026-12-12 "Build P2"): the picked row's muted text in the row colour */
+.row.on .muted, .row.on .more-btn { color: inherit; }
 .grow { min-width: 0; flex: 1; }
-.title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* P3 (W2 no cut text, the owner's OK 2026-12-12 ef2149c9 "Build P3"): titles wrap instead of ending in "…" */
+.title { white-space: normal; overflow-wrap: anywhere; }
 .dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--muted); margin-top: 0.4375rem; flex: none; }
 .dot.live { background: var(--live); border-color: var(--live); }
 .quote { white-space: pre-wrap; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem 0.75rem; margin: 0; }
@@ -349,7 +353,7 @@ td + td { padding-left: 0.75rem; }
 
 /* Plan status and phase (2026-11-09): pills, the status bar and the board by phase */
 .pill { display: inline-block; padding: 0 0.4375rem; border-radius: 999px; font-size: 0.6875rem; line-height: 1rem; border: 1px solid var(--line); }
-.pill.open { background: var(--live); border-color: var(--live); color: #fff; }
+.pill.open { background: var(--live); border-color: var(--live); color: #171716; } /* P2: dark text on the green pill (2.03 to pass) */
 .pill.closed { color: var(--muted); }
 .pill.phase { border-color: var(--accent); color: var(--accent); }
 .status-bar { margin: 0.5rem 0; padding: 0.5rem 0.75rem; border: 1px solid var(--line); border-radius: 10px; }
