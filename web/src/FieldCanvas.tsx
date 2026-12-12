@@ -3,7 +3,7 @@
 // room expand when more agent work in it, the orchestrator will have sub level inside each room"). The text sits over
 // the canvas as plain HTML so it stays sharp. Used by the Office tab's Now (OfficeField.tsx) and the guest page.
 import { useEffect, useRef } from "react";
-import { CELLW, PAD, WALL, deskAt, layoutRooms, roomSize } from "./field";
+import { CELLH, CELLW, PAD, ROOM_HEAD, WALL, deskAt, layoutRooms, roomSize } from "./field";
 import { getSettings } from "./prefs";
 
 export type CWorker = { key: string; top: string; line: string; needs: boolean; kind: string; colour?: string }; // colour: its bridge's (the owner, 2026-12-08: "which agent run on which bridge will need to have that bridge color")
@@ -18,7 +18,6 @@ const SHIRTS = ["#4c9be8", "#2fbf9b", "#d4708f", "#8f84e8", "#e8744c", "#e0a33a"
 const HAIRS = ["#2b1d14", "#5a3a1e", "#111118", "#8a5a2a", "#c9a15a", "#40304e"];
 const hash = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; };
 export const colourOf = (key: string) => ROOM_COLOURS[hash(key || "none") % ROOM_COLOURS.length];
-const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
 // leads: the bridges that are on, of leadTotal pinged ones; undefined (the guest page) draws the one lead with no bridge.
 export function FieldCanvas({ rooms, review, leadName, tag, onHit, leads, leadTotal }: { rooms: CRoom[]; review: number; leadName: string; tag: string; onHit?: (h: Hit) => void; leads?: CLead[]; leadTotal?: number }) {
@@ -27,6 +26,9 @@ export function FieldCanvas({ rooms, review, leadName, tag, onHit, leads, leadTo
   live.current = { rooms, review, leadName, tag, onHit, leads, leadTotal };
   const hits = useRef<{ x: number; y: number; w: number; h: number; hit: Hit }[]>([]);
   const size = useRef({ W: 472, H: 200 });
+  // P4 (the owner, 2026-12-12: "Layout makes room (code)"): each label's height, in canvas units, read after the last
+  // frame; the next frame grows the wall, a room's name strip and its desk rows so every label has its own room.
+  const fit = useRef({ main: 0, bridge: 0, room: {} as Record<string, number>, work: {} as Record<string, number> });
 
   useEffect(() => {
     const cv = cvRef.current!, box = boxRef.current!, labs = labsRef.current!, g = cv.getContext("2d")!;
@@ -58,12 +60,17 @@ export function FieldCanvas({ rooms, review, leadName, tag, onHit, leads, leadTo
         widths[r.key] = w === undefined || still ? want[i] : Math.abs(w - want[i]) < 0.5 ? want[i] : w + (want[i] - w) * 0.14;
       });
       for (const k of Object.keys(widths)) if (!L.rooms.some((r) => r.key === k)) delete widths[k];
-      const lay = layoutRooms(L.rooms.map((r) => r.workers.length), fcols, L.rooms.map((r) => widths[r.key])), W = lay.W, H = Math.round(lay.H);
+      const F = fit.current, ly = Math.max(WALL - 17, Math.ceil(5 + F.main + 2)), wallH = Math.max(WALL, ly + 17);
+      const top = Math.max(wallH + 12, Math.ceil(ly + 14 + F.bridge + 4));
+      const strip = (key: string) => Math.max(14, Math.ceil(F.room[key] ?? 0));
+      const lay = layoutRooms(L.rooms.map((r) => r.workers.length), fcols, L.rooms.map((r) => widths[r.key]), {
+        top, heads: L.rooms.map((r) => Math.max(ROOM_HEAD, strip(r.key) + 18)), cellHs: L.rooms.map((r) => Math.max(CELLH, Math.ceil(41 + (F.work[r.key] ?? 0) + 2))),
+      }), W = lay.W, H = Math.round(lay.H);
       size.current = { W, H };
       if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
       const board = { x: 40, w: fcols > 3 ? 100 : 62 }, sh = { x: W - 66, w: 56 };
-      for (let y = WALL; y < H; y += 16) for (let x = 0; x < W; x += 16) R(x, y, 16, 16, ((x + y - WALL) / 16) % 2 ? "#2c2a33" : "#32303a");
-      R(0, 0, W, WALL, "#2a2438"); R(0, WALL - 3, W, 3, "#1b1726"); R(12, 16, 20, WALL - 16, "#3a2616"); R(14, 18, 16, WALL - 18, "#7a4f2c"); R(26, 33, 2, 2, "#e0c060");
+      for (let y = wallH; y < H; y += 16) for (let x = 0; x < W; x += 16) R(x, y, 16, 16, ((x + y - wallH) / 16) % 2 ? "#2c2a33" : "#32303a");
+      R(0, 0, W, wallH, "#2a2438"); R(0, wallH - 3, W, 3, "#1b1726"); R(12, 16, 20, wallH - 16, "#3a2616"); R(14, 18, 16, wallH - 18, "#7a4f2c"); R(26, 33, 2, 2, "#e0c060");
       R(board.x, 5, board.w, 39, "#5a4630"); R(board.x + 2, 7, board.w - 4, 9, "#2f6f8f"); R(board.x + 2, 17, board.w - 4, 25, "#b89468");
       // the field board: one row per room, a paper per worker in the room's colour
       L.rooms.slice(0, 3).forEach((r, i) => { for (let q = 0; q < Math.min(r.workers.length, Math.floor((board.w - 8) / 8)); q++) R(board.x + 4 + q * 8, 18 + i * 8, 6, 7, colourOf(r.key)); });
@@ -71,7 +78,7 @@ export function FieldCanvas({ rooms, review, leadName, tag, onHit, leads, leadTo
       const hs: typeof hits.current = [];
       seen = {};
       for (let i = 0; i < L.review && i < 5; i++) { const px = sh.x + 5 + i * 9; R(px, 27, 7, 11, "#e0a33a"); R(px + 1, 29, 5, 1, "#7a5510"); hs.push({ x: px - 2, y: 20, w: 11, h: 22, hit: { t: "review", i } }); }
-      const lx = board.x + board.w + 14, ly = WALL - 17;
+      const lx = board.x + board.w + 14;
       const walk = still ? 0 : Math.floor(now / 300) % 2;
       if (!L.leads) {
         person(lx, ly, "#f0f0f0", "#ffffff", walk);
@@ -88,7 +95,7 @@ export function FieldCanvas({ rooms, review, leadName, tag, onHit, leads, leadTo
           if (cx + 6 > sh.x) return; // more bridges than the wall holds: the count and the legend still name every one
           person(cx - 4, ly, b.colour, "#ffffff", walk);
           hs.push({ x: cx - slot / 2, y: ly - 6, w: slot, h: 26, hit: { t: "main" } });
-          lab("lead:" + b.key, "bridge", cut(b.name, Math.max(3, Math.floor(slot / 4))), "", cx, ly + 14, slot - 1, W, H, b.colour); // a narrow field shortens the name; the legend and the card hold it whole
+          lab("lead:" + b.key, "bridge", b.name, "", cx, ly + 14, slot - 1, W, H, b.colour); // the whole name; it wraps and the wall grows to hold it (P4)
         });
       }
       lab("capB", "cap", "WORK, ALL ROOMS", "", board.x + board.w / 2, 7, board.w, W, H);
@@ -96,13 +103,14 @@ export function FieldCanvas({ rooms, review, leadName, tag, onHit, leads, leadTo
       L.rooms.forEach((r, i) => {
         const b = lay.rects[i], col = colourOf(r.key);
         R(b.x, b.y, b.w, b.h, col); R(b.x + 2, b.y + 2, b.w - 4, b.h - 4, "#3b3348");
-        for (let ty = b.y + 16; ty < b.y + b.h - 2; ty += 16) for (let tx = b.x + 2; tx < b.x + b.w - 2; tx += 16)
+        for (let ty = b.y + strip(r.key) + 2; ty < b.y + b.h - 2; ty += 16) for (let tx = b.x + 2; tx < b.x + b.w - 2; tx += 16)
           if (((tx - b.x - 2) / 16 + (ty - b.y) / 16) % 2 < 1) R(tx, ty, Math.min(16, b.x + b.w - 2 - tx), Math.min(16, b.y + b.h - 2 - ty), "#423a52");
-        R(b.x + 2, b.y + 2, b.w - 4, 14, "#1f1a2b"); R(b.x + b.w / 2 - 7, b.y, 14, 2, "#32303a"); // the name strip and the door
-        lab("room:" + r.key, "room", cut(r.name, b.cols > 1 ? 34 : 13), "", b.x + b.w / 2, b.y + 2, b.w - 6, W, H);
-        person(b.x + 6, b.y + 18, "#d8d8e4", col, 0); // the room lead, in the room's colour
-        if (r.lead) { R(b.x + 15, b.y + 15, 3, 3, "#ffe066"); R(b.x + 16, b.y + 14, 1, 5, "#ffe066"); R(b.x + 14, b.y + 16, 5, 1, "#ffe066"); } // it decides (B is on)
-        hs.push({ x: b.x + 1, y: b.y + 14, w: 20, h: 22, hit: { t: "lead", room: r.key } });
+        const sh2 = strip(r.key), hy = b.y + sh2 + 4; // the name strip as tall as the whole name needs (P4: no cut name)
+        R(b.x + 2, b.y + 2, b.w - 4, sh2, "#1f1a2b"); R(b.x + b.w / 2 - 7, b.y, 14, 2, "#32303a"); // the name strip and the door
+        lab("room:" + r.key, "room", r.name, "", b.x + b.w / 2, b.y + 2, b.w - 6, W, H);
+        person(b.x + 6, hy, "#d8d8e4", col, 0); // the room lead, in the room's colour
+        if (r.lead) { R(b.x + 15, hy - 3, 3, 3, "#ffe066"); R(b.x + 16, hy - 4, 1, 5, "#ffe066"); R(b.x + 14, hy - 2, 5, 1, "#ffe066"); } // it decides (B is on)
+        hs.push({ x: b.x + 1, y: hy - 4, w: 20, h: 22, hit: { t: "lead", room: r.key } });
         r.workers.forEach((a, j) => {
           const d = deskAt(b, j);
           if (d.cx + 20 > b.x + b.w) return; // the room is still growing: the desk shows when the wall has passed it
@@ -119,6 +127,18 @@ export function FieldCanvas({ rooms, review, leadName, tag, onHit, leads, leadTo
         });
       });
       for (const k of Object.keys(labels)) if (!seen[k]) labels[k].hidden = true;
+      // read each label's height for the next frame (canvas units: css px over the drawn scale)
+      const k = box.clientWidth > 0 ? box.clientWidth / W : 0;
+      if (k > 0) {
+        const hOf = (id: string) => (labels[id] && !labels[id].hidden ? labels[id].offsetHeight / k : 0);
+        const next = { main: hOf("main"), bridge: 0, room: {} as Record<string, number>, work: {} as Record<string, number> };
+        for (const id of Object.keys(labels)) {
+          if (id.startsWith("lead:")) next.bridge = Math.max(next.bridge, hOf(id));
+          else if (id.startsWith("room:")) next.room[id.slice(5)] = hOf(id);
+          else if (id.startsWith("w:")) { const r = live.current.rooms.find((x) => id.startsWith("w:" + x.key + ":")); if (r) next.work[r.key] = Math.max(next.work[r.key] ?? 0, hOf(id)); }
+        }
+        fit.current = next;
+      }
       hits.current = hs;
       if (tagRef.current && tagRef.current.textContent !== L.tag) tagRef.current.textContent = L.tag;
     }

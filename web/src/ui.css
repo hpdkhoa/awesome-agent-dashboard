@@ -387,10 +387,11 @@ span[data-state], b[data-state], p[data-state], .board-feat[data-state] .board-k
 .of-room canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; image-rendering: crisp-edges; cursor: pointer; }
 .of-labs { position: absolute; inset: 0; pointer-events: none; }
 .of-tag { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, 0.72); color: #2fbf9b; font-size: 0.625rem; line-height: 1.3; padding: 2px 8px; border-radius: 4px; border: 1px solid #2fbf9b; }
-.of-cap { position: absolute; transform: translate(-50%, -50%); color: #f8f8f8; font-weight: 700; font-size: 0.5625rem; line-height: 1; white-space: nowrap; pointer-events: none; }
-.of-lab { position: absolute; transform: translateX(-50%); text-align: center; line-height: 1.25; font-size: 0.6875rem; cursor: pointer; overflow: hidden; white-space: nowrap; pointer-events: auto; color: #d8d8e4; }
+.of-cap { position: absolute; transform: translate(-50%, -50%); color: #f8f8f8; font-weight: 700; font-size: 0.5625rem; line-height: 1.25; white-space: nowrap; pointer-events: none; }
+/* P4 (the owner, 2026-12-12: "Layout makes room (code)"): a label wraps inside its width and shows all its text; FieldCanvas grows the room to hold it */
+.of-lab { position: absolute; transform: translateX(-50%); text-align: center; line-height: 1.25; font-size: 0.6875rem; cursor: pointer; white-space: normal; overflow-wrap: anywhere; pointer-events: auto; color: #d8d8e4; }
 .of-lab[hidden] { display: none; }
-.of-lab b, .of-lab span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.of-lab b, .of-lab span { display: block; }
 .of-lab.working b { color: #2fbf9b; }
 .of-lab.needs b { color: #e0a33a; }
 .of-lab.lead b { color: #fff; }
@@ -448,11 +449,11 @@ textarea, input, select { max-width: 100%; }
 .of-field .of-lab { pointer-events: none; cursor: default; }
 .of-field .of-lab.room b { color: #fff; }
 .of-field .of-lab.room { overflow: visible; }
-.of-field .of-lab.bridge b { color: #fff; font-size: 0.5625rem; line-height: 1.2; }
-.of-field .of-lab.main span { color: #d8d8e4; font-size: 0.5625rem; line-height: 1.2; }
+.of-field .of-lab.bridge b { color: #fff; font-size: 0.5625rem; line-height: 1.25; }
+.of-field .of-lab.main span { color: #d8d8e4; font-size: 0.5625rem; line-height: 1.25; }
 .of-bridges { list-style: none; margin: 0 0 0.5rem; padding: 0; }
 .of-bridges li { display: flex; align-items: center; gap: 0.5rem; }
-.of-field .of-lab.cap b { color: #f8f8f8; font-size: 0.5625rem; line-height: 1; }
+.of-field .of-lab.cap b { color: #f8f8f8; font-size: 0.5625rem; line-height: 1.25; }
 .of-field .of-lab.fast span { color: #9fd0ff; }
 .of-fast { color: #9fd0ff; }
 .of-mode { margin: 0 0 0.5rem; }

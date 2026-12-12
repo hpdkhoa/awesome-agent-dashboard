@@ -90,26 +90,30 @@ export function fieldOf(plans: Plan[], runs: Run[], inbox: InboxItem[], tracks: 
 // The rooms' places. A room is as wide as its workers need, up to PER desks a row, then a new row; rooms fill the
 // field left to right and wrap (the owner: "the small room expand when more agent work in it").
 export const CELLW = 76, CELLH = 66, PAD = 8, WALL = 50, PER = 3, ROOM_HEAD = 32, GAP = 8;
-export type Rect = { x: number; y: number; w: number; h: number; cols: number; rows: number };
-export const roomSize = (workers: number) => {
+// head and cellH grow past ROOM_HEAD and CELLH when a room's name or a worker's label needs more lines (P4, the owner,
+// 2026-12-12: "Layout makes room (code)"): the room makes room for its text, so no text is cut or drawn over other text.
+export type Rect = { x: number; y: number; w: number; h: number; cols: number; rows: number; head: number; cellH: number };
+export const roomSize = (workers: number, head = ROOM_HEAD, cellH = CELLH) => {
   const n = Math.max(1, workers), cols = Math.min(n, PER), rows = Math.ceil(n / PER);
-  return { w: cols * CELLW + 8, h: ROOM_HEAD + rows * CELLH, cols, rows };
+  return { w: cols * CELLW + 8, h: head + rows * cellH, cols, rows, head, cellH };
 };
+/** fit: where the rooms start (top) and each room's head and desk-row height, from its measured labels. */
+export type Fit = { top?: number; heads?: number[]; cellHs?: number[] };
 /** counts: workers per room, in order; widths: each room's width now (it eases to its size), else its size. */
-export function layoutRooms(counts: number[], fieldCols: number, widths?: number[]): { W: number; H: number; rects: Rect[] } {
-  const W = PAD * 2 + fieldCols * CELLW, rects: Rect[] = [];
-  let x = PAD, y = WALL + 12, line = 0;
+export function layoutRooms(counts: number[], fieldCols: number, widths?: number[], fit: Fit = {}): { W: number; H: number; rects: Rect[] } {
+  const W = PAD * 2 + fieldCols * CELLW, rects: Rect[] = [], top = fit.top ?? WALL + 12;
+  let x = PAD, y = top, line = 0;
   counts.forEach((n, i) => {
-    const s = roomSize(n), w = widths?.[i] ?? s.w;
+    const s = roomSize(n, fit.heads?.[i], fit.cellHs?.[i]), w = widths?.[i] ?? s.w;
     if (x + w > W - PAD + 0.5 && x > PAD) { x = PAD; y += line + GAP + 2; line = 0; }
-    rects.push({ x, y, w, h: s.h, cols: s.cols, rows: s.rows });
+    rects.push({ x, y, w, h: s.h, cols: s.cols, rows: s.rows, head: s.head, cellH: s.cellH });
     x += w + GAP; line = Math.max(line, s.h);
   });
-  return { W, H: Math.max(WALL + 90, y + line + GAP), rects };
+  return { W, H: Math.max(top + 78, y + line + GAP), rects };
 }
 /** Where desk j of a room stands (its top left), and the middle its worker sits at. */
 export const deskAt = (r: Rect, j: number) => {
-  const left = r.x + 4 + (j % PER) * CELLW, cx = left + CELLW / 2 + 6, y = r.y + 44 + Math.floor(j / PER) * CELLH;
+  const left = r.x + 4 + (j % PER) * CELLW, cx = left + CELLW / 2 + 6, y = r.y + r.head + 12 + Math.floor(j / PER) * r.cellH;
   return { x: cx - 20, y, cx };
 };
 

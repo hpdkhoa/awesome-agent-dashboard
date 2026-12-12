@@ -2,7 +2,7 @@
 // small room expand when more agent work in it, the orchestrator will have sub level inside each room"; guests: "another
 // sub url which no need to login ... So guest is a view only with the replay".
 import { describe, expect, it } from "vitest";
-import { CELLW, PAD, PER, fieldOf, guestAt, guestCopy, guestNumbers, layoutRooms, roomSize, type Track } from "../web/src/field";
+import { CELLW, PAD, PER, deskAt, fieldOf, guestAt, guestCopy, guestNumbers, layoutRooms, roomSize, type Track } from "../web/src/field";
 import type { InboxItem, Plan, Run } from "../web/src/data";
 import type { OfficePlan } from "../web/src/office";
 
@@ -69,6 +69,19 @@ describe("field: a room grows with its workers", () => {
     expect(roomSize(2).w).toBeGreaterThan(roomSize(1).w);
     expect(roomSize(4).h).toBeGreaterThan(roomSize(3).h);
     expect(roomSize(0)).toEqual(roomSize(1));
+  });
+  it("P4: a room grows its head and desk rows to fit its labels, and rooms still never overlap", () => {
+    // the owner, 2026-12-12: "Layout makes room (code)"
+    const plain = layoutRooms([1, 2, 4], 3), fit = layoutRooms([1, 2, 4], 3, undefined, { top: 90, heads: [60, 32, 32], cellHs: [100, 66, 80] });
+    expect(fit.rects[0].y).toBe(90);
+    expect(fit.rects[0].h).toBe(60 + 100);
+    expect(fit.rects[2].h).toBe(32 + 2 * 80);
+    expect(fit.H).toBeGreaterThan(plain.H);
+    const d0 = deskAt(fit.rects[0], 0), d4 = deskAt(fit.rects[2], 3);
+    expect(d0.y).toBe(90 + 60 + 12);
+    expect(d4.y).toBe(fit.rects[2].y + 32 + 12 + 80);
+    fit.rects.forEach((r, i) => { for (const o of fit.rects.slice(i + 1)) expect(r.x + r.w <= o.x || o.x + o.w <= r.x || r.y + r.h <= o.y || o.y + o.h <= r.y).toBe(true); });
+    expect(deskAt(plain.rects[0], 0).y).toBe(plain.rects[0].y + 44); // with no fit the desks stand where they always stood
   });
   it("rooms never overlap and never leave the field, at 6 and at 3 cells wide", () => {
     for (const cols of [6, 3]) for (const counts of [[1, 1, 1, 1], [3, 1, 5, 1], [9, 2, 2, 4, 1, 1, 3], [1]]) {
