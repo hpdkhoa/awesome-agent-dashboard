@@ -4,6 +4,7 @@
 import { Section } from "./Section";
 import { useRef, useState, type ReactNode } from "react";
 import { AvatarPacks } from "./AvatarPacks";
+import { UxCheck } from "./UxCheck";
 import { dt, nf } from "./fmt";
 import { DEFAULTS, HIDEABLE, LIMITS, diff, normalize, useSettings, type Settings, type TabId } from "./prefs";
 
@@ -12,7 +13,7 @@ export const TAB_NAME: Record<TabId, string> = {
 };
 const GROUPS = [
   ["set-text", "Text"], ["set-theme", "Theme"], ["set-layout", "Layout"], ["set-time", "Time and numbers"],
-  ["set-phone", "Phone"], ["set-speed", "Speed"], ["set-reset", "Reset and files"], ["set-avatar", "hayaku avatar"],
+  ["set-phone", "Phone"], ["set-speed", "Speed"], ["set-reset", "Reset and files"], ["set-avatar", "hayaku avatar"], ["set-ux", "UX check"],
 ] as const;
 
 type Set = (p: Partial<Settings>) => void;
@@ -214,6 +215,10 @@ export function SettingsView({ onResetLayout }: { onResetLayout: () => void }) {
 
       <div className="set-group" id="set-avatar"><Section id="settings.avatar" title="hayaku avatar">
         <AvatarPacks />
+      </Section></div>
+
+      <div className="set-group" id="set-ux"><Section id="settings.ux" title="UX check">
+        <UxCheck />
       </Section></div>
     </div>
   );
