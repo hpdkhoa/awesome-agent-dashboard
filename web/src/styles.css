@@ -129,7 +129,7 @@ button.danger { border-color: var(--bad); background: var(--danger-bg); color: v
 .row.on .muted, .row.on .more-btn { color: inherit; }
 .grow { min-width: 0; flex: 1; }
 /* P3 (W2 no cut text, the owner's OK 2026-12-12 ef2149c9 "Build P3"): titles wrap instead of ending in "…" */
-.title { white-space: normal; overflow-wrap: anywhere; }
+.title { white-space: normal; overflow-wrap: break-word; }
 .dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--muted); margin-top: 0.4375rem; flex: none; }
 .dot.live { background: var(--live); border-color: var(--live); }
 .quote { white-space: pre-wrap; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem 0.75rem; margin: 0; }
