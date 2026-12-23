@@ -1,5 +1,5 @@
 import { keyName } from "./keyMap";
-import { ShortcutPopup } from "./ShortcutMap";
+import { SHORTCUTS_EVENT, ShortcutPopup } from "./ShortcutMap";
 import { BoxTag } from "./boxLook";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SelectAsk } from "./SelectAsk";
@@ -23,11 +23,11 @@ import { FileViewer, PcText } from "./FileView";
 import { SpendChart } from "./Charts";
 import { doc, getDoc, useSource } from "./fs";
 import { UsageCheck } from "./UsageCheck";
+import { noDataText, summary } from "./bridgeHealth";
 import { ReportView } from "./Report";
-import { summary } from "./bridgeHealth";
 import { HealthPanel, HealthPill, useBridges } from "./Health";
 import { MoreMenu } from "./MoreMenu";
-import { TabMenu, type MenuAction, type TabEntry } from "./TabMenu";
+import { MENU_EVENT, TabMenu, type MenuAction, type TabEntry } from "./TabMenu";
 import type { CodeCtx } from "./CodePane";
 import { ItemFind } from "./ItemFind";
 import { closeOnLeave, cursorKey, focusBehind, isItemKey, isViewKey, loneAlt, moveCursor, otherPopupOpen, pageKey, pageTop, screenBox } from "./keyNav";
@@ -36,9 +36,10 @@ import { PersonalTag, ViewSwitch } from "./ViewSwitch";
 import type { Row as MenuRow } from "./TabMenu";
 import { TabHold } from "./TabHold";
 import { STACK_AT } from "./layout";
+import { TopMenu } from "./TopMenu";
 import { pageAddress } from "./planName";
 import { PresentWork } from "./Present";
-import { SplitChip, SplitOffice, splitClass, togglePresent, toggleSplit, useSplit } from "./Split";
+import { SplitOffice, splitClass, togglePresent, toggleSplit, useSplit } from "./Split";
 
 // A tap on a push opens /?item=<inbox id>, /?run=<command id> or /?plan=<plan id> (bridge/agent_bridge/push.py).
 const opened = new URLSearchParams(window.location.search);
@@ -458,21 +459,30 @@ export function Dashboard() {
   };
 
   if (!sessions || !usage || !workTypes || !inbox) return <main className="card">Loading</main>;
+  const health = summary(bridges.list ?? [], bridges.states); // which bridges are down or run old code
 
   return (
     <div className={(phone && tab === "inbox" ? (phoneOpen && item ? "app phone-item" : "app phone-list") : "app") + splitClass(split.mode)}
       style={{ gridTemplateColumns: gridColumns(shownPanes) }}>
       <header className={topFolded ? "top folded" : "top"}>
-        <button className="chip fold-top" aria-expanded={!topFolded} title={topFolded ? "Show the top bar" : "Fold the top bar: more room for the body"}
-          onClick={() => setTopFolded((f) => !f)}>{topFolded ? "▾" : "▴"}</button>
-        {!topFolded && <>
-        {!keyNav && <button className="chip panel-btn" title={panes.leftHidden ? (panes.folded.includes("left") ? "Show the left panel (the window is narrow: the right one folds)" : "Show the left panel") : "Hide the left panel"}
-          onClick={() => togglePanel("left")}>{panes.leftHidden ? "›" : "‹"}</button>}
-        </>}
+        {/* the slim bar: where you are, what waits, what is wrong, Start. The rest is in the ⋯ menu (TopMenu.tsx) */}
+        {topFolded && <button className="chip fold-top" aria-expanded={false} title="Show the top bar" aria-label="Show the top bar" onClick={() => setTopFolded(false)}>▾</button>}
+        {keyNav && (
+          <button className="chip menu-btn" aria-haspopup="dialog" title={`Every tab and action (${keyName("search")})`} onClick={() => window.dispatchEvent(new Event(MENU_EVENT))}>
+            <span aria-hidden="true">☰</span> <b>{menuTabs.find((t) => t.id === tab)?.label ?? "Menu"}</b> <kbd>{keyName("search")}</kbd>
+          </button>
+        )}
         {/* s3 (dec:732): the view switch takes the title's place; it stays on the folded top (dec:741) */}
         <ViewSwitch view={view} onView={(v) => v !== view && switchView(v)} />
+        {personal ? (
+          <button className={needsYou ? "pill wait" : "pill"} onClick={() => setTab("home")}>{needsYou} need you</button>
+        ) : (
+          <button className={waiting ? "pill wait" : "pill"} onClick={() => setTab("inbox")}>
+            {waiting} waiting for you
+          </button>
+        )}
         {!topFolded && <>
-        {source.source === "none" && <span className="stat wait-fg" data-boxes="none">no bridge plugged in · no data</span>}
+        {source.source === "none" && <span className="stat wait-fg" data-boxes="none">{noDataText(bridges.list)}</span>}
         {source.source === "off" && (
           <span className="stat wait-fg" data-boxes="off" title="No bridge answers: the page shows no data. It tries again by itself.">
             every bridge is off ({source.boxes.map((b) => b.name || "the bridge").join(", ")}) · no data
@@ -488,55 +498,34 @@ export function Dashboard() {
             not answering a read: {source.stuck.join(", ")}
           </span>
         )}
-        </>}
-        {personal ? (
-          <button className={needsYou ? "pill wait" : "pill"} onClick={() => setTab("home")}>{needsYou} need you</button>
-        ) : (
-          <button className={waiting ? "pill wait" : "pill"} onClick={() => setTab("inbox")}>
-            {waiting} waiting for you
-          </button>
-        )}
-        {!topFolded && personal && <>
-        <button className="pill start-btn" title={`Start a personal task (also ${keyName("search")}, then type new)`} aria-haspopup="dialog" onClick={() => setStarting("session")}>
-          + New task
-        </button>
-        <SplitChip mode={split.mode} onMode={split.setMode} onFull={split.toggleFull} />
-        <span className="stat">{myRunning} running</span>
-        <span className="stat muted">{lastSync ? "synced " + ago(lastSync) : "no sync yet"}</span>
-        <button className="right" onClick={() => (isLocal() ? localSignOut() : signOut(auth))}>
-          Sign out
+        {!personal && health.down.length > 0 && <HealthPill b={bridges} />}
+        <button className="pill start-btn" title={personal ? `Start a personal task (also ${keyName("search")}, then type new)` : `Start a session or a plan (also ${keyName("search")}, then type start)`} aria-haspopup="dialog"
+          onClick={() => setStarting(!personal && tab === "plans" ? "plan" : "session")}>
+          {personal ? "+ New task" : "+ Start"}
         </button>
         </>}
-        {!topFolded && !personal && <>
-        <SplitChip mode={split.mode} onMode={split.setMode} onFull={split.toggleFull} />
-        <button className="pill start-btn" title={`Start a session or a plan (also ${keyName("search")}, then type start)`} aria-haspopup="dialog"
-          onClick={() => setStarting(tab === "plans" ? "plan" : "session")}>
-          + Start
-        </button>
-        <span className="stat">
-          {sessions.filter(isActive).length} active
-        </span>
-        <span className="stat" title="list-price estimate; your plan is a subscription, not this bill">
-          today {num(todayUse?.total ?? 0)} tok · {usd(todayUse?.costUsd ?? 0)} est.
-        </span>
-        {/* D5 (the owner, 2026-12-14: "Show once"): with the range at one day it is the same line as today's, so it shows only for a longer range */}
-        {spendDays !== 1 && (
-          <span className="stat">
-            {usage.length} days {num(month.tokens)} tok · {usd(month.cost)} est.
-          </span>
-        )}
-        <span className="stat muted">{lastSync ? "synced " + ago(lastSync) : "no sync yet"}</span>
-        <HealthPill b={bridges} />
-        {push && (
-          <button className={push === "off" ? "pill wait" : "pill"} disabled={push !== "off"} onClick={turnOnPush}
-            title="A push when a run needs your approval and when a run ends">
-            {PUSH_LABEL[push]}
-          </button>
-        )}
-        <button className="right" onClick={() => (isLocal() ? localSignOut() : signOut(auth))}>
-          Sign out
-        </button>
-        </>}
+        <TopMenu alert={!personal && (health.newCode.length > 0 || push === "off")}
+          lines={personal ? [
+            <span className="stat">{myRunning} running</span>,
+            <span className="stat muted">{lastSync ? "synced " + ago(lastSync) : "no sync yet"}</span>,
+          ] : [
+            <span className="stat">{sessions.filter(isActive).length} active</span>,
+            <span className="stat" title="list-price estimate; your plan is a subscription, not this bill">
+              today {num(todayUse?.total ?? 0)} tok · {usd(todayUse?.costUsd ?? 0)} est.
+            </span>,
+            // D5 (the owner, 2026-12-14: "Show once"): with the range at one day it is the same line as today's
+            ...(spendDays !== 1 ? [<span className="stat">{usage.length} days {num(month.tokens)} tok · {usd(month.cost)} est.</span>] : []),
+            <span className="stat muted">{lastSync ? "synced " + ago(lastSync) : "no sync yet"}</span>,
+            <HealthPill b={bridges} />,
+          ]}
+          items={[
+            { id: "split", label: split.mode === "off" ? "Split: Office + work" : "Back to one screen", run: () => split.setMode(toggleSplit(split.mode)) },
+            { id: "fullscreen", label: "Office fullscreen", title: "Escape leaves", run: () => split.toggleFull() },
+            ...(push && !personal ? [{ id: "push", label: PUSH_LABEL[push], disabled: push !== "off", title: "A push when a run needs your approval and when a run ends", run: turnOnPush }] : []),
+            { id: "keys", label: "Keyboard shortcuts", keys: keyName("keys"), run: () => window.dispatchEvent(new Event(SHORTCUTS_EVENT)) },
+            { id: "fold", label: topFolded ? "Show the top bar" : "Fold the top bar", run: () => setTopFolded((f) => !f) },
+            { id: "signout", label: "Sign out", run: () => void (isLocal() ? localSignOut() : signOut(auth)) },
+          ]} />
         {/* the line that confirms where a code went (codes.ts): its own row of the top bar, on the folded strip too */}
         {codeNote && (
           <div className="code-note" role="status" data-code-note>
@@ -666,16 +655,17 @@ export function Dashboard() {
           fx && gold ? <RatesReport fx={fx} gold={gold} /> : <p className="muted">Loading</p>
         ) : tab === "runs" ? (
           <>
-            <SearchBox machines={machines ?? []} runs={runs ?? []} />
-            <ModeSwitch />
+            {/* what runs comes first; the web search and the settings of a run are under the lists */}
             <BoxChips boxes={[...(bridges.list ?? []).map((b) => b.name), ...(machines ?? []).map((m) => m.name)]}
               runs={dedupeRuns([...(liveRuns ?? []), ...moreRuns.rows])} jobs={jobs ?? []} picked={runBox} onPick={setRunBox} />
             <RunList runs={inView(view, liveRuns ?? []).filter(onBox)} title={runBox ? `Runs going now on ${runBox}` : "Runs going now"} />
             <JobList jobs={inView(view, jobs ?? []).filter((j) => !runBox || j.machine === runBox || j.targetBox === runBox)} />
             <BigJobList jobs={bigJobs && bigJobs.filter((j) => !runBox || j.machine === runBox)} />
-            <PlaySessions />
             {moreRuns.rows.length > 0 && <RunList runs={inView(view, moreRuns.rows).filter((r) => onBox(r) && !(liveRuns ?? []).some((x) => x.id === r.id))} title={runBox ? `Older runs on ${runBox}` : "Older runs"} />}
             <ul className="list"><MoreRow pager={moreRuns} what="runs" /></ul>
+            <SearchBox machines={machines ?? []} runs={runs ?? []} />
+            <ModeSwitch />
+            <PlaySessions />
           </>
         ) : tab === "office" ? (
           <OfficeTab plans={plans ?? []} plan={plan ?? undefined} onOpenItem={openItem} onOpenSession={openSessionTab} onPickPlan={setPickedPlan} bridges={bridges} />

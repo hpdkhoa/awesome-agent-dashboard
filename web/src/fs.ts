@@ -57,6 +57,8 @@ const seen = new Set<() => void>();
 const tell = () => seen.forEach((f) => f());
 const sourceNow = (): Source => (live === null ? "loading" : !live.length ? "none" : live.some((b) => b.up) ? "on" : "off");
 
+/** The list of boxes was read and holds none ("no bridge plugged in"). Bridge health checks it against the registry. */
+export const noBoxes = (): boolean => live !== null && !live.length;
 export const boxStates = (): BoxState[] => (live ?? []).map((b) => ({ name: b.name, url: b.url, up: b.up }));
 export function useSource(): { source: Source; boxes: BoxState[]; stuck: string[] } {
   const snap = () => ({ source: sourceNow(), boxes: boxStates(), stuck: stuckBoxes() });

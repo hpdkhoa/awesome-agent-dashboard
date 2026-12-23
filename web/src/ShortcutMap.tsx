@@ -9,6 +9,7 @@ import {
 } from "./keyMap";
 import { otherPopupOpen } from "./keyNav";
 
+export const SHORTCUTS_EVENT = "aad-shortcuts"; // sent on window: opens the popup, as its key does
 export const SHORTCUT_COUNT = KEYS.length + FIXED.length;
 
 // draws again when a key changes (here, in another popup or in another tab of this browser)
@@ -93,8 +94,10 @@ export function ShortcutPopup() {
   useEffect(() => {
     // one popup at a time (the owner, 2026-12-15: "no Menu popup show up" over another popup): not over Start or any other
     const key = (e: KeyboardEvent) => { if (!open && hit(e, "keys")) { e.preventDefault(); if (!otherPopupOpen(document)) setOpen(true); } };
+    const press = () => setOpen(true);
     document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
+    window.addEventListener(SHORTCUTS_EVENT, press); // the ⋯ menu of the top bar
+    return () => { document.removeEventListener("keydown", key); window.removeEventListener(SHORTCUTS_EVENT, press); };
   }, [open]);
   useEffect(() => { if (open) box.current?.focus(); }, [open]);
   if (!open) return null;

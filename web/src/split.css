@@ -6,7 +6,6 @@
 .app.split > .gutter, .app.split > .usage, .app.split > .side:not(.items-pop), .app.split > .top .panel-btn.pr { display: none; }
 .split-office { grid-area: office; min-width: 0; overflow: auto; padding: 1rem 1.25rem; border-right: 3px solid var(--accent); }
 .app.split > .main { min-width: 0; }
-.split-chip { white-space: nowrap; }
 /* Q1 (the owner, 2026-12-15: "yes"): the field starts at the top of the pane; the number chips above it are not drawn */
 .split-office .of-hud { display: none; }
 /* Present (the owner, 2026-12-16: "office at 70% view port, work area at 30% view port. the two window can resize"): the

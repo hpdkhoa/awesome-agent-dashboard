@@ -8,6 +8,7 @@ import { closeOnLeave, isPlainTab, isSearchKey, markJump, nextAt, otherPopupOpen
 // The tab picker of the list panel: one hamburger button that shows the open tab, and the list of tabs under it when
 // pressed (the owner's words, 2026-12-08: "the tabs selection in right panel is too long now, I need a hamburger
 // button so shrink it back to portable size"). The row of ten tabs set the panel's smallest width; one button does not.
+export const MENU_EVENT = "aad-menu"; // sent on window: opens this menu, as its key does
 export type TabEntry = { id: TabId; label: string; title?: string; badge?: ReactNode };
 // D1 (the owner, 2026-12-14: "One + Start button", "also in Ctrl+K"): actions sit under the tabs in the same list and
 // filter the same way ("start" finds both); data-action keeps them apart from the tabs for the UX gate.
@@ -59,8 +60,10 @@ export function TabMenu({ tabs, tab, onPick, actions = [], popup = false, list, 
         show(true);
       }
     };
+    const press = () => { if (!otherPopupOpen(document, box.current, "aside.items-pop")) show(true); };
     document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
+    window.addEventListener(MENU_EVENT, press); // the Menu button of the top bar
+    return () => { document.removeEventListener("keydown", key); window.removeEventListener(MENU_EVENT, press); };
   });
   useEffect(() => {
     if (!open) return;

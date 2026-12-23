@@ -707,3 +707,26 @@ aside.side.items-pop { border-right: 1px solid var(--line); }
 /* B (the owner, 2026-12-15, "Do A and B"): the step being found by its id */
 .tab-hold-find { margin: 0 0 0.5rem; font-size: 0.875rem; }
 .tab-hold-find b { color: #ffd400; }
+
+/* The slim top bar: one row on a desktop. The Menu button shows the open tab and the key that opens the same menu; the
+   ⋯ menu (TopMenu.tsx) holds the status lines, the Office views, the shortcuts and Sign out. */
+.top { gap: 0.625rem; padding: 0.375rem 1rem; }
+.menu-btn { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 0.8125rem; }
+.menu-btn kbd, .top-more-menu kbd { font: inherit; font-size: 0.6875rem; font-weight: 400; padding: 0 0.3125rem; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); background: var(--card); }
+.top .start-btn { margin-left: auto; }
+.top.folded .top-more { margin-left: auto; }
+.top.folded .pr { margin-left: 0; }
+.top-more { position: relative; flex: none; }
+.top-more-btn { position: relative; font-weight: 700; }
+.top-alert { position: absolute; top: -0.125rem; right: -0.125rem; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--wait-fg); }
+.top-more-menu { position: absolute; right: 0; top: calc(100% + 0.25rem); z-index: 55; width: max-content; min-width: 12rem; max-width: min(22rem, 92vw); max-height: 75vh; overflow: auto;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); }
+.top-more-lines { display: grid; gap: 0.25rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); font-size: 0.8125rem; }
+.top-more-menu [role=menuitem] { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.375rem 0.75rem; border: none; border-radius: 0;
+  background: transparent; color: var(--fg); font-weight: 400; font-size: 0.875rem; text-align: left; }
+.top-more-menu [role=menuitem]:hover:not(:disabled), .top-more-menu [role=menuitem]:focus-visible { background: var(--accent-bg); }
+.move-on { margin: 0.5rem 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+@media (max-width: 900px) {
+  .top { gap: 0.5rem; padding: 0.375rem 0.75rem; }
+  .top-more-menu [role=menuitem] { min-height: 44px; } /* a finger's size */
+}

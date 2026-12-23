@@ -3,8 +3,8 @@ import { idToken } from "./local";
 import { registry, setLook, setPlugged, type Box } from "./bridge";
 import { BoxTag, looksChanged, useLooks } from "./boxLook";
 import { BRIDGE_COLOURS, LABEL_MAX, cleanLabel, isColour, lookFor, type Look } from "./look";
-import { dataOf, otherName, pickOf, pinged, summary, wordOf, type States } from "./bridgeHealth";
-import { reloadBoxes, useSource } from "./fs";
+import { dataOf, otherName, pickOf, pinged, summary, wordOf, type States, missedBoxes } from "./bridgeHealth";
+import { noBoxes, reloadBoxes, useSource } from "./fs";
 import { dt, tm } from "./fmt";
 import type { Job } from "./data";
 import { Section } from "./Section";
@@ -134,6 +134,10 @@ export function useBridges(): Bridges {
         if (gone.current) return;
         if (got) setList((was) => (JSON.stringify(was) === JSON.stringify(got) ? was : got));
         else setList((was) => was ?? []);
+        // the page read its boxes too early and found none, while the registry has one: read them again, or the header
+        // would say "no bridge plugged in" next to "1 of 1 bridges on" until a reload
+        if (got && missedBoxes(noBoxes(), got)) await reloadBoxes().catch(() => undefined);
+        if (gone.current) return;
         for (const b of pinged(got ?? [])) if ((due.current[b.name] ?? 0) <= Date.now()) void ping(b); // one slow bridge holds no other
       }
       clearTimeout(timer); // a second tick may have started while the list was read

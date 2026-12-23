@@ -1,6 +1,14 @@
 // Which bridge is which in the Bridge health section: pure, no page, no Firestore (the owner, 2026-12-01: "the bridge
 // health now is only 1 bridge and don't know which target is, improve it for now is multiple bridge phase").
 import type { Box } from "./bridge";
+
+/** Bridges are plugged in, but the page reads its data from none of them. missed: one of them does keep data here, so the
+ *  page's list is out of date and must be read again. */
+export const missedBoxes = (none: boolean, boxes: Pick<Box, "plugged" | "db">[]): boolean =>
+  none && boxes.some((b) => b.plugged !== false && b.db === "local");
+/** What the page says when it reads no box: never "no bridge" while Bridge health shows one. */
+export const noDataText = (boxes: Pick<Box, "plugged">[] | null): string =>
+  boxes?.some((b) => b.plugged !== false) ? "bridge on, but it shares no data with this page" : "no bridge plugged in · no data";
 import type { HealthState } from "./Health";
 import { lookFor, type Looks } from "./look";
 
