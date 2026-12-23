@@ -194,6 +194,111 @@ runs. An inbox answer the session did not take live goes the same way, as a mess
 plan stays one session. The session list shows the last
 5 days; older sessions load only when asked.
 
+## Keyboard and the Ctrl + Space box
+
+You can use the whole page with the keyboard. One box opens every tab and action, and it runs codes.
+
+<p align="center"><img src="img/guide-keys.svg" alt="Ctrl + Space, Enter or Tab, the item popup, Hold Tab; codes in the same box; more keys" width="900"></p>
+
+### Go to a place
+
+1. Press `Ctrl + Space`. It works anywhere, also inside a text box. The box lists the tabs, then the actions.
+2. Type a few letters. The rows that match move up, best first. The other rows stay under them, dimmed.
+3. Move the mark with `Up` and `Down`. `Enter` or `Tab` opens the marked row.
+4. A tab opens with its item popup: the tab's own list with a search box. Pick a plan, a session or an inbox item the
+   same way. Runs, Report and Home open with no item popup.
+5. `Ctrl + Backspace` opens the item popup again. It works outside a text box.
+
+Keys inside a popup list:
+
+| Key | It does |
+|---|---|
+| `Up`, `Down` | move the mark one row |
+| `Enter`, `Tab` | open the marked row |
+| `Shift + Tab` | mark the row before |
+| `Ctrl + Up`, `Ctrl + Down` | move the mark one screen |
+| `Ctrl + Home`, `Ctrl + End` | mark the first or the last row |
+| `Esc` | close the popup |
+
+- One popup shows at a time. `Ctrl + Space` does nothing while another popup is open. From the item popup it jumps to
+  the box.
+- The actions in the box: Start a session, Start a plan, Split: Office + work, Present, Office fullscreen.
+- The page has two views, Personal and Agent governor. `Ctrl + Shift + Space` switches them. Each view lists its own
+  tabs. A tab of the other view shows when you type its name, with a chip that names its view. `Enter` switches the
+  view and opens the tab.
+- A phone or a window under 900 px has no popup. The ☰ button opens the same box, and the list panel stays on the
+  page.
+
+### Codes in the box
+
+A line that starts with `/` is a code. `Enter` runs it. The rows under the box show the targets: folders, questions or
+sessions. The marked row is the target, so you see it before you press `Enter`.
+
+| Code | It does | Example |
+|---|---|---|
+| `/r @folder #project <prompt>` | starts a session with this prompt | `/r @dashboard fix the failing test` |
+| `/p @folder <prompt>` | starts a plan with this prompt | `/p @dashboard plan the new report page` |
+| `/a @question <answer or option number>` | answers a waiting inbox question | `/a 2` |
+| `/s @session <message>` | sends a message to a session | `/s go on with the next step` |
+| `/o <name>` | opens a project, a plan or a session | `/o payments` |
+| `/h <words>` | searches the command history | `/h ^/r 'test` |
+| `/v` | switches Personal and Agent governor | `/v` |
+| `/u` | shows the Claude plan limits as rows in the box | `/u` |
+| `/rp` | shows the report: runs, tokens, first reply and cost of today, 7 and 14 days | `/rp` |
+| `/?` | lists every code with an example, then the keys | `/?` |
+
+What you type or press inside a code:
+
+| You type or press | It does |
+|---|---|
+| `@word` | narrows the targets of `/r`, `/p`, `/a` and `/s` to the rows it names |
+| no `@word` in `/r` or `/p` | the code uses the last folder a start used in this browser |
+| `#project` | in `/r`, before the prompt: a project the new free session asks |
+| `Up`, `Down` | change the target (the marked row) |
+| `Tab` | fills the marked row into the box |
+| `Enter` | runs the code |
+| `Right`, `End` | takes the grey suggestion; `Ctrl + Right` takes one word |
+| `!!` | runs the last command again |
+
+- The grey suggestion is the newest command of the history that starts with what you typed.
+- `Enter` on a `/h` row puts that command in the box. You edit it, and a second `Enter` runs it.
+- `/h` words work as in fzf. A plain word matches its letters in order. `'word` matches the word itself. `^word`
+  matches the start, `word$` the end. `!word` leaves a command out.
+- The history lives in the dashboard database, so the phone and the PC share it.
+- Outside a code, `Tab` picks the marked row. Inside a code, `Tab` fills it and `Enter` runs.
+
+### Hold Tab: jump between sections
+
+1. Hold `Tab` for 0.3 s. Every section of the page folds and gets a number. The top bar is 1. A popup lists the
+   section heads with their numbers, 9 to a page.
+2. `Left` and `Right` turn the page of the popup.
+3. A number opens its section and puts the focus on its first control. The other sections stay folded.
+4. `Tab` and `Shift + Tab` then move inside that section, round and round.
+5. Hold `Tab` again to leave. A quick tap is a plain `Tab`.
+
+- A section with sections inside shows them in the next popup. `Enter` goes into the section itself. `Backspace` goes
+  back one popup.
+- A list of plan steps opens on the page of the first step that is not done. Type `s` and the step number (`s58`) to
+  find a step, then `Enter`.
+
+### Keys on the page and in a text box
+
+| Key | Where | It does |
+|---|---|---|
+| `Ctrl + Up`, `Ctrl + Down` | anywhere | scrolls one screen |
+| `Alt + 1`, `Alt + 2` | plan page, outside a text box | opens the Work tab or the Details tab |
+| `?` | outside a text box | shows the shortcut map |
+| `Ctrl + Enter` (`Cmd + Enter` on a Mac) | in a text box | sends the message |
+| `Alt` alone | in a text box | leaves the text box |
+| `Alt + 6`, `Alt + 4` | in a text box | cursor to the line start or the line end; `Shift` selects |
+| `Alt + G`, `Alt + Shift + G` | in a text box | cursor to the top or the end of the box |
+
+### Change a key
+
+Settings > Shortcuts lists every key. Press Change on a row, then press the new keys (`Esc` cancels). The page refuses
+a key the browser keeps, a key another row has, and a plain key that would type in a text box. The changes stay in this
+browser only. Default puts one row back, and Reset all to default puts every row back. The keys of a popup (arrows, `1` to `9`, `Tab`, `Esc`) and Hold `Tab` are fixed.
+
 ## hayaku, the desktop avatar
 
 hayaku (`avatar/`, Tauri) is a small always-on-top badge with a ring of buttons: status, rates, SEND, NEED,

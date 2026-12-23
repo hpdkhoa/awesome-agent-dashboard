@@ -43,6 +43,17 @@ from the page, your phone or a desktop avatar.
 - **Files**: open a run's files and pictures straight from your PC.
 - **Money and Rates**: VND, USD, EUR and gold, valued at rates you sync with one button.
 
+## Keyboard first
+
+<p align="center"><img src="docs/img/guide-keys.svg" alt="Keyboard: Ctrl + Space opens the box of tabs and actions; Enter or Tab opens the marked row; the item popup picks a plan, a run or an inbox item; Hold Tab numbers the sections; codes /r /p /a /s /o run from the same box" width="820"></p>
+
+- **Ctrl + Space** opens one box from anywhere: type a tab or an action, then Enter.
+- **A code** in the same box does the work: `/r fix the failing test` starts a session, `/a 2` answers a question.
+- **Hold Tab** numbers the sections of the page; a number opens one.
+- **?** lists every key. Change a key in Settings > Shortcuts.
+
+Every key and code: **[docs/GUIDE.md](docs/GUIDE.md#keyboard-and-the-ctrl--space-box)**.
+
 ## How it works
 
 <p align="center"><img src="docs/img/architecture.svg" alt="The page, Firebase and each box: bridge, SQLite, Claude Code and hayaku, linked by each box's own Cloudflare Tunnel" width="820"></p>

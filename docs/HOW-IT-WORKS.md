@@ -93,7 +93,36 @@ Optional:
 <p align="center"><img src="img/office-galaxy.png" alt="The Galaxy theme: each project a star system" width="900"></p>
 <p align="center"><sub>Galaxy theme: the same data as space (pictures: real screens; names changed)</sub></p>
 
-## 8. When something is off
+## 8. Move around with the keyboard
+
+<p align="center"><img src="img/guide-keys.svg" alt="Ctrl + Space, Enter or Tab, the item popup, Hold Tab; codes in the same box; more keys" width="900"></p>
+
+Go to a place:
+
+| Step | Press | You get |
+|---|---|---|
+| 1 | `Ctrl + Space` | the box: tabs first, then actions |
+| 2 | type a few letters | the rows that match move up |
+| 3 | `Enter` or `Tab` | the marked row opens |
+| 4 | `Up`, `Down`, then `Enter` | one item of that tab: a plan, a session, an inbox item |
+| 5 | hold `Tab`, then `1` to `9` | one section of the page opens; `Tab` moves inside it |
+
+Do the work from the same box:
+
+| Type | It does |
+|---|---|
+| `/r fix the failing test` | starts a session with this prompt |
+| `/p plan the new report page` | starts a plan with this prompt |
+| `/a 2` | answers the marked inbox question with option 2 |
+| `/s go on with the next step` | sends a message to the marked session |
+| `/o payments` | opens a project, a plan or a session |
+| `/?` | lists every code with an example |
+
+- `Esc` closes any popup. `?` lists every key.
+- A phone or a window under 900 px: the ☰ button opens the same box.
+- Every key and code: [GUIDE.md](GUIDE.md#keyboard-and-the-ctrl--space-box).
+
+## 9. When something is off
 
 | You see | Do |
 |---|---|

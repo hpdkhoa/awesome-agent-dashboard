@@ -92,10 +92,21 @@ def test_settings():
 
 class Store:
     def __init__(self, rows):
-        self.rows = rows
+        self.rows, self.docs, self.logged = rows, {}, []
 
     def find(self, coll, filters=None, order="", desc=True, limit=0, **kw):
-        return sorted((r for r in self.rows if r.get(order)), key=lambda r: r[order], reverse=desc)[:limit or None]
+        src = self.rows if coll == "commands" else [d for p, d in self.docs.items() if p.startswith(coll + "/")]
+        return sorted((r for r in src if r.get(order)), key=lambda r: r[order], reverse=desc)[:limit or None]
+
+    def get(self, path):
+        return self.docs.get(path)
+
+    def put_many(self, docs, log=True):
+        self.docs.update(docs)
+        self.logged.append(log)
+
+    def stamps(self, coll):
+        return {p.split("/", 1)[1]: (0, 0) for p in self.docs if p.startswith(coll + "/")}
 
 
 class Runs:
@@ -111,15 +122,56 @@ def row(i, sec, **more):
     return {"id": i, "action": "message", "status": "done", "startedAt": at(0), "endedAt": at(sec), "sessionId": "", **more}
 
 
-def test_exporter_off_without_an_address(tmp_path):
-    sent = []
-    e = Exporter(Runs([row("a", 5)]), env={}, send=lambda *a: sent.append(a), state=tmp_path / "o.json")
-    assert e.scan() == [] and sent == [] and not (tmp_path / "o.json").exists()
+NOW = datetime(2026, 12, 23, 2, 0, 2, tzinfo=timezone.utc).timestamp()
+
+
+def test_without_an_address_nothing_is_sent_and_every_trace_is_kept_once(tmp_path):
+    from agent_bridge.otel import KEEP, kept
+
+    sent, now = [], [NOW]
+    runs = Runs([row("a", 5), row("old", 1, endedAt="2026-11-01T00:00:00+00:00"), row("going", 0, endedAt=None, status="running"),
+                 row("other-box", 6, machine="linux"), row("stop-cmd", 8, action="stop")])
+    e = Exporter(runs, env={}, send=lambda *a: sent.append(a), clock=lambda: now[0], state=tmp_path / "o.json", thread=False)
+    assert "kept on this bridge" in e.scan()[0] and sent == []
+    assert list(runs.store.docs) == [f"{KEEP}/a"] and runs.store.logged == [False]  # 30 days back, this box, ended runs
+    doc = runs.store.docs[f"{KEEP}/a"]
+    body = kept(runs.store, "a")
+    root = body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+    assert doc["traceId"] == root["traceId"] and doc["spans"] == 1 and doc["endedAt"] == at(5) and doc["bytes"] > len(doc["z"]) * 0 and "z" in doc
+    assert root["name"] == "invoke_agent claude-code"
+    now[0] += 31
+    runs.store.rows.append(row("b", 9))
+    assert e.scan() == [] and sorted(runs.store.docs) == [f"{KEEP}/a", f"{KEEP}/b"] and runs.store.logged == [False, False]  # a is not written twice
+    assert kept(runs.store, "none") is None
+
+
+def test_keep_catches_up_a_batch_a_scan_and_skips_what_is_kept(tmp_path):
+    from agent_bridge.otel import KEEP, keep_all, send_kept
+
+    runs = Runs([row(f"r{i:02d}", i) for i in range(1, 8)])
+    got = keep_all(runs.store, None, "box", 30, now=datetime.fromtimestamp(NOW, timezone.utc))
+    assert got["kept_now"] == 7 and got["kept_before"] == 0 and got["raw_bytes"] > 0
+    assert keep_all(runs.store, None, "box", 30, now=datetime.fromtimestamp(NOW, timezone.utc))["kept_before"] == 7
+    runs2 = Runs([row(f"r{i:02d}", i) for i in range(1, 8)])
+    now = [NOW]
+    e = Exporter(runs2, env={}, clock=lambda: now[0], state=tmp_path / "o.json", thread=False)
+    e.keep(now[0], batch=3)
+    assert sorted(runs2.store.docs) == [f"{KEEP}/r01", f"{KEEP}/r02", f"{KEEP}/r03"]
+    assert not (tmp_path / "o.json").exists() and (tmp_path / "o-keep.json").exists()  # the keep walk has its own cursor file
+    e.keep(now[0], batch=3)
+    e.keep(now[0], batch=3)
+    assert len(runs2.store.docs) == 7
+    writes = len(runs2.store.logged)
+    e.keep(now[0], batch=3)
+    assert len(runs2.store.logged) == writes  # nothing left: no write
+    taken = []
+    assert send_kept(runs2.store, "http://c/v1/traces", {}, 30, send=lambda u, h, b: taken.append(b), now=datetime.fromtimestamp(NOW, timezone.utc)) == {"sent": 7, "not_taken": 0}
+    assert len(taken) == 7 and taken[0]["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"] == runs2.store.docs[f"{KEEP}/r01"]["traceId"]
 
 
 def test_exporter_sends_each_new_run_once_and_keeps_one_a_dead_collector_refused(tmp_path):
     rows = [row("old", 1)]
-    sent, now, dead = [], [datetime(2026, 12, 23, 2, 0, 2, tzinfo=timezone.utc).timestamp()], [False]
+    sent, now, dead = [], [NOW], [False]
 
     def send(url, headers, body):
         if dead[0]:
@@ -128,8 +180,8 @@ def test_exporter_sends_each_new_run_once_and_keeps_one_a_dead_collector_refused
 
     ids = lambda: [next(a["value"]["stringValue"] for a in s if a["key"] == "aad.run.id") for s in sent]  # noqa: E731
     e = Exporter(Runs(rows), env={"OTEL_EXPORTER_OTLP_ENDPOINT": "http://c:4318"}, send=send, clock=lambda: now[0],
-                 state=tmp_path / "o.json")
-    assert "on" in e.scan()[0] and sent == []  # the first scan starts at now: the old run is not sent
+                 state=tmp_path / "o.json", thread=False)
+    assert any("export on" in x for x in e.scan()) and sent == []  # the first scan starts at now: the old run is not sent
     rows += [row("b", 7), row("a", 7), row("new-not-ended", 0, endedAt=None, status="running"),
              row("stop-cmd", 8, action="stop")]
     now[0] += 31
@@ -140,6 +192,7 @@ def test_exporter_sends_each_new_run_once_and_keeps_one_a_dead_collector_refused
     dead[0] = True
     now[0] += 31
     assert "waits" in e.scan()[0] and ids() == ["a", "b"]
+    assert "otelTraces/c" in e.runs.store.docs  # a dead collector never stops the keeping
     now[0] += 31
     assert e.scan() == []  # inside the wait: no try, no line
     dead[0] = False
@@ -201,3 +254,30 @@ def test_report_rows_are_slim_whole_and_asked_through_usage(tmp_path):
         pass
     u.store = S()
     assert len(u.answer({"what": "report", "days": 14})["runs"]) >= 602
+
+
+def test_keeping_runs_in_its_own_thread_and_a_fault_is_said_once(tmp_path):
+    import time as _t
+
+    from agent_bridge.otel import KEEP
+
+    runs = Runs([row("a", 5)])
+    now = [NOW]
+    e = Exporter(runs, env={}, clock=lambda: now[0], state=tmp_path / "o.json")
+    assert "kept on this bridge" in e.scan()[0]
+    for _ in range(100):
+        if f"{KEEP}/a" in runs.store.docs:
+            break
+        _t.sleep(0.02)
+    assert f"{KEEP}/a" in runs.store.docs
+    e.worker.join(2)
+    runs.store.put_many = None  # the store breaks
+    runs.store.rows.append(row("b", 9))
+    now[0] += 31
+    assert e.scan() == []
+    e.worker.join(2)
+    now[0] += 31
+    assert "not kept: TypeError" in e.scan()[0]
+    e.worker.join(2)
+    now[0] += 31
+    assert e.scan() == []  # the same fault is not said again

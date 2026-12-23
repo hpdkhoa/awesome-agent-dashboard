@@ -9,7 +9,6 @@
 // fullscreen too; Escape or the corner button goes back to the mode it came from.
 // The mode is kept in this browser (localStorage "aad.split"), like the folded top and the panels; Full is not kept,
 // since a browser opens fullscreen only on a click or a key.
-import { keyName } from "./keyMap";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { TabId } from "./prefs";
 import "./split.css";
@@ -163,29 +162,12 @@ export function PresentHandle({ store = PRESENT_KEY, wide = PRESENT_WIDE }: { st
   );
 }
 
-/** The bar of the Split sheet: what it shows, and close (the Office alone; the Split chip or "waiting for you" opens it). */
+/** The bar of the Split sheet: what it shows, and close (the Office alone; the ⋯ menu or "waiting for you" opens it). */
 export function SheetBar({ title, onClose }: { title: ReactNode; onClose: () => void }) {
   return (
     <div className="sheet-bar">
       <b>{title}</b>
       <button aria-label="Close this panel" title="Close this panel" onClick={onClose}>✕</button>
     </div>
-  );
-}
-
-/** The header chips; they work the same in the Personal and the Agent governor view. */
-export function SplitChip({ mode, onMode, onFull }: { mode: SplitMode; onMode: (m: SplitMode) => void; onFull: () => void }) {
-  return (
-    <>
-      <button className={mode === "off" ? "chip split-chip" : "chip split-chip on"} aria-pressed={mode !== "off"}
-        title={mode === "off" ? `Office on the left, this tab on the right (also ${keyName("search")}, then type split)` : "Back to one screen"}
-        onClick={() => onMode(toggleSplit(mode))}>
-        <span aria-hidden="true">◫ </span>Split: Office + work
-      </button>
-      <button className="chip split-chip" title={`The Office alone on the whole screen; Escape leaves (also ${keyName("search")}, then type fullscreen)`}
-        onClick={onFull}>
-        <span aria-hidden="true">⛶ </span>Office fullscreen
-      </button>
-    </>
   );
 }

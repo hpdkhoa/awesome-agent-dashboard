@@ -22,7 +22,8 @@ import { Md } from "./Markdown";
 import { Example } from "./Example";
 import { MoreMenu } from "./MoreMenu";
 import { diffLines, linkEntries, PART_NAMES, partLines } from "./planDiff";
-import { phaseName, phaseOf, phaseStarts } from "./phases";
+import { PHASES, phaseName, phaseOf, phaseOrder, phaseStarts } from "./phases";
+import { RULES_EVENT, endedChain, nextPhase } from "./planNext";
 import { PlanFoldersSection } from "./PlanFolders";
 import IntentBox, { filledIntent, useIntent } from "./IntentBox";
 import { RestateBox } from "./Restate";
@@ -34,7 +35,7 @@ import { LedgerSection } from "./LedgerView";
 import { GeneratedSection } from "./GeneratedView";
 import { buildNote } from "./harness";
 import { directNeeds, needsLabel, needsOf, optionalOf, optionalState, selectedState, type OwnNeeds } from "./needs";
-import { BESIDE_KINDS, runSelected } from "./data";
+import { BESIDE_KINDS, runSelected, sendPhaseOrder } from "./data";
 import { RunList, RunWithPicker } from "./Runs";
 import { provOf, useBridges } from "./runTarget";
 import type { RunWith } from "./data";
@@ -432,8 +433,11 @@ export function ReportBoard({ plan, v, steps, evidence, asked, results, copies, 
               <p data-strip-line="next">{nextRows.length
                 ? <><b data-state={nowRows.length ? "doing" : "next"}><Term parts={v.parts} name="Next">Next</Term></b> {[...nextRows.map((st) => `${st.id} ${st.title}${nowRows.length ? " (running)" : ""}`),
                     ...afterRows.map((st) => `then ${st.id} ${st.title}`)].join(" · ")}</>
-                : <><b data-state="done">Next</b> nothing: every step is done or failed</>}</p>
+                : failed.length ? <><b data-state="need">Next</b> run the failed {failed.length > 1 ? "steps" : "step"} again: {failed.map((st) => st.id).join(", ")}</>
+                : rows.length ? <><b data-state="done">Next</b> every step is done{nextPhase(phaseOf(plan)) ? `: move the plan on to ${phaseName(nextPhase(phaseOf(plan))!)}` : ""}</>
+                : <><b data-state="next">Next</b> no steps yet</>}</p>
             </SrcLine>
+            {!nextRows.length && !failed.length && rows.length > 0 && isCurrent && <MoveOn plan={plan} runs={runs} fails={v.boardCheck?.fail ?? 0} />}
             {/* who runs what now (the owner, 2026-12-03: "nothing now check what session or thread running what?") */}
             <div data-strip-line="running">{running.length
               ? <Chunks head="Running now" state="doing" items={running.map((r) => (
@@ -731,6 +735,30 @@ export const pickOf = (picks: PlanPicks | null, id: string, prefs: { model?: str
     together: !!p.together, heavy: !!p.heavy, needs: p.needs ?? null, ...(typeof p.optional === "boolean" ? { optional: p.optional } : {}) };
 };
 
+// Every step is done: the next move is the owner's phase move, offered here with the failing board rules beside it.
+function MoveOn({ plan, runs, fails }: { plan: Plan; runs: Run[]; fails: number }) {
+  const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
+  const [sentAt, setSentAt] = useState(""); // only a refusal of the move pressed here is shown: an old one may not hold any more
+  const to = nextPhase(phaseOf(plan));
+  const mine = runs.filter((r) => r.planId === plan.id && r.phaseOrder);
+  const going = mine.some((r) => r.status === "new" || r.status === "running");
+  useEffect(() => { if (!sent) return; const t = setTimeout(() => setSent(false), 15000); return () => clearTimeout(t); }, [sent]);
+  useEffect(() => setSent(false), [plan.phase]);
+  const refused = mine.filter((r) => r.status === "failed" && r.phase === to && !!sentAt && r.createdAt >= sentAt)[0];
+  if (!to && !fails) return null;
+  return (
+    <div className="actions move-on" data-move-on={to ?? "none"}>
+      {to && <button className="primary" disabled={going || (sent && !refused)} title={PHASES.find((p) => p.id === to)?.means}
+        onClick={() => { setSent(true); setSentAt(new Date().toISOString()); setError(""); sendPhaseOrder(plan, to, phaseOrder(to)).catch((e) => { setSent(false); setError(String(e?.code ?? e)); }); }}>
+        {going || (sent && !refused) ? "Order sent" : `Move to ${phaseName(to)}`}</button>}
+      {fails > 0 && <button onClick={() => window.dispatchEvent(new Event(RULES_EVENT))}>See the {fails === 1 ? "failing rule" : `${fails} failing rules`}</button>}
+      {refused && !going && <span className="small bad">Last move refused: {refused.error}</span>}
+      {error && <span className="small bad">{error}</span>}
+    </div>
+  );
+}
+
 function StepBar({ plan, rows, steps, runs, harness, picks }: {
   plan: Plan; rows: StepRow[]; steps: PlanStep[]; runs: Run[]; harness: string; picks: PlanPicks | null;
 }) {
@@ -751,6 +779,7 @@ function StepBar({ plan, rows, steps, runs, harness, picks }: {
   useEffect(() => { if (going || !starting) return; const t = setTimeout(() => setStarting(""), 15000); return () => clearTimeout(t); }, [going, starting]);
   useEffect(() => { if (going) setStarting(""); }, [going]);
   const left = rows.filter((r) => !done(r.id)).length;
+  const ended = chain ? endedChain(chain, left) : null; // an old stop is not shown once every step is done (planNext.ts)
   const w = step ? pickOf(picks, step.id, prefs, plan.machine) : null;
   const fail = (e: { code?: string }) => setError(String(e?.code ?? e));
   const max = picks?.maxTogether ?? 2;
@@ -771,8 +800,8 @@ function StepBar({ plan, rows, steps, runs, harness, picks }: {
       </select>
       {/* P9 (the owner's pick for dropdowns, 2026-12-12: "Short text in the box"): the step's title whole beside the box, not cut at 40 inside it */}
       {step && <span className="step-pick-title">{step.title}</span>}
-      <button className="primary" disabled={!step || going || starting === id}
-        aria-busy={starting === id} onClick={() => { if (!step || !w) return; setStarting(id); runStep(plan, step, harness, w, needs[step.id]).then(() => announce(`Step ${id} started`), (e) => { setStarting(""); fail(e); }); }}>{going ? `${id} running` : starting === id ? `Starting ${id}` : `Run step ${id}`}</button>
+      <button className={left ? "primary" : ""} disabled={!step || going || starting === id}
+        aria-busy={starting === id} onClick={() => { if (!step || !w) return; setStarting(id); runStep(plan, step, harness, w, needs[step.id]).then(() => announce(`Step ${id} started`), (e) => { setStarting(""); fail(e); }); }}>{going ? `${id} running` : starting === id ? `Starting ${id}` : step && done(id) ? `Run ${id} again` : `Run step ${id}`}</button>
       {on ? (
         <button className="danger" onClick={() => stopChain(plan.id).catch(fail)}>{chain?.only ? "Stop run selected" : "Stop run all"}</button>
       ) : (
@@ -790,9 +819,9 @@ function StepBar({ plan, rows, steps, runs, harness, picks }: {
         <input type="checkbox" checked={!!picks?.autoTick} onChange={(e) => setAutoTick(plan.id, e.target.checked).catch(fail)} /> Auto-tick checks
       </label>
       {w && <span className="small muted">{id}: Claude · {w.model} · {w.effort} · handoff {w.fresh}</span>}
-      {chain && (
-        <span className={"status " + (on ? "running" : chain.state === "done" ? "done" : "failed")}>
-          {on ? `${chain.failing ? `a step failed${chain.held?.length ? `, held: ${chain.held.join(", ")}` : ""}; running` : "running"} ${Object.keys(chain.running ?? {}).join(", ") || chain.stepId || ""}${chain.left ? ` · ${chain.left} left` : ""}` : chain.state === "done" ? `all done · ${chain.reason ?? ""}` : `stopped · ${chain.reason ?? ""}`}
+      {chain && (on || ended) && (
+        <span className={"status " + (on ? "running" : ended!.bad ? "failed" : "done")}>
+          {on ? `${chain.failing ? `a step failed${chain.held?.length ? `, held: ${chain.held.join(", ")}` : ""}; running` : "running"} ${Object.keys(chain.running ?? {}).join(", ") || chain.stepId || ""}${chain.left ? ` · ${chain.left} left` : ""}` : ended!.text}
         </span>
       )}
       {error && <span className="bad small"> {error}</span>}

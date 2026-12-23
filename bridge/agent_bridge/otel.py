@@ -17,6 +17,11 @@ The names follow the OpenTelemetry GenAI conventions (github.com/open-telemetry/
 What the convention has no name for goes under aad.* (run id, action, status, cost, plan, step, queue wait, model and
 tool call counts, first reply). No prompt, reply, tool input or tool result is sent (opt-in in the convention; off).
 
+Kept on the bridge (the owner's pick, 2026-12-23: "B: also keep every trace"): with or without an address, every
+ended run's trace is stored once in the bridge's own database, collection otelTraces, one document per run (its id is
+the run id), the OTLP JSON zipped. So an operator added later can be given the past traces
+(python -m agent_bridge.otel send <days>), and nothing leaves this machine until an address is set.
+
 How it runs: Exporter.scan is called in every bridge round. At most every EVERY seconds it reads the runs ended since
 its cursor (a small file, otel.json, in the bridge's data folder) and posts them oldest first. A post that fails
 keeps the cursor, so the run is sent again later; the wait grows from 1 minute to 10 and one line is logged per change
@@ -26,9 +31,12 @@ only; the post has a short timeout so a dead collector never holds the runs.
 
 from __future__ import annotations
 
+import base64
+import gzip
 import hashlib
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -221,12 +229,52 @@ def post(url: str, headers: dict, body: dict) -> None:
         raise OSError(str(getattr(e, "reason", e))[:120]) from e
 
 
+KEEP = "otelTraces"  # one document per run: its whole trace, zipped (the owner's pick, 2026-12-23: "B: also keep every trace")
+KEEP_DAYS = 30  # how far back the first scan goes: as far as the tel back-fill went
+
+
+def keep_doc(c: dict, body: dict) -> dict:
+    """A run's trace as the bridge keeps it: the OTLP JSON request, gzip then base64 in z, with what finds it (the run
+    id is the document's id; the trace id is the one an operator will see). Measured on 1,309 real runs: 10.8 KB a run
+    raw, about 1.4 KB zipped."""
+    raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    spans = body["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    return {"id": str(c.get("id")), "traceId": spans[0]["traceId"], "machine": c.get("machine"), "sessionId": c.get("sessionId"),
+            "endedAt": c.get("endedAt"), "spans": len(spans), "bytes": len(raw), "z": base64.b64encode(gzip.compress(raw)).decode("ascii")}
+
+
+def unpack(doc: dict | None) -> dict | None:
+    """The OTLP JSON request of a kept trace; None when the document is missing or broken."""
+    try:
+        return json.loads(gzip.decompress(base64.b64decode(doc["z"])))
+    except (TypeError, KeyError, ValueError, OSError, EOFError):
+        return None
+
+
+def kept(store, run_id: str) -> dict | None:
+    return unpack(store.get(f"{KEEP}/{run_id}"))
+
+
+def build(c: dict, logs: Path | None, machine: str) -> dict | None:
+    end = _when(c.get("endedAt"))
+    start = _when(c.get("startedAt")) or end
+    if end is None:
+        return None
+    return trace(c, tool_calls(logs, str(c.get("sessionId") or ""), start, end), machine)
+
+
 class Exporter:
-    def __init__(self, runs, env: dict | None = None, send=post, clock=time.time, state: Path | None = None):
+    """Two walks over the ended runs, each with its own cursor file (otel.json, otel-keep.json): keep (always on) stores every run's
+    trace in otelTraces; export (only with an address) sends each trace to the collector, the kept one when there is."""
+
+    def __init__(self, runs, env: dict | None = None, send=post, clock=time.time, state: Path | None = None, thread: bool = True):
         self.runs, self.send, self.clock = runs, send, clock
         self.url, self.headers = settings(env)
         self.state = state
-        self.next_at, self.fails, self.said = 0.0, 0, ""
+        self.next_at, self.export_at, self.fails, self.said = 0.0, 0.0, 0, {}
+        # keeping a trace reads the run's session log (0.22 s a run, measured on 2,474 real runs): it runs in its own
+        # thread, with its own cursor file, so the bridge's round never waits for it
+        self.use_thread, self.worker, self.keep_error, self.keep_said = thread, None, "", False
 
     def _state_path(self) -> Path:
         return self.state or data_dir() / "otel.json"
@@ -245,53 +293,115 @@ class Exporter:
         tmp.write_text(json.dumps({"cursor": cursor, "ids": ids}), encoding="utf-8")
         os.replace(tmp, p)
 
-    def _say(self, line: str) -> list[str]:
-        if line == self.said:
+    def _say(self, line: str, walk: str = "export") -> list[str]:
+        if line == self.said.get(walk):
             return []
-        self.said = line
+        self.said[walk] = line
         return [line]
 
-    def pending(self, cursor: datetime, done: set[str]) -> list[dict]:
-        """The runs ended at or after the cursor and not yet sent, oldest first."""
-        rows = self.runs.store.find("commands", order="endedAt", desc=True, limit=400)
+    def pending(self, cursor: datetime, done: set[str], limit: int = 400) -> list[dict]:
+        """The runs ended at or after the cursor and not yet done, oldest first. limit: the newest rows read (0: all)."""
+        rows = self.runs.store.find("commands", order="endedAt", desc=True, limit=limit)
         mine = str(getattr(self.runs, "machine", "") or "")
         out = []
         for c in rows:
             t = _when(c.get("endedAt"))
             if t is None or t < cursor or str(c.get("id")) in done:
                 continue
-            if c.get("machine") and mine and c.get("machine") != mine:  # each box's bridge sends its own runs
+            if c.get("machine") and mine and c.get("machine") != mine:  # each box's bridge handles its own runs
                 continue
             if c.get("action") in RUN_ACTIONS and c.get("startedAt") and c.get("status") in ("done", "failed", "stopped", "lost"):
                 out.append((t, str(c.get("id")), c))
         return [c for _, _, c in sorted(out, key=lambda x: (x[0], x[1]))]
 
+    def _body(self, c: dict) -> dict | None:
+        return build(c, getattr(self.runs, "logs", None), str(getattr(self.runs, "machine", "") or ""))
+
     def scan(self) -> list[str]:
-        if not self.url:
-            return []
         now = self.clock()
         if now < self.next_at:
             return []
         self.next_at = now + EVERY
+        log = []
+        if not self.keep_said:
+            self.keep_said = True
+            log += [f"OpenTelemetry traces: kept on this bridge in {KEEP}, from {KEEP_DAYS} days back"]
+        if self.keep_error:  # a trace not kept never stops the runs; said once per kind of fault
+            log += self._say(f"OpenTelemetry traces not kept: {self.keep_error}", "keep")
+        if not self.use_thread:
+            self._keep_safe(now)
+        elif self.worker is None or not self.worker.is_alive():
+            self.worker = threading.Thread(target=self._keep_safe, args=(now,), daemon=True)
+            self.worker.start()
+        if self.url and now >= self.export_at:
+            log += self.export(now)
+        return log
+
+    def _keep_safe(self, now: float) -> None:
+        try:
+            self.keep(now)
+            self.keep_error = ""
+        except Exception as e:  # noqa: BLE001
+            self.keep_error = f"{type(e).__name__}: {redact(str(e), 160)}"
+
+    def _keep_path(self) -> Path:
+        p = self._state_path()
+        return p.with_name(p.stem + "-keep.json")
+
+    def keep(self, now: float, batch: int = BATCH) -> None:
+        """Stores the trace of each ended run that has none yet, at most `batch` new ones a scan. The first scan starts
+        KEEP_DAYS back; a run whose trace is kept already (python -m agent_bridge.otel keep) only moves the cursor."""
+        store = self.runs.store
+        try:
+            st = json.loads(self._keep_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            st = {}
+        cursor = _when(st.get("cursor"))
+        first = cursor is None
+        if first:
+            cursor = datetime.fromtimestamp(now - KEEP_DAYS * 86400, timezone.utc)
+        done = set(st.get("ids") or [])
+        have = set(store.stamps(KEEP)) if hasattr(store, "stamps") else None
+        made = 0
+        for c in self.pending(cursor, done, limit=0 if first or st.get("behind") else 400):
+            rid = str(c.get("id"))
+            if not (rid in have if have is not None else store.get(f"{KEEP}/{rid}")):
+                if made >= batch:
+                    break
+                body = self._body(c)
+                if body is not None:
+                    store.put_many({f"{KEEP}/{rid}": keep_doc(c, body)}, log=False)
+                    made += 1
+            end = _when(c.get("endedAt"))
+            if end > cursor:
+                cursor, done = end, set()
+            done.add(rid)
+        behind = made >= batch  # more old runs wait: the next scan reads every row again, not only the newest 400
+        if made or first or bool(st.get("behind")) != behind or cursor.isoformat() != st.get("cursor"):
+            path = self._keep_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"cursor": cursor.isoformat(), "ids": sorted(done), "behind": behind}), encoding="utf-8")
+            os.replace(tmp, path)
+
+    def export(self, now: float) -> list[str]:
         st = self._load()
         cursor = _when(st.get("cursor"))
-        if cursor is None:  # the first scan: old runs are not sent
+        if cursor is None:  # the first scan: old runs are not sent (python -m agent_bridge.otel send <days> sends kept ones)
             self._save(datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds"), [])
             return self._say(f"OpenTelemetry export on: runs ended from now go to {self.url}")
         done = set(st.get("ids") or [])
         sent = 0
         for c in self.pending(cursor, done)[:BATCH]:
             end = _when(c.get("endedAt"))
-            start = _when(c.get("startedAt")) or end
-            body = trace(c, tool_calls(getattr(self.runs, "logs", None), str(c.get("sessionId") or ""), start, end),
-                         str(getattr(self.runs, "machine", "") or ""))
+            body = kept(self.runs.store, str(c.get("id"))) or self._body(c)
             if body is not None:
                 try:
                     self.send(self.url, self.headers, body)
                 except OSError as e:
                     self.fails += 1
                     wait = BACKOFF[min(self.fails, len(BACKOFF)) - 1]
-                    self.next_at = now + wait
+                    self.export_at = now + wait
                     return self._say(f"OpenTelemetry export waits: {self.url} did not take a run ({redact(str(e), 120)}); "
                                      f"kept, next try in {wait} s or more")
                 sent += 1
@@ -303,6 +413,53 @@ class Exporter:
             self.fails = 0
             return self._say(f"OpenTelemetry export works again: {sent} run(s) sent to {self.url}")
         return []
+
+
+def keep_all(store, logs: Path | None, machine: str, days: int, now: datetime | None = None) -> dict:
+    """Stores the trace of every ended run of the last `days` days that has none yet, in one go (the bridge's own scan
+    does the same 20 at a time)."""
+    now = now or datetime.now(timezone.utc)
+    have = set(store.stamps(KEEP)) if hasattr(store, "stamps") else set()
+    made = had = raw = zipped = 0
+    for c in store.find("commands", order="endedAt", desc=True):
+        end = _when(c.get("endedAt"))
+        if end is None or (now - end).total_seconds() > days * 86400 or not c.get("startedAt"):
+            continue
+        if c.get("action") not in RUN_ACTIONS or c.get("status") not in ("done", "failed", "stopped", "lost"):
+            continue
+        if c.get("machine") and machine and c.get("machine") != machine:
+            continue
+        if str(c.get("id")) in have:
+            had += 1
+            continue
+        body = build(c, logs, machine)
+        if body is None:
+            continue
+        doc = keep_doc(c, body)
+        store.put_many({f"{KEEP}/{c['id']}": doc}, log=False)
+        made += 1
+        raw += doc["bytes"]
+        zipped += len(doc["z"])
+    return {"kept_now": made, "kept_before": had, "raw_bytes": raw, "stored_bytes": zipped}
+
+
+def send_kept(store, url: str, headers: dict, days: int, send=post, now: datetime | None = None) -> dict:
+    """Sends the kept traces of the last `days` days to the collector: for an operator added after the runs ended."""
+    now = now or datetime.now(timezone.utc)
+    sent = bad = 0
+    for d in store.find(KEEP, order="endedAt", desc=False):
+        end = _when(d.get("endedAt"))
+        body = unpack(d)
+        if end is None or (now - end).total_seconds() > days * 86400 or body is None:
+            continue
+        try:
+            send(url, headers, body)
+            sent += 1
+        except OSError:
+            bad += 1
+            if bad >= 3 and not sent:
+                break
+    return {"sent": sent, "not_taken": bad}
 
 
 def backfill(store, logs: Path | None, days: int, now: datetime | None = None) -> dict:
@@ -362,8 +519,14 @@ if __name__ == "__main__":  # python -m agent_bridge.otel backfill 30
     from .config import Config
     from .store import open_store
 
-    if len(sys.argv) >= 2 and sys.argv[1] == "backfill":
-        cfg = Config.load()
-        print(json.dumps(backfill(open_store(cfg), cfg.logs, int(sys.argv[2]) if len(sys.argv) > 2 else 30)))
+    what, n = (sys.argv[1] if len(sys.argv) >= 2 else ""), (int(sys.argv[2]) if len(sys.argv) > 2 else 30)
+    cfg = Config.load()
+    if what == "backfill":
+        print(json.dumps(backfill(open_store(cfg), cfg.logs, n)))
+    elif what == "keep":  # every run's trace of the last n days into otelTraces, once
+        print(json.dumps(keep_all(open_store(cfg), cfg.logs, cfg.machine, n)))
+    elif what == "send":  # the kept traces of the last n days to OTEL_EXPORTER_OTLP_ENDPOINT
+        url, heads = settings()
+        print(json.dumps(send_kept(open_store(cfg), url, heads, n) if url else {"error": "OTEL_EXPORTER_OTLP_ENDPOINT is not set"}))
     else:
-        print("usage: python -m agent_bridge.otel backfill <days>")
+        print("usage: python -m agent_bridge.otel backfill|keep|send <days>")

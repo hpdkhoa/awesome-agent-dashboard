@@ -3,7 +3,7 @@ import { PersonalTag } from "./ViewSwitch";
 import { PlanReading } from "./PlanReading";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { hit } from "./keyMap";
-import { closeOnLeave, focusInto } from "./keyNav";
+import { OPEN_EVENT, closeOnLeave, focusInto } from "./keyNav";
 import { planLink } from "./planName";
 import { CopyPlanLink, RenamePlan } from "./RenamePlan";
 import { useKept } from "./kept";
@@ -14,6 +14,7 @@ import { HarnessSection } from "./HarnessView";
 import { LedgerSection } from "./LedgerView";
 import { refusalNow } from "./ledger";
 import { GeneratedSection } from "./GeneratedView";
+import { RULES_EVENT } from "./planNext";
 import { PHASES, phaseName, phaseOf, phaseOrder, phaseStarts } from "./phases";
 import { MoreMenu } from "./MoreMenu";
 import { PartsView } from "./PlanParts";
@@ -419,8 +420,17 @@ export function PlanView({ plan, items, session, runs = [], runsRead = true, ite
       const k = hit(e, "work") ? "work" : hit(e, "details") ? "details" : null;
       if (k) (e.preventDefault(), setTab(k));
     };
+    // "See the failing rule" (PlanParts.tsx MoveOn): the Details tab, with the rule check open and in view
+    const rules = () => {
+      setTab("details");
+      setTimeout(() => { // the Details tab is drawn
+        document.querySelector("[data-plan-page] [data-sec='plan.board']")?.dispatchEvent(new Event(OPEN_EVENT));
+        requestAnimationFrame(() => document.querySelector("[data-plan-page] .rules-box")?.scrollIntoView({ block: "center" }));
+      }, 50);
+    };
     window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    window.addEventListener(RULES_EVENT, rules);
+    return () => { window.removeEventListener("keydown", key); window.removeEventListener(RULES_EVENT, rules); };
   }, []);
   if (plan.kind === "parts") return (
     <article data-plan-page="c">

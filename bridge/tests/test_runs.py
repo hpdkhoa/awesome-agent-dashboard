@@ -734,6 +734,40 @@ def test_a_restart_keeps_following_a_live_run(tmp_path, monkeypatch):
     assert c["status"] == "done"
 
 
+def test_a_restart_copies_the_rest_of_a_live_first_row(tmp_path, monkeypatch):
+    # the 36 cut outputs (the owner, 2026-12-23: "fix and push it"): the first row of a live process has no liveIn;
+    # the new bridge followed its process with no copier, so its .out stopped at the restart. Now the copier starts
+    # again just past the last copied line, and the row ends from its own result line.
+    import subprocess
+    from datetime import datetime, timezone
+
+    import agent_bridge.runs as R
+
+    store, runs, work = setup(tmp_path, monkeypatch)
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1.5)"])
+    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    cmd(store, "c7", action="message", status="running", sessionId="s7", pid=p.pid, startedAt=started)
+    init, mid = json.dumps({"type": "system", "subtype": "init"}), json.dumps({"type": "assistant", "n": 1})
+    res = json.dumps({"type": "result", "result": "the whole answer", "total_cost_usd": 0.2})
+    note = json.dumps({"type": "system", "subtype": "task_notification", "summary": "a job ended"})
+    (out / "c7.stream").write_bytes(f"{init}\n\n{mid}\n".encode())  # a blank line the copier skips: sizes differ
+    (out / "c7.out").write_bytes(f"{init}\n".encode())  # what the old bridge had copied when it stopped
+    monkeypatch.setattr(R, "live_claude", lambda pid, st, slack=120.0: __import__("psutil").Process(pid) if pid == p.pid else None)
+    log = runs.forget_lost()
+    assert any("live process still running" in x for x in log) and store.get("commands/c7")["status"] == "running"
+    with open(out / "c7.stream", "ab") as f:  # the turn goes on after the restart
+        f.write(f"{note}\n{res}\n".encode())
+    c = wait_done(runs, "c7", store)
+    assert c["status"] == "done" and c["exitCode"] == 0
+    # nothing twice, nothing missing; a job's notice in the middle of the turn stays in this row (replay of the real
+    # cut runs: it opened a row of its own and took the rest of the answer with it)
+    assert (out / "c7.out").read_bytes() == f"{init}\n{mid}\n{note}\n{res}\n".encode()
+    assert sorted(x.name for x in out.glob("*.out")) == ["c7.out"]
+    p.wait()
+
+
 def test_a_restart_finishes_a_run_whose_result_is_only_in_its_stream(tmp_path):
     # fix E: the turn ended between the old bridge's stop and the new one's start: the result line is in the stream,
     # the .out holds only what the copier had written. The row finishes from the stream, never lost.

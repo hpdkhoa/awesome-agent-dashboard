@@ -38,6 +38,30 @@ def user_line(text: str) -> bytes:
     return (json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n").encode("utf-8")
 
 
+def _copied_to(data: bytes, have: bytes, start: int) -> int:
+    """The stream position just past the last line a row's .out holds; -1 when that line is not in the stream."""
+    pos = start + len(have)
+    if pos > len(data) or (pos and data[pos - 1:pos] != b"\n"):  # the sizes do not line up: find the last copied line
+        last = have.rstrip(b"\r\n").rsplit(b"\n", 1)[-1].strip()
+        at = data.find(last, start) if last else -1
+        if at < 0:
+            return -1
+        end = data.find(b"\n", at)
+        pos = len(data) if end < 0 else end + 1
+    return pos
+
+
+def copied_to(stream: Path, out: Path, start: int = 0) -> int:
+    """Where a copier that follows a row again starts reading its stream: just past the last line the row's .out
+    holds. When that place cannot be found, the old sum (start + the .out's size)."""
+    try:
+        have = out.read_bytes() if out.is_file() else b""
+        pos = _copied_to(stream.read_bytes(), have, start)
+    except OSError:
+        return start
+    return pos if pos >= 0 else start + len(have)
+
+
 def rest_of_turn(stream: Path, out: Path, start: int = 0) -> bool:
     """Fix E (the owner, 2026-12-22: "do fix E and push it"): after a bridge restart, appends to a row's .out the
     lines of its turn the copier thread had not copied yet, up to its result line. True when the result line is
@@ -50,14 +74,9 @@ def rest_of_turn(stream: Path, out: Path, start: int = 0) -> bool:
         have = out.read_bytes() if out.is_file() else b""
     except OSError:
         return False
-    pos = start + len(have)
-    if pos > len(data) or (pos and data[pos - 1:pos] != b"\n"):  # the sizes do not line up: find the last copied line
-        last = have.rstrip(b"\r\n").rsplit(b"\n", 1)[-1].strip()
-        at = data.find(last, start) if last else -1
-        if at < 0:
-            return False
-        end = data.find(b"\n", at)
-        pos = len(data) if end < 0 else end + 1
+    pos = _copied_to(data, have, start)
+    if pos < 0:
+        return False
     lines = []
     for line in data[pos:].split(b"\n"):
         if not line.strip():
@@ -83,11 +102,13 @@ class Live:
     """One claude process that takes messages on stdin; its stream is copied line by line to the rows' .out files."""
 
     def __init__(self, proc, sid: str, stream: Path, out_dir: Path, first: str, setting: tuple, pos: int = 0,
-                 can_feed: bool = True):
+                 can_feed: bool = True, begun: bool = False):
         self.proc, self.sid, self.stream, self.out_dir = proc, sid, stream, out_dir
         self.setting = setting  # (model, effort, mode, kind, step): a message with another setting is never fed
         self.cur: str | None = first  # the row whose turn is going
-        self.begun = False  # cur's turn wrote its first line (init): a notice after it is queued behind the turn
+        # cur's turn wrote its first line (init): a notice after it is queued behind the turn. True from the start for a
+        # row followed again in the middle of its turn (its .out holds lines already)
+        self.begun = begun
         self.held: str | None = None  # a row whose message waits behind a notice turn the process ran first
         self.last = first  # the row that got the last line
         self.ended: dict[str, int] = {}  # row -> 0 or 1, once its result line passed

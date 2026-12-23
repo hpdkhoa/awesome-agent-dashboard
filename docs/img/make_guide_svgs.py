@@ -102,4 +102,25 @@ for i, (t, d) in enumerate(dock):
     b += box(30 + i * 240, 245, 220, 85, ORANGE, t, [d])
 b += note(30, 370, "Also: walkers = sessions with no plan · Galaxy theme = the same data as space · H hides the HUD · ≡ holds time and weather", ARROW, 13)
 svg("guide-office.svg", 1000, 395, "Office: see and drive all work in one picture", b)
+# 5. Keyboard: Ctrl + Space, then go anywhere
+b = []
+b += note(30, 72, "Go to any place: four moves", TXT, 16)
+b += box(30, 85, 220, 120, YELLOW, "Ctrl + Space", ["the box opens:", "tabs and actions", "type to sort them"], 1)
+b += box(275, 85, 220, 120, GREEN, "Enter or Tab", ["opens the marked row", "Up, Down move the mark", "Esc closes"], 2)
+b += box(520, 85, 220, 120, CYAN, "Item popup", ["the tab's own list:", "pick a plan, a run,", "an inbox item"], 3)
+b += box(765, 85, 205, 120, ORANGE, "Hold Tab", ["sections fold, numbered", "1 to 9 opens one", "Tab moves inside it"], 4)
+b += arrow(250, 145, 273, 145) + arrow(495, 145, 518, 145) + arrow(740, 145, 763, 145)
+b += note(30, 250, "Or type a code in the same box (Enter runs it)", TXT, 16)
+codes = [("/r prompt", "start a session"), ("/p prompt", "start a plan"), ("/a 2", "answer a question"),
+         ("/s message", "message a session"), ("/o name", "open a project, plan, session")]
+for i, (t, d) in enumerate(codes):
+    b += box(30 + i * 190, 265, 180, 80, PURPLE, t, [d])
+b += note(30, 378, "/h history · /u plan limits · /rp report · /v switch view · /? help · !! the last command again · @word picks the target", ARROW, 13)
+b += note(30, 420, "More keys", TXT, 16)
+more = [("Ctrl + Backspace", "the item popup again"), ("Ctrl + Up / Down", "one screen up or down"),
+        ("Ctrl + Shift + Space", "Personal / Agent governor"), ("?", "every key; change them in Settings")]
+for i, (t, d) in enumerate(more):
+    b += box(30 + i * 240, 435, 220, 80, RED if i == 3 else CYAN, t, [d])
+b += note(30, 548, "Window under 900 px or a phone: the ☰ button opens the same box", ARROW, 13)
+svg("guide-keys.svg", 1000, 570, "Keyboard: Ctrl + Space, then go anywhere", b)
 print("ok")

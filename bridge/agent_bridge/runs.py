@@ -59,7 +59,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
-from .liveturn import LIVE_FLAGS, Live, LiveRow, rest_of_turn
+from .liveturn import LIVE_FLAGS, Live, LiveRow, copied_to, rest_of_turn
 
 # B (the owner's picks, 2026-12-02: "Fork only when cache is warm", "Used < 50%", capacity "Both": "a for claude and b
 # for local tasks"): the window gate for a Claude fork; local runs keep their resources gate (_resources_wait)
@@ -637,11 +637,15 @@ class Runs:
             if live is None and c.get("liveIn") and c.get("pid"):  # A: a fed or own-turn row: its process began earlier
                 first = self.store.get(f"commands/{c['liveIn']}") or {}
                 live = live_claude(c.get("pid"), first.get("startedAt", ""))
-            if live is not None and c.get("liveIn") and c.get("sessionId"):
-                # A: follow the stream again from where this row's .out ends; stdin is gone, so no message is fed
-                stream = self.out_dir / f"{c['liveIn']}.stream"
-                pos = int(c.get("streamFrom") or 0) + (out.stat().st_size if out.is_file() else 0)
-                lv = Live(_Adopted(live), c["sessionId"], stream, self.out_dir, c["id"], (), pos, can_feed=False)
+            stream = self.out_dir / f"{c.get('liveIn') or c['id']}.stream"
+            if live is not None and c.get("sessionId") and (c.get("liveIn") or stream.is_file()):
+                # A: follow the stream again from where this row's .out ends; stdin is gone, so no message is fed.
+                # The process's first row too (the owner, 2026-12-23, on the 36 cut outputs: "fix and push it"): it
+                # has no liveIn, its stream is its own <id>.stream; it was followed without a copier, so its .out
+                # stopped at the restart and the page showed its output cut (36 runs since 2026-12-02)
+                pos = copied_to(stream, out, int(c.get("streamFrom") or 0))
+                lv = Live(_Adopted(live), c["sessionId"], stream, self.out_dir, c["id"], (), pos, can_feed=False,
+                          begun=out.is_file() and out.stat().st_size > 0)
                 lv.cwd = c.get("cwd") or c.get("folder") or ""
                 self.live[c["sessionId"]] = lv
                 self.procs[c["id"]] = LiveRow(lv, c["id"])
