@@ -1,11 +1,13 @@
 // The work of an approval card: what the run asks to do, field by field instead of raw JSON. Every field of the call is
 // drawn, known or not, and the exact text stays one click away, so nothing is allowed unseen.
-import { type ReactNode } from "react";
+import { useRef, type ReactNode, type SyntheticEvent } from "react";
 import { callTitle, fieldName, readCall } from "./readCall";
 import { Clamp } from "./Clamp";
 import { colourCode } from "./codeColour";
 import type { InboxItem } from "./data";
 import { openFile } from "./FileView";
+import { PHONE_QUERY } from "./phone";
+import { handHeight } from "./phoneBox";
 import { diffLines } from "./planDiff";
 import { Section } from "./Section";
 import "./approvalCall.css";
@@ -66,5 +68,30 @@ export function ApprovalWork({ item }: { item: InboxItem }) {
         </>
       ) : exact}
     </Section>
+  );
+}
+
+/** The answer: the note with Allow and Deny in one panel. It sits on the screen's bottom, where a resize corner has no
+ *  room to go down, so its top edge drags the note taller; a double click fits the note to its text again. */
+export function ApproveBar({ children }: { children: ReactNode }) {
+  const from = useRef<{ y: number; h: number } | null>(null);
+  const note = (e: SyntheticEvent) => e.currentTarget.parentElement!.querySelector("textarea")!;
+  const end = () => { from.current = null; };
+  return (
+    <div className="approve-bar">
+      <div className="approve-grip" aria-hidden="true" title="Drag to resize the note, double-click to fit its text"
+        onMouseDown={(e) => e.preventDefault() /* the note keeps the cursor */}
+        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); from.current = { y: e.clientY, h: note(e).offsetHeight }; }}
+        onPointerMove={(e) => {
+          if (!from.current) return;
+          const t = note(e);
+          t.dataset.tall = "";
+          if (matchMedia(PHONE_QUERY).matches) t.dataset.fit = "hand"; // phoneBox.ts leaves a dragged box alone
+          t.style.height = handHeight(from.current.h, from.current.y - e.clientY, 0, Math.min(innerHeight, t.closest(".main")?.clientHeight ?? innerHeight)) + "px";
+        }}
+        onPointerUp={end} onPointerCancel={end}
+        onDoubleClick={(e) => { const t = note(e); t.style.height = ""; delete t.dataset.tall; delete t.dataset.fit; }} />
+      {children}
+    </div>
   );
 }

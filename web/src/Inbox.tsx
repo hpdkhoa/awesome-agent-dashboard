@@ -1,6 +1,6 @@
 import { BoxTag } from "./boxLook";
 import { announce } from "./announce";
-import { ApprovalWork } from "./ApprovalCall";
+import { ApprovalWork, ApproveBar } from "./ApprovalCall";
 import { useState, type ReactNode } from "react";
 import { useKept } from "./kept";
 import { PcText } from "./FileView";
@@ -691,9 +691,9 @@ function PhoneBatch({ batch }: { batch: InboxItem[] }) {
   );
 }
 
-/** Where an open item is answered: an approval has one slim bar that stays in view (approvalCall.css), the rest a section. */
+/** Where an open item is answered: an approval has its own panel that stays in view, the rest a section. */
 function AnswerBox({ kind, children }: { kind: InboxItem["kind"]; children: ReactNode }) {
-  return kind === "approval" ? <div className="approve-bar">{children}</div>
+  return kind === "approval" ? <ApproveBar>{children}</ApproveBar>
     : <Section id="inbox.answer" title={kind === "result" ? "Review note (optional)" : "Your answer"}>{children}</Section>;
 }
 
@@ -872,7 +872,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
                 <button className="primary" disabled={busy} onClick={() => send("Allow")}>
                   Allow
                 </button>
-                <button disabled={busy} onClick={() => send("Deny")}>
+                <button className="danger" disabled={busy} onClick={() => send("Deny")}>
                   Deny
                 </button>
               </>
