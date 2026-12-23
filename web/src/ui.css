@@ -584,6 +584,8 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 /* D1 "One + Start button": the Start popup and the Ctrl+K actions under the tabs */
 .start-dialog { padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: inherit; width: min(36rem, 92vw); max-height: 88vh; }
 .start-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+/* the owner, 2026-12-23, C: a tick box in the Start popup is at least 24 px (it was 13 px, under the 24 px tap floor) */
+.start-dialog input[type="checkbox"] { width: max(24px, 1.1em); height: max(24px, 1.1em); vertical-align: middle; }
 .start-dialog-body { padding: 1rem 1.25rem; }
 .start-dialog-head { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-bottom: 0.75rem; }
 .start-dialog-head h2 { margin: 0; font-size: 1.25rem; flex: 1 1 auto; }

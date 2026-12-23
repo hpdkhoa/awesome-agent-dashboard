@@ -3,7 +3,8 @@ import { PersonalTag } from "./ViewSwitch";
 import { PlanReading } from "./PlanReading";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { hit } from "./keyMap";
-import { OPEN_EVENT, closeOnLeave, focusInto } from "./keyNav";
+import { OPEN_EVENT, closeOnLeave } from "./keyNav";
+import { Popup } from "./Popup";
 import { planLink } from "./planName";
 import { CopyPlanLink, RenamePlan } from "./RenamePlan";
 import { useKept } from "./kept";
@@ -262,15 +263,7 @@ function PhaseChip({ plan, runs, versions }: { plan: Plan; runs: Run[]; versions
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    focusInto(pop.current);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && (e.preventDefault(), setOpen(false), chip.current?.focus({ preventScroll: true }));
-    const out = (e: MouseEvent) => !(e.target as Element | null)?.closest?.("[data-phase-chip]") && setOpen(false);
-    window.addEventListener("keydown", esc);
-    window.addEventListener("mousedown", out);
-    return () => (window.removeEventListener("keydown", esc), window.removeEventListener("mousedown", out));
-  }, [open]);
+  const wrap = useRef<HTMLSpanElement>(null);
   // the owner, 2026-12-16: "the change phase panel in plan view need to shift to the left, so it won't open overlap in the
   // right and need side scroll to see it": the popup stays inside the middle column (main.main); when its right edge passes
   // the column it shifts left, and it never grows wider than the column. Phones (900 px and under) keep the fixed sheet.
@@ -295,9 +288,9 @@ function PhaseChip({ plan, runs, versions }: { plan: Plan; runs: Run[]; versions
   return (
     // keyboard only (the owner, 2026-12-15): the popup takes the focus when it opens; Escape gives it back to the chip; focus
     // that leaves the chip and its popup closes it
-    <span className="phase-chip" data-phase-chip onBlur={open ? closeOnLeave(() => setOpen(false)) : undefined}>
+    <span ref={wrap} className="phase-chip" data-phase-chip onBlur={open ? closeOnLeave(() => setOpen(false)) : undefined}>
       <button ref={chip} className="chip" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>{phaseName(phaseOf(plan))} ▾</button>
-      {open && <div ref={pop} className="phase-pop" role="dialog" aria-label="Status and phase" tabIndex={-1}><StatusBar plan={plan} runs={runs} versions={versions} /></div>}
+      {open && <Popup boxRef={pop} className="phase-pop" label="Status and phase" escape="page" outside="press" within={wrap} returnTo={chip} onClose={() => setOpen(false)}><StatusBar plan={plan} runs={runs} versions={versions} /></Popup>}
     </span>
   );
 }

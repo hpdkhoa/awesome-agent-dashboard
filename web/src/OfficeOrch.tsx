@@ -6,6 +6,7 @@
 // left, each with its own button), the Start sheet (a house fills in its folder and project) and the floor's run strip
 // (Run the next step, Run all, Rerun failed, Stop, a live line). Each button sends the same order as the Plan page.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Popup } from "./Popup";
 import { runAllSteps, runSelected, runStep, startRun, stopChain, stopRun, useHarness, usePlanChain, usePlanPicks, usePlanRuns, usePlanSteps,
   usePlanVersions, useRunPrefs, useVersionSteps, type InboxItem, type Plan, type PlanStep, type Run } from "./data";
 import { PlanSetupHints, RunTargetPicker, folderShort, useRunTarget } from "./runTarget";
@@ -100,7 +101,7 @@ export function NowPanel({ names, show, live, free, held, failed, plans, steps, 
     );
   };
   return (
-    <div className="oo-panel oo-now" role="dialog" aria-label="Now">
+    <Popup className="oo-panel oo-now" label="Now" onClose={onClose}>
       <h3>Now · {live.length + free.length} live · {held.length} held · {waits} wait · {failed.length} failed 24 h <button className="oo-b oo-st" onClick={onClose}>Hide</button></h3>
       <div className="oo-scroll">
         {(show === "live" || show === "all") && live.map((r) => runRow(r, false))}
@@ -117,7 +118,7 @@ export function NowPanel({ names, show, live, free, held, failed, plans, steps, 
         {show === "held" && !held.length && <p className="oo-none">No run is paused or waiting.</p>}
         {show === "failed" && !failed.length && <p className="oo-none">No run failed in the last 24 hours.</p>}
       </div>
-    </div>
+    </Popup>
   );
 }
 
@@ -177,7 +178,7 @@ export function StartSheet({ plan, tower, onClose }: { plan: boolean; tower?: To
     setBusy(false);
   };
   return (
-    <div className="oo-panel oo-start" role="dialog" aria-label={`Start a ${plan ? "plan" : "session"}`}>
+    <Popup className="oo-panel oo-start" label={`Start a ${plan ? "plan" : "session"}`} focus={false} onClose={onClose}>
       <h3>Start a {plan ? "plan" : "session"}{tower ? ` in ${tower.name}` : ""} <button className="oo-b oo-st" onClick={onClose}>Hide</button></h3>
       <div className="oo-field"><label>Runs on</label><span className="oo-pill">{[t.box, t.provider === "claude" ? "Claude" : t.provider, t.model, t.effort].filter(Boolean).join(" · ") || "no bridge online"}</span>
         <button className="oo-b oo-st oo-small" aria-expanded={change} onClick={() => setChange(!change)}>{change ? "Done" : "Change"}</button></div>
@@ -193,7 +194,7 @@ export function StartSheet({ plan, tower, onClose }: { plan: boolean; tower?: To
         onKeyDown={onSendKey(go, busy)} onChange={(e) => { setText(e.target.value); setError(""); }} />
       {error && <p className="oo-bad">{error}</p>}
       <div className="oo-field oo-end"><em>{plan ? "A new floor goes up in Explore" : "A new worker walks in"}</em><button className="oo-b oo-go" disabled={busy} onClick={go}>{busy ? "Starting" : "Start ⏎"}</button></div>
-    </div>
+    </Popup>
   );
 }
 

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { closeOnLeave, focusInto } from "./keyNav";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Popup } from "./Popup";
 
 // The slim top bar: what is needed all the time stays on the bar; everything else is in this one "⋯" menu.
 // lines: facts to read (active, spend, sync, bridges). items: things to press. alert: a dot on the button when a line
@@ -10,19 +10,11 @@ export function TopMenu({ lines, items, alert = false }: { lines: ReactNode[]; i
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    focusInto(menu.current);
-    const close = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [open]);
+  // focus on open, Escape, a press outside and the way back to the button: Popup.tsx, as every popup of the page
   function keys(e: KeyboardEvent<HTMLElement>) {
     const all = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)")];
     const i = all.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); btn.current?.focus({ preventScroll: true }); }
-    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       all[Math.max(0, Math.min(all.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]?.focus();
     }
@@ -34,16 +26,16 @@ export function TopMenu({ lines, items, alert = false }: { lines: ReactNode[]; i
         ⋯{alert && <span className="top-alert" aria-hidden="true" />}
       </button>
       {open && (
-        <div ref={menu} className="top-more-menu" onKeyDown={keys} onBlur={closeOnLeave(() => setOpen(false))}>
+        <Popup role="menu" className="top-more-menu" label="More" leave outside="press" within={box} returnTo={btn} onClose={() => setOpen(false)} onKeyDown={keys}>
           <div className="top-more-lines">{lines.map((l, i) => <div key={i}>{l}</div>)}</div>
-          <div role="menu" aria-label="More">
+          <div>
             {items.map((x) => (
               <button key={x.id} role="menuitem" data-top-item={x.id} title={x.title} disabled={x.disabled} onClick={() => { setOpen(false); x.run(); }}>
                 <span>{x.label}</span>{x.keys && <kbd>{x.keys}</kbd>}
               </button>
             ))}
           </div>
-        </div>
+        </Popup>
       )}
     </div>
   );

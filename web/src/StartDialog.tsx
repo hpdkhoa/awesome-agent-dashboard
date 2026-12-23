@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { ModalPopup } from "./Popup";
 import { StartForm } from "./Runs";
 
 // D1 (the owner, 2026-12-14, s10: "One + Start button"): one Start form for the whole page. The header's "+ Start"
@@ -9,18 +9,10 @@ export type StartKind = "session" | "plan";
 // personal: opened from Personal (s5): the start is marked personal (the owner's pick: work "Started from Personal" is personal)
 // project: opened by Start here on the Projects page: the form starts on that project
 export function StartDialog({ kind, onKind, onClose, personal = false, project = "" }: { kind: StartKind | null; onKind: (k: StartKind) => void; onClose: () => void; personal?: boolean; project?: string }) {
-  const box = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = box.current;
-    if (!d) return;
-    if (kind && !d.open) d.showModal();
-    else if (!kind && d.open) d.close();
-  }, [kind]);
   return (
     // a native modal dialog: focus stays inside, Escape closes it, focus goes back to the button that opened it; a press on
     // the dim backdrop (the dialog itself, outside its padded body) closes it too
-    <dialog ref={box} className="start-dialog" aria-labelledby="start-dialog-title" onClose={onClose}
-      onMouseDown={(e) => e.target === box.current && onClose()}>
+    <ModalPopup open={!!kind} className="start-dialog" labelledBy="start-dialog-title" onClose={onClose}>
       {kind && (
         <div className="start-dialog-body">
           <div className="start-dialog-head">
@@ -37,6 +29,6 @@ export function StartDialog({ kind, onKind, onClose, personal = false, project =
           <StartForm key={kind + project} plan={kind === "plan"} personal={personal} project={project} />
         </div>
       )}
-    </dialog>
+    </ModalPopup>
   );
 }
