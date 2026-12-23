@@ -61,6 +61,7 @@ import { NoProjectChip, ProjectsSide, ProjectsView, useProjectsData } from "./Pr
 import { BigJobList } from "./BigJobs";
 import { FREE_SECTION, isFree, useBigJobs, useProjectStats } from "./projectData";
 import { InboxList, InboxView, cancelPending, isWaiting, shownItem } from "./Inbox";
+import { WaitingCards } from "./WaitingCards";
 import { usePhone } from "./phone";
 import { useEntries, useFx, useGold } from "./moneyData";
 import { EntryForm, MoneyView } from "./Money";
@@ -460,6 +461,11 @@ export function Dashboard() {
 
   if (!sessions || !usage || !workTypes || !inbox) return <main className="card">Loading</main>;
   const health = summary(bridges.list ?? [], bridges.states); // which bridges are down or run old code
+  const inboxCard = (i: InboxItem) => (
+    <InboxView key={i.id} item={i} session={sessions.find((s) => s.id === i.sessionId)}
+      plan={(plans ?? []).find((p) => p.id === i.planId)} onOpenPlan={(id) => (setPickedPlan(id), setTab("plans"))}
+      items={inbox} phone={phone} onBack={phone ? () => (setPhoneOpen(false), window.scrollTo(0, 0)) : undefined} />
+  );
 
   return (
     <div className={(phone && tab === "inbox" ? (phoneOpen && item ? "app phone-item" : "app phone-list") : "app") + splitClass(split.mode)}
@@ -689,9 +695,9 @@ export function Dashboard() {
           )
         ) : tab === "inbox" ? (
           item ? (
-            <InboxView key={item.id} item={item} session={sessions.find((s) => s.id === item.sessionId)}
-              plan={(plans ?? []).find((p) => p.id === item.planId)} onOpenPlan={(id) => (setPickedPlan(id), setTab("plans"))}
-              items={inbox} phone={phone} onBack={phone ? () => (setPhoneOpen(false), window.scrollTo(0, 0)) : undefined} />
+            keyNav ? (
+              <WaitingCards items={items} shown={item} asked={pickedItem} onPick={pickItem}>{inboxCard(item)}</WaitingCards>
+            ) : inboxCard(item)
           ) : (
             <p className="muted">The inbox is empty.</p>
           )
