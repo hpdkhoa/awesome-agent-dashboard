@@ -81,6 +81,7 @@ textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset:
 .clamp { overflow: hidden; position: relative; }
 .clamp:not(.open)::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1.8em;
   background: linear-gradient(transparent, var(--card)); pointer-events: none; }
+.clamp:only-child::after { display: none; } /* no Show more under it: the text is whole, so its last line does not fade */
 .sec .sec .clamp:not(.open)::after { background: linear-gradient(transparent, var(--bg)); }
 .sec-body > .step-row { border-top: none; padding-top: 0; }
 .step-tools { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; padding: 0.375rem 0.5rem 0 0; }
@@ -375,7 +376,7 @@ span[data-state], b[data-state], p[data-state], .board-feat[data-state] .board-k
 .qfile { padding: 0 0.5rem; border-radius: 6px; background: color-mix(in srgb, #4f8fd6 45%, var(--card)); color: var(--fg); }
 .quote-text .ck-k { color: #ff7b72; } .quote-text .ck-s { color: #a5d6ff; } .quote-text .ck-f { color: #d2a8ff; }
 .quote-text .ck-c { color: #8b949e; font-style: italic; }
-.quote-text { margin: 0.25rem 0 0.5rem; padding: 0.5rem; max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 0.88rem; line-height: 1.4; background: #111; border: 1px solid #333; border-left: 4px solid #6fa83a; border-radius: 6px; }
+.quote-text { margin: 0.25rem 0 0.5rem; padding: 0.5rem; max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 0.88rem; line-height: 1.4; background: #111; color: #e6e6e6; border: 1px solid #333; border-left: 4px solid #6fa83a; border-radius: 6px; }
 
 /* Office tab (OfficeView.tsx): the room is a canvas drawn by code; its own fixed colours, the same in light and dark */
 .office select { width: auto; max-width: 100%; }

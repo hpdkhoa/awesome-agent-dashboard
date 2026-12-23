@@ -1,0 +1,18 @@
+/* The fields of an approval's call (ApprovalCall.tsx) */
+.call { margin: 0; display: grid; gap: 0.625rem; }
+.call dt { font-size: 0.75rem; color: var(--muted); }
+.call dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.call .call { padding-left: 0.75rem; border-left: 2px solid var(--line); }
+.call ol { margin: 0; padding-left: 1.5rem; }
+.call .call-text { white-space: pre-wrap; margin: 0; }
+.call .quote-text { max-height: none; margin: 0; }
+.call-short { display: flex; gap: 0.75rem; align-items: baseline; }
+.call-short dt { white-space: nowrap; }
+.call ~ details { margin-top: 0.625rem; }
+[data-sec="inbox.approval.call"] summary { cursor: pointer; color: var(--muted); }
+/* Allow and Deny stay in reach at the bottom of the card however long the call is; the note sits beside them */
+[data-kind="approval"] > [data-temp-box] { margin-bottom: 0.625rem; }
+[data-kind="approval"] > [data-sec="inbox.answer"] { position: sticky; bottom: -1rem; z-index: 2; box-shadow: 0 -6px 16px rgba(0, 0, 0, 0.14); }
+[data-kind="approval"] > [data-sec="inbox.answer"] > .sec-body { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+[data-kind="approval"] > [data-sec="inbox.answer"] textarea { flex: 1 1 5rem; width: auto; margin: 0; }
+[data-kind="approval"] > [data-sec="inbox.answer"] .actions { margin: 0; }

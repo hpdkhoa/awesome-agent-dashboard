@@ -1,5 +1,6 @@
 import { BoxTag } from "./boxLook";
 import { announce } from "./announce";
+import { ApprovalWork } from "./ApprovalCall";
 import { useState, type ReactNode } from "react";
 import { useKept } from "./kept";
 import { PcText } from "./FileView";
@@ -495,10 +496,6 @@ function SuggestionWork({ item }: { item: InboxItem }) {
   if (!item.text.trim()) return null;
   return <Section id="inbox.suggestion.idea" title="Suggestion"><Md text={item.text} cwd={item.cwd} /></Section>;
 }
-function ApprovalWork({ item }: { item: InboxItem }) {
-  const call = ["```json", item.text, "```"].join("\n");
-  return <Section id="inbox.approval.call" title="The call"><Md text={call} cwd={item.cwd} /></Section>;
-}
 
 // An answer as sent or saved: the pick in bold, then the owner's own text. A one-line text stays in the line; a text of
 // several lines keeps its lines, lists and tables (the owner, 2026-12-16: "it snap the markdown format and give me a
@@ -843,7 +840,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
         <Section id="inbox.answer" title={item.kind === "result" ? "Review note (optional)" : "Your answer"}>
           <textarea
             value={text}
-            rows={3}
+            rows={item.kind === "approval" ? 1 : 3}
             placeholder={item.kind === "result" ? `Optional note (${sendKeyHint()}: Mark reviewed)` : "Optional note"}
             onKeyDown={onSendKey(() => send(text.trim() ? "Reviewed, see note" : ""), busy || item.kind !== "result")}
             onChange={(e) => {

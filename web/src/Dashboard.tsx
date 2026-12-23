@@ -38,7 +38,7 @@ import { TabHold } from "./TabHold";
 import { STACK_AT } from "./layout";
 import { pageAddress } from "./planName";
 import { PresentWork } from "./Present";
-import { SplitChip, SplitOffice, splitClass, togglePresent, toggleSplit, useSplit } from "./Split";
+import { SheetBar, SplitChip, SplitOffice, splitClass, togglePresent, toggleSplit, useSplit } from "./Split";
 
 // A tap on a push opens /?item=<inbox id>, /?run=<command id> or /?plan=<plan id> (bridge/agent_bridge/push.py).
 const opened = new URLSearchParams(window.location.search);
@@ -492,7 +492,7 @@ export function Dashboard() {
         {personal ? (
           <button className={needsYou ? "pill wait" : "pill"} onClick={() => setTab("home")}>{needsYou} need you</button>
         ) : (
-          <button className={waiting ? "pill wait" : "pill"} onClick={() => setTab("inbox")}>
+          <button className={waiting ? "pill wait" : "pill"} onClick={() => { if (tab === "office" && !phone) split.setMode("split"); setTab("inbox"); }}>
             {waiting} waiting for you
           </button>
         )}
@@ -631,6 +631,10 @@ export function Dashboard() {
       <SplitOffice mode={split.mode} onMode={split.setMode} onFull={split.toggleFull}>
         <OfficeTab plans={plans ?? []} onOpenItem={openItem} onOpenSession={openSessionTab} bridges={bridges} nowOnly />
       </SplitOffice>
+      {split.mode === "split" && (
+        <SheetBar title={<>{menuTabs.find((t) => t.id === tab)?.label} {menuTabs.find((t) => t.id === tab)?.badge}</>}
+          onClose={() => { split.setMode("off"); if (!personal) setTab("office"); }} />
+      )}
       <div className="gutter gl" hidden={panes.leftHidden} onPointerDown={drag("left")} title="Drag to resize the left panel" />
 
       <main className="main" ref={mainRef} tabIndex={-1}>
