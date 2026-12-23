@@ -2,9 +2,16 @@
    left column, the body the right; the left panel, the handles and the right panel (bridge health) are not drawn, the
    item popup (fixed, Ctrl + Backspace) still is. The inline grid columns of layout.ts are overridden here. */
 /* D (the owner, 2026-12-17: "D: C + Office wider (62/38)"): Office 62 %, work 38 % */
-.app.split { grid-template-columns: minmax(0, 62fr) minmax(0, 38fr) !important; grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "top top" "office main"; }
+.app.split { grid-template-columns: minmax(0, calc(var(--present-office, 62) * 1%)) 12px minmax(0, 1fr) !important;
+  grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "top top top" "office handle bar" "office handle main"; }
+/* the work side is a sheet: a bar with its name and close, a rounded edge, the handle beside it */
+.sheet-bar { grid-area: bar; display: flex; align-items: center; justify-content: space-between; min-width: 0; padding: 0.375rem 0.75rem; background: var(--card);
+  border: 1px solid var(--line); border-radius: 14px 0 0 0; font-size: 0.8125rem; box-shadow: -4px 0 16px rgba(0, 0, 0, 0.12); }
+.sheet-bar button { min-width: 1.5rem; padding: 0.25rem 0.375rem; font-size: 0.75rem; line-height: 1; border-color: transparent; background: none; color: var(--muted); }
+.app.split:not(.present, .full) > .present-handle { background: none; border: none; }
+.app.split:not(.present, .full) > .main { border-left: 1px solid var(--line); }
 .app.split > .gutter, .app.split > .usage, .app.split > .side:not(.items-pop), .app.split > .top .panel-btn.pr { display: none; }
-.split-office { grid-area: office; min-width: 0; overflow: auto; padding: 1rem 1.25rem; border-right: 3px solid var(--accent); }
+.split-office { grid-area: office; min-width: 0; overflow: auto; padding: 1rem 1.25rem; }
 .app.split > .main { min-width: 0; }
 /* Q1 (the owner, 2026-12-15: "yes"): the field starts at the top of the pane; the number chips above it are not drawn */
 .split-office .of-hud { display: none; }
@@ -12,7 +19,6 @@
    top is hidden too; Office --present-office % (70 to start, PresentHandle), the handle, the work side the rest */
 .app.split.present { grid-template-columns: minmax(0, calc(var(--present-office, 70) * 1%)) 12px minmax(0, 1fr) !important;
   grid-template-rows: minmax(0, 1fr); grid-template-areas: "office handle main"; }
-.app.split.present > .split-office { border-right: none; }
 .app.split.present > .main { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 .present-handle { grid-area: handle; cursor: col-resize; background: var(--card); border-left: 1px solid var(--line);
   border-right: 1px solid var(--line); display: flex; align-items: center; justify-content: center; touch-action: none; }
@@ -28,7 +34,6 @@
 /* Full (the owner, 2026-12-15: "add the office fullscreen"): the Office field alone, the top and the work side hidden */
 .app.split.full { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 1fr); grid-template-areas: "office"; }
 .app.split.full > .top, .app.split.full > .main, .app.split.full > .side:not(.items-pop) { display: none; }
-.app.split.full > .split-office { border-right: none; }
 .split-office { position: relative; }
 .split-leave { position: sticky; top: 0; float: right; z-index: 5; margin: 0 0 0.25rem 0.5rem; }
 /* Phone and narrow windows (900 px and less): one column, Office above the work, the page scrolls as one, no
@@ -45,9 +50,10 @@
   /* the corner buttons sit on their own row, so the Office header keeps its width on a phone */
   .app.split.present .split-leave { float: none; position: static; margin: 0 0.5rem 0.5rem 0; }
   .present-handle:hover::before, .present-handle:focus-visible::before, .present-handle.drag::before { width: 5rem; height: 4px; }
+  .app.split:not(.present) > .present-handle, .sheet-bar { display: none; }
   .app.split > .side:not(.items-pop) { display: block; }
   .app.split > .side[hidden] { display: none; }
-  .split-office { overflow: visible; border-right: none; border-bottom: 3px solid var(--accent); padding: 0.75rem; }
+  .split-office { overflow: visible; border-bottom: 3px solid var(--accent); padding: 0.75rem; }
   .app.split.full { grid-template-areas: "office"; }
   .app.split.full > .side:not(.items-pop) { display: none; }
   .app.split.full > .split-office { border-bottom: none; }

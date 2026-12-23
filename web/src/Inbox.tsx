@@ -1,5 +1,6 @@
 import { BoxTag } from "./boxLook";
 import { announce } from "./announce";
+import { ApprovalWork, ApproveBar } from "./ApprovalCall";
 import { useState, type ReactNode } from "react";
 import { useKept } from "./kept";
 import { PcText } from "./FileView";
@@ -21,12 +22,12 @@ const KIND = { question: "Question", suggestion: "Suggestion", result: "Result t
 // The type tag (the owner, 2026-11-27: "make the tag and different the inbox message type so no work on 1 type replace
 // work on another type"; pick "B: tag + left bar"): one colour per type on the tag, the row's and the card's left bar.
 const TAG = { question: "Question", result: "Review", suggestion: "Suggestion", approval: "Approval" };
-function KindTag({ item }: { item: InboxItem }) {
+export function KindTag({ item }: { item: InboxItem }) {
   return <span className="kind-chip" data-kind={item.kind}>{TAG[item.kind]}</span>;
 }
 // F7: a question's owner topic, shown on the row and the item (why it is the owner's to decide)
 const OWNER_TOPICS = ["scope", "policy", "approval", "spend"];
-function Topic({ item }: { item: InboxItem }) {
+export function Topic({ item }: { item: InboxItem }) {
   if (!item.topic || !OWNER_TOPICS.includes(item.topic)) return null;
   return <span className="topic-chip" data-topic={item.topic} title="Only you decide this: it was routed to your inbox">{item.topic}</span>;
 }
@@ -71,34 +72,34 @@ export function generatedApproval(item: InboxItem, plan?: Plan) {
 }
 
 
+// one row per batch: its first question stands for it
+// the lowest index still stored, so a batch whose first question is gone still has a row
+export const rowHead = (i: InboxItem, items: InboxItem[]) => !inReview(i, items) &&
+  (!i.batchId || !items.some((x) => x.batchId === i.batchId && (x.batchIndex ?? 0) < (i.batchIndex ?? 0)));
+const rowSize = (i: InboxItem, items: InboxItem[]) => (i.batchId ? items.filter((x) => x.batchId === i.batchId) : [i]);
+// a review's row waits while its card waits or one of its questions does (the owner, 2026-11-28)
+export const rowWaits = (i: InboxItem, items: InboxItem[]) =>
+  !cancelPending(i) && // a cancelled review waits for nothing: its open questions close with it
+  (rowSize(i, items).some(isWaiting) || reviewQuestions(i, items).some(isWaiting));
+
 export function InboxList({ items, picked, onPick }: { items: InboxItem[]; picked?: string; onPick: (id: string) => void }) {
-  // one row per batch: its first question stands for it
-  // the lowest index still stored, so a batch whose first question is gone still has a row
-  const head = (i: InboxItem) => !inReview(i, items) &&
-    (!i.batchId || !items.some((x) => x.batchId === i.batchId && (x.batchIndex ?? 0) < (i.batchIndex ?? 0)));
-  // size before the sort: rowWaits (hoisted) calls it, and a const read before its line throws in the browser
-  const size = (i: InboxItem) => (i.batchId ? items.filter((x) => x.batchId === i.batchId) : [i]);
-  // a review's row waits while its card waits or one of its questions does (the owner, 2026-11-28)
-  function rowWaits(i: InboxItem) {
-    if (cancelPending(i)) return false; // a cancelled review waits for nothing: its open questions close with it
-    return size(i).some(isWaiting) || reviewQuestions(i, items).some(isWaiting);
-  }
+  const size = (i: InboxItem) => rowSize(i, items);
   // Row order (the owner, 2026-12-16: "the order should be: 1. Pending/waiting 2. Sending 3. Temp 4. Done"):
   // a batch or review row takes the first group any of its items is in; inside a group the list keeps its order.
   function rowRank(i: InboxItem) {
-    if (rowWaits(i)) return 0;
+    if (rowWaits(i, items)) return 0;
     const all = [...size(i), ...reviewQuestions(i, items)];
     if (all.some((x) => x.status === "held" && !x.withdrawn)) return 0;
     if (all.some((x) => (x.status === "answered" || x.status === "delivering") && !x.withdrawn)) return 1;
     if (all.some(isTemp)) return 2;
     return 3;
   }
-  const sorted = [...items].filter(head).sort((a, b) => rowRank(a) - rowRank(b));
+  const sorted = items.filter((i) => rowHead(i, items)).sort((a, b) => rowRank(a) - rowRank(b));
   return (
     <ul className="list">
       {sorted.map((i) => (
         <li key={i.id} className={i.id === picked ? "row on" : "row"} data-kind={i.kind} onClick={() => onPick(i.id)}>
-          <span className={rowWaits(i) ? "dot wait" : "dot"} />
+          <span className={rowWaits(i, items) ? "dot wait" : "dot"} />
           {isTemp(i) && <span className="tag" data-temp-row>temp</span>}
           <div className="grow">
             <div className="title"><KindTag item={i} /><Topic item={i} />{size(i).length > 1 ? `${size(i).length} questions: ` : ""}{i.title}
@@ -495,10 +496,6 @@ function SuggestionWork({ item }: { item: InboxItem }) {
   if (!item.text.trim()) return null;
   return <Section id="inbox.suggestion.idea" title="Suggestion"><Md text={item.text} cwd={item.cwd} /></Section>;
 }
-function ApprovalWork({ item }: { item: InboxItem }) {
-  const call = ["```json", item.text, "```"].join("\n");
-  return <Section id="inbox.approval.call" title="The call"><Md text={call} cwd={item.cwd} /></Section>;
-}
 
 // An answer as sent or saved: the pick in bold, then the owner's own text. A one-line text stays in the line; a text of
 // several lines keeps its lines, lists and tables (the owner, 2026-12-16: "it snap the markdown format and give me a
@@ -694,6 +691,12 @@ function PhoneBatch({ batch }: { batch: InboxItem[] }) {
   );
 }
 
+/** Where an open item is answered: an approval has its own panel that stays in view, the rest a section. */
+function AnswerBox({ kind, children }: { kind: InboxItem["kind"]; children: ReactNode }) {
+  return kind === "approval" ? <ApproveBar>{children}</ApproveBar>
+    : <Section id="inbox.answer" title={kind === "result" ? "Review note (optional)" : "Your answer"}>{children}</Section>;
+}
+
 export function InboxView({ item, session, plan, onOpenPlan, items = [], phone = false, onBack }: {
   item: InboxItem; session?: Session; plan?: Plan; onOpenPlan?: (id: string) => void; items?: InboxItem[];
   phone?: boolean; onBack?: () => void;
@@ -840,11 +843,12 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
       )}
 
       {item.kind === "question" ? null : open ? (
-        <Section id="inbox.answer" title={item.kind === "result" ? "Review note (optional)" : "Your answer"}>
+        <AnswerBox kind={item.kind}>
           <textarea
             value={text}
-            rows={3}
-            placeholder={item.kind === "result" ? `Optional note (${sendKeyHint()}: Mark reviewed)` : "Optional note"}
+            rows={item.kind === "approval" ? 1 : 3}
+            placeholder={item.kind === "result" ? `Optional note (${sendKeyHint()}: Mark reviewed)` : item.kind === "approval" ? "Note" : "Optional note"}
+            aria-label="Optional note"
             onKeyDown={onSendKey(() => send(text.trim() ? "Reviewed, see note" : ""), busy || item.kind !== "result")}
             onChange={(e) => {
               setText(e.target.value);
@@ -868,7 +872,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
                 <button className="primary" disabled={busy} onClick={() => send("Allow")}>
                   Allow
                 </button>
-                <button disabled={busy} onClick={() => send("Deny")}>
+                <button className="danger" disabled={busy} onClick={() => send("Deny")}>
                   Deny
                 </button>
               </>
@@ -884,7 +888,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
               </button>
             )}
           </div>
-        </Section>
+        </AnswerBox>
       ) : (
         <Section
           id="inbox.answered"

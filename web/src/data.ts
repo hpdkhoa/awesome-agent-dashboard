@@ -70,6 +70,7 @@ export type InboxItem = {
   machine: string;
   cwd: string;
   workType: string;
+  tool?: string; // an approval: the tool the run asks to use
   title: string;
   text: string;
   options: { label: string; detail: string; differs?: string; example?: Example }[]; // differs: what is different

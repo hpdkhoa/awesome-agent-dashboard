@@ -39,7 +39,7 @@ import { STACK_AT } from "./layout";
 import { TopMenu } from "./TopMenu";
 import { pageAddress } from "./planName";
 import { PresentWork } from "./Present";
-import { SplitOffice, splitClass, togglePresent, toggleSplit, useSplit } from "./Split";
+import { SheetBar, SplitOffice, splitClass, togglePresent, toggleSplit, useSplit } from "./Split";
 
 // A tap on a push opens /?item=<inbox id>, /?run=<command id> or /?plan=<plan id> (bridge/agent_bridge/push.py).
 const opened = new URLSearchParams(window.location.search);
@@ -61,6 +61,7 @@ import { NoProjectChip, ProjectsSide, ProjectsView, useProjectsData } from "./Pr
 import { BigJobList } from "./BigJobs";
 import { FREE_SECTION, isFree, useBigJobs, useProjectStats } from "./projectData";
 import { InboxList, InboxView, cancelPending, isWaiting, shownItem } from "./Inbox";
+import { WaitingCards } from "./WaitingCards";
 import { usePhone } from "./phone";
 import { useEntries, useFx, useGold } from "./moneyData";
 import { EntryForm, MoneyView } from "./Money";
@@ -460,6 +461,11 @@ export function Dashboard() {
 
   if (!sessions || !usage || !workTypes || !inbox) return <main className="card">Loading</main>;
   const health = summary(bridges.list ?? [], bridges.states); // which bridges are down or run old code
+  const inboxCard = (i: InboxItem) => (
+    <InboxView key={i.id} item={i} session={sessions.find((s) => s.id === i.sessionId)}
+      plan={(plans ?? []).find((p) => p.id === i.planId)} onOpenPlan={(id) => (setPickedPlan(id), setTab("plans"))}
+      items={inbox} phone={phone} onBack={phone ? () => (setPhoneOpen(false), window.scrollTo(0, 0)) : undefined} />
+  );
 
   return (
     <div className={(phone && tab === "inbox" ? (phoneOpen && item ? "app phone-item" : "app phone-list") : "app") + splitClass(split.mode)}
@@ -477,7 +483,7 @@ export function Dashboard() {
         {personal ? (
           <button className={needsYou ? "pill wait" : "pill"} onClick={() => setTab("home")}>{needsYou} need you</button>
         ) : (
-          <button className={waiting ? "pill wait" : "pill"} onClick={() => setTab("inbox")}>
+          <button className={waiting ? "pill wait" : "pill"} onClick={() => { if (tab === "office" && !phone) split.setMode("split"); setTab("inbox"); }}>
             {waiting} waiting for you
           </button>
         )}
@@ -620,6 +626,10 @@ export function Dashboard() {
       <SplitOffice mode={split.mode} onMode={split.setMode} onFull={split.toggleFull}>
         <OfficeTab plans={plans ?? []} onOpenItem={openItem} onOpenSession={openSessionTab} bridges={bridges} nowOnly />
       </SplitOffice>
+      {split.mode === "split" && (
+        <SheetBar title={<>{menuTabs.find((t) => t.id === tab)?.label} {menuTabs.find((t) => t.id === tab)?.badge}</>}
+          onClose={() => { split.setMode("off"); if (!personal) setTab("office"); }} />
+      )}
       <div className="gutter gl" hidden={panes.leftHidden} onPointerDown={drag("left")} title="Drag to resize the left panel" />
 
       <main className="main" ref={mainRef} tabIndex={-1}>
@@ -685,9 +695,9 @@ export function Dashboard() {
           )
         ) : tab === "inbox" ? (
           item ? (
-            <InboxView key={item.id} item={item} session={sessions.find((s) => s.id === item.sessionId)}
-              plan={(plans ?? []).find((p) => p.id === item.planId)} onOpenPlan={(id) => (setPickedPlan(id), setTab("plans"))}
-              items={inbox} phone={phone} onBack={phone ? () => (setPhoneOpen(false), window.scrollTo(0, 0)) : undefined} />
+            keyNav ? (
+              <WaitingCards items={items} shown={item} asked={pickedItem} onPick={pickItem}>{inboxCard(item)}</WaitingCards>
+            ) : inboxCard(item)
           ) : (
             <p className="muted">The inbox is empty.</p>
           )
