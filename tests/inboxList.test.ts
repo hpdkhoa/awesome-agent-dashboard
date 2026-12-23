@@ -6,6 +6,7 @@ import { renderToString } from "react-dom/server";
 
 vi.mock("../web/src/firebase", () => ({ db: {}, auth: { currentUser: null } }));
 const { InboxList } = await import("../web/src/Inbox");
+const { WaitingCards } = await import("../web/src/WaitingCards");
 
 const item = (id: string, status: string, extra: Record<string, unknown> = {}) =>
   ({ id, kind: "question", status, title: `t ${id}`, text: "", createdAt: `2026-11-29T0${id}:00:00Z`, sessionId: "s", machine: "PC", cwd: "", workType: "cc", options: [], answer: null, ...extra }) as never;
@@ -42,5 +43,24 @@ describe("inbox list", () => {
     const many = Array.from({ length: PAGE + 3 }, (_, n) => item(String(n + 10), "delivered", { createdAt: `2026-12-1${n % 10}T00:00:${String(n).padStart(2, "0")}Z` }));
     const old = item("8", "temp", { createdAt: "2026-01-01T00:00:00Z" });
     expect(inboxShown([...many, old] as never).some((i) => i.id === "8")).toBe(true);
+  });
+});
+
+describe("waiting cards", () => {
+  const html = (items: never[], shown: number, asked?: string) => renderToString(createElement(WaitingCards, { items, shown: items[shown], asked, onPick: () => undefined }, "BODY"));
+  it("shows every waiting item folded, and opens the one asked for", () => {
+    const items = [item("1", "open"), item("2", "open"), item("3", "delivered")];
+    const all = html(items, 0);
+    expect(all).toContain("t 1");
+    expect(all).toContain("t 2");
+    expect(all).not.toContain("t 3");
+    expect(all).not.toContain("BODY");
+    const one = html(items, 1, "2");
+    expect(one.match(/aria-expanded="true"/g)?.length).toBe(1);
+    expect(one.indexOf("BODY")).toBeGreaterThan(one.indexOf("t 2"));
+  });
+  it("shows one item alone, or one batch, open with no head to fold", () => {
+    expect(html([item("1", "open"), item("2", "delivered")], 0)).toMatch(/^(?!.*aria-expanded).*BODY/);
+    expect(html([item("1", "open", { batchId: "b", batchIndex: 0 }), item("2", "open", { batchId: "b", batchIndex: 1 })], 1)).toMatch(/^(?!.*aria-expanded).*BODY/);
   });
 });

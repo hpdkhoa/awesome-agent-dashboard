@@ -1,7 +1,8 @@
 // s7, two screens side by side (the owner, 2026-12-14: "I need the personal or agent has a side by side two screens view
 // mode, one is the office view, one is the working view to do demo and presentation first, then can do the tracking
 // progress later"; pick dec:741: "Split 50/50 + Present mode").
-// Split: the Office field on the left, the open tab's body on the right, 50/50, the top kept, the right panel hidden.
+// Split: the Office field on the left, the open tab's body as a sheet on the right (SheetBar: its name and close; the
+// same handle resizes it), the top kept, the right panel hidden.
 // Present: the top hidden too, Office 70% + work 30% with a handle between (PresentHandle; the owner, 2026-12-16);
 // the work side is Start a session (Present.tsx); Escape goes back to Split.
 // Full (the owner, 2026-12-15: "add the office fullscreen"): the Office field alone on the whole screen, the browser in
@@ -78,7 +79,8 @@ export function SplitOffice({ mode, onMode, onFull, children }: { mode: SplitMod
   if (mode === "off") return null;
   return (
     <>
-    {mode === "present" && <PresentHandle />}
+    {mode === "present" && <PresentHandle key="present" />}
+    {mode === "split" && <PresentHandle key="split" store={SPLIT_SHARE_KEY} wide={SPLIT_WIDE} />}
     <section className="split-office" aria-label="Office" data-split={mode}>
       {mode === "present" && (
         <button className="chip split-leave" title="Back to Split (Escape)" onClick={() => onMode("split")}>Leave Present (Esc)</button>
@@ -101,28 +103,31 @@ export const PRESENT_KEY = "aad.present.office";
 export const PRESENT_WIDE = 70;
 export const PRESENT_NARROW = 45;
 export const NARROW_PX = 900;
+// Split keeps its own share (62 to start: the owner, 2026-12-17); narrow it has no handle, the page scrolls as one
+export const SPLIT_SHARE_KEY = "aad.split.office";
+export const SPLIT_WIDE = 62;
 const HANDLE_PX = 12;
 export function clampShare(p: number, narrow: boolean, width: number): number {
   if (narrow) return Math.round(Math.min(Math.max(p, 20), 70));
   return Math.round(Math.min(Math.max(p, 40), 85, Math.max(40, 100 - ((320 + HANDLE_PX) / Math.max(width, 1)) * 100)));
 }
-const readShare = (narrow: boolean) => {
-  try { const v = Number(localStorage.getItem(PRESENT_KEY + (narrow ? ".v" : ""))); return v > 0 ? v : narrow ? PRESENT_NARROW : PRESENT_WIDE; }
-  catch { return narrow ? PRESENT_NARROW : PRESENT_WIDE; }
+const readShare = (narrow: boolean, store: string, wide: number) => {
+  try { const v = Number(localStorage.getItem(store + (narrow ? ".v" : ""))); return v > 0 ? v : narrow ? PRESENT_NARROW : wide; }
+  catch { return narrow ? PRESENT_NARROW : wide; }
 };
 
 /** The handle between the Office and the work side: drag, double click for 70/30 (45 % high when narrow), arrow keys
  *  2 %, Home back to the start. Window resizes keep the share and the 320 px floor. */
-export function PresentHandle() {
+export function PresentHandle({ store = PRESENT_KEY, wide = PRESENT_WIDE }: { store?: string; wide?: number }) {
   const narrowNow = () => window.matchMedia(`(max-width: ${NARROW_PX}px)`).matches;
   const [narrow, setNarrow] = useState(narrowNow);
-  const [share, setShare] = useState(() => clampShare(readShare(narrowNow()), narrowNow(), window.innerWidth));
+  const [share, setShare] = useState(() => clampShare(readShare(narrowNow(), store, wide), narrowNow(), window.innerWidth));
   const [tip, setTip] = useState(false);
   const tipT = useRef<ReturnType<typeof setTimeout>>();
   const put = (p: number, show = false) => {
     const n = narrowNow(), v = clampShare(p, n, window.innerWidth);
     setNarrow(n); setShare(v);
-    try { localStorage.setItem(PRESENT_KEY + (n ? ".v" : ""), String(v)); } catch { /* blocked storage: this page view only */ }
+    try { localStorage.setItem(store + (n ? ".v" : ""), String(v)); } catch { /* blocked storage: this page view only */ }
     if (show) { setTip(true); clearTimeout(tipT.current); tipT.current = setTimeout(() => setTip(false), 900); }
   };
   useEffect(() => {
@@ -130,11 +135,11 @@ export function PresentHandle() {
     root.setProperty(narrow ? "--present-office-v" : "--present-office", String(share));
   }, [share, narrow]);
   useEffect(() => {
-    const re = () => { const n = narrowNow(); setNarrow(n); setShare(clampShare(readShare(n), n, window.innerWidth)); };
+    const re = () => { const n = narrowNow(); setNarrow(n); setShare(clampShare(readShare(n, store, wide), n, window.innerWidth)); };
     window.addEventListener("resize", re);
     return () => { window.removeEventListener("resize", re); document.documentElement.style.removeProperty("--present-office"); document.documentElement.style.removeProperty("--present-office-v"); };
   }, []);
-  const start = narrow ? PRESENT_NARROW : PRESENT_WIDE;
+  const start = narrow ? PRESENT_NARROW : wide;
   return (
     <>
       <div className="present-handle" role="separator" tabIndex={0} aria-orientation={narrow ? "horizontal" : "vertical"}
@@ -157,3 +162,12 @@ export function PresentHandle() {
   );
 }
 
+/** The bar of the Split sheet: what it shows, and close (the Office alone; the ⋯ menu or "waiting for you" opens it). */
+export function SheetBar({ title, onClose }: { title: ReactNode; onClose: () => void }) {
+  return (
+    <div className="sheet-bar">
+      <b>{title}</b>
+      <button aria-label="Close this panel" title="Close this panel" onClick={onClose}>✕</button>
+    </div>
+  );
+}
