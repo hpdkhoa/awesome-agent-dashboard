@@ -10,9 +10,13 @@
 .call-short dt { white-space: nowrap; }
 .call ~ details { margin-top: 0.625rem; }
 [data-sec="inbox.approval.call"] summary { cursor: pointer; color: var(--muted); }
-/* Allow and Deny stay in reach at the bottom of the card however long the call is; the note sits beside them */
 [data-kind="approval"] > [data-temp-box] { margin-bottom: 0.625rem; }
-[data-kind="approval"] > [data-sec="inbox.answer"] { position: sticky; bottom: -1rem; z-index: 2; box-shadow: 0 -6px 16px rgba(0, 0, 0, 0.14); }
-[data-kind="approval"] > [data-sec="inbox.answer"] > .sec-body { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
-[data-kind="approval"] > [data-sec="inbox.answer"] textarea { flex: 1 1 5rem; width: auto; margin: 0; }
-[data-kind="approval"] > [data-sec="inbox.answer"] .actions { margin: 0; }
+/* Allow and Deny in one slim bar that stays in view however long the call is; the note grows as it is written */
+.approve-bar { position: sticky; bottom: -1rem; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; padding: 0.375rem;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.14); }
+.approve-bar textarea { flex: 1 1 3rem; width: auto; min-height: 0; max-height: 6rem; field-sizing: content; resize: none; padding: 0.1875rem 0.5rem; font-size: 0.8125rem;
+  border-bottom: 1px solid var(--line) !important; background-image: none !important; box-shadow: none; } /* no phone drag bar (ui.css): it lay over the one line */
+.approve-bar .actions { margin: 0; gap: 0.375rem; }
+.approve-bar button { padding: 0.125rem 0.625rem; font-size: 0.8125rem; }
+.approve-bar .bad { flex: 1 1 100%; order: 1; margin: 0; }
+@media (max-width: 900px) { .approve-bar { bottom: 0; } .approve-bar button { min-height: 44px; } }

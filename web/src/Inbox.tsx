@@ -691,6 +691,12 @@ function PhoneBatch({ batch }: { batch: InboxItem[] }) {
   );
 }
 
+/** Where an open item is answered: an approval has one slim bar that stays in view (approvalCall.css), the rest a section. */
+function AnswerBox({ kind, children }: { kind: InboxItem["kind"]; children: ReactNode }) {
+  return kind === "approval" ? <div className="approve-bar">{children}</div>
+    : <Section id="inbox.answer" title={kind === "result" ? "Review note (optional)" : "Your answer"}>{children}</Section>;
+}
+
 export function InboxView({ item, session, plan, onOpenPlan, items = [], phone = false, onBack }: {
   item: InboxItem; session?: Session; plan?: Plan; onOpenPlan?: (id: string) => void; items?: InboxItem[];
   phone?: boolean; onBack?: () => void;
@@ -837,11 +843,12 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
       )}
 
       {item.kind === "question" ? null : open ? (
-        <Section id="inbox.answer" title={item.kind === "result" ? "Review note (optional)" : "Your answer"}>
+        <AnswerBox kind={item.kind}>
           <textarea
             value={text}
             rows={item.kind === "approval" ? 1 : 3}
-            placeholder={item.kind === "result" ? `Optional note (${sendKeyHint()}: Mark reviewed)` : "Optional note"}
+            placeholder={item.kind === "result" ? `Optional note (${sendKeyHint()}: Mark reviewed)` : item.kind === "approval" ? "Note" : "Optional note"}
+            aria-label="Optional note"
             onKeyDown={onSendKey(() => send(text.trim() ? "Reviewed, see note" : ""), busy || item.kind !== "result")}
             onChange={(e) => {
               setText(e.target.value);
@@ -881,7 +888,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
               </button>
             )}
           </div>
-        </Section>
+        </AnswerBox>
       ) : (
         <Section
           id="inbox.answered"
