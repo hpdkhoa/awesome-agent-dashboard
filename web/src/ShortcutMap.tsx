@@ -2,8 +2,8 @@
 // "Settings + ? popup"). One table, shown in the Settings tab (a folded section) and as a popup on the "keys" key (? by
 // default, outside text boxes). Each key can be changed: Change, then press the new keys; a key that clashes with another
 // one, types in a text box or is the browser's own is refused with the reason. Kept in this browser (keyMap.ts).
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useState } from "react";
+import { Popup } from "./Popup";
 import {
   FIXED, KEYS, KEYS_EVENT, changed, changedCount, chordOf, def, hit, keyName, parse, resetAll, show, resetKey, setKey, whereName, type KeyId,
 } from "./keyMap";
@@ -90,7 +90,6 @@ export function ShortcutTable() {
 export function ShortcutPopup() {
   useKeys();
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // one popup at a time (the owner, 2026-12-15: "no Menu popup show up" over another popup): not over Start or any other
     const key = (e: KeyboardEvent) => { if (!open && hit(e, "keys")) { e.preventDefault(); if (!otherPopupOpen(document)) setOpen(true); } };
@@ -99,17 +98,11 @@ export function ShortcutPopup() {
     window.addEventListener(SHORTCUTS_EVENT, press); // the ⋯ menu of the top bar
     return () => { document.removeEventListener("keydown", key); window.removeEventListener(SHORTCUTS_EVENT, press); };
   }, [open]);
-  useEffect(() => { if (open) box.current?.focus(); }, [open]);
   if (!open) return null;
-  return createPortal(
-    <>
-      <div className="key-pop-back" aria-hidden="true" onMouseDown={() => setOpen(false)} />
-      <div ref={box} className="key-pop keys-pop" role="dialog" aria-label="Shortcuts" tabIndex={-1}
-        onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setOpen(false); } }}>
+  return (
+      <Popup className="key-pop keys-pop" side="key-pop-back" portal label="Shortcuts" focus="box" onClose={() => setOpen(false)}>
         <div className="keys-pop-head muted small">Shortcuts · {SHORTCUT_COUNT} · {keyName("keys")} opens this · Esc closes · also in Settings</div>
         <ShortcutTable />
-      </div>
-    </>,
-    document.body,
+      </Popup>
   );
 }

@@ -8,6 +8,7 @@
 // floor (office3d/floorSim.ts). What waits for you opens with big Answer / Approve on every level ("least complex on
 // the screen"). XP only from results you approved (office.ts).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Popup } from "./Popup";
 import { flushSync } from "react-dom";
 import { sendAsk, sendMessage, setLead, setOfficeRole, stopRun, useCommand, useLeads, useAllPlans, useAllSteps, useCheckRuns, useInbox, useOfficeRoles, usePlanCopies, usePlanInbox, usePlanMoves, usePlanPicks,
   usePlanResults, usePlanRuns, usePlanSteps, usePlanVersions, useProjects, useResultItems, useRuns, type InboxItem, type Plan, type PlanStep, type Run, type RunWith } from "./data";
@@ -118,11 +119,11 @@ function EngineView({ run, label, children, onTap, fill = false }: { run: (st: S
 /** Wait for you: every open item, with big Answer / Approve. */
 function WaitsPanel({ items, plans, onClose }: { items: InboxItem[]; plans: Plan[]; onClose: () => void }) {
   return (
-    <div className="ow-panel" role="dialog" aria-label="What waits for you">
+    <Popup className="ow-panel" label="What waits for you" onClose={onClose}>
       <div className="ow-panel-head"><b>What waits for you</b><button onClick={onClose}>Close</button></div>
       {items.map((x) => <div key={x.id} className="ow-wait-row"><div className="muted small">{plans.find((p) => p.id === x.planId)?.title ?? "No plan"}</div>
         <TurnRow x={oask(x)} T={nowSec()} turn={{ items, plan: plans.find((p) => p.id === x.planId), acts: ACTS }} /></div>)}
-    </div>
+    </Popup>
   );
 }
 
@@ -134,22 +135,14 @@ export function OfficeMenu({ items, plans, stats, theme, onTheme, sky = true }: 
   // time and weather sit in ≡ (the owner, 2026-12-20: "move weather and time button to top left hamburger button"); T and W still work
   const [tod, setT] = useState<Tod>(todNow), [wx, setW] = useState<Wx>(wxNow);
   useEffect(() => onTod(setT), []); useEffect(() => onWx(setW), []);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const off = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); setOpen(false); box.current?.querySelector<HTMLElement>(".ow-cm-b")?.focus(); } };
-    document.addEventListener("pointerdown", off); document.addEventListener("keydown", esc, true);
-    box.current?.querySelector<HTMLElement>(".ow-cm-p button")?.focus();
-    return () => { document.removeEventListener("pointerdown", off); document.removeEventListener("keydown", esc, true); };
-  }, [open]);
+  const box = useRef<HTMLDivElement>(null), menuBtn = useRef<HTMLButtonElement>(null);
   const n = items.length;
   return (
     <div className="ow-cm" ref={box} data-waits={n}>
-      <button className="ow-cm-b" aria-expanded={open} aria-haspopup="true" aria-label={n ? `Office menu, ${n} waiting for you` : "Office menu"} title="Theme, counts and what waits for you"
+      <button ref={menuBtn} className="ow-cm-b" aria-expanded={open} aria-haspopup="true" aria-label={n ? `Office menu, ${n} waiting for you` : "Office menu"} title="Theme, counts and what waits for you"
         onClick={() => setOpen(!open)}>≡{n > 0 && <i>{n}</i>}</button>
       {open && (
-        <div className="ow-cm-p" role="menu" aria-label="Office menu">
+        <Popup className="ow-cm-p" role="menu" label="Office menu" leave outside="pointer" within={box} returnTo={menuBtn} escape="capture" onClose={() => setOpen(false)}>
           {onTheme && <div className="ow-cm-r"><span>Theme</span><span className="ow-cm-seg">{(["town", "galaxy"] as const).map((t) =>
             <button key={t} aria-pressed={theme === t} onClick={() => { setOpen(false); onTheme(t); }}>{t === "town" ? "Town" : "Galaxy"}</button>)}</span></div>}
           {sky && theme !== "galaxy" && <div className="ow-cm-r"><span>Time</span><span className="ow-cm-seg">{(["noon", "night"] as const).map((t) =>
@@ -159,7 +152,7 @@ export function OfficeMenu({ items, plans, stats, theme, onTheme, sky = true }: 
           {stats.map(([k, v, tip]) => <div key={k} className="ow-cm-r" title={tip}><span className="muted">{k}</span><b>{v}</b></div>)}
           <div className="ow-cm-r">{n ? <><span><span className="ow-cm-hold">HOLD {n}</span> waiting for you</span><button onClick={() => { setOpen(false); setWaits(true); }}>Open</button></>
             : <span className="muted">Nothing waits</span>}</div>
-        </div>
+        </Popup>
       )}
       {waits && <WaitsPanel items={items} plans={plans} onClose={() => setWaits(false)} />}
     </div>
@@ -538,23 +531,21 @@ function Town({ towers, onPick, menu, level: lv = { kind: "town", id: "" }, link
 const agoWords = (iso: string) => { const m = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60000)); return m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`; };
 /** a free session's card (a walker), or the hall's list of the free sessions that ended in the last 24 hours */
 export function FreeCard({ card, free, onOpenSession, onClose }: { card: { kind: "walker"; id: string } | { kind: "hall" }; free: FreeSess[]; onOpenSession?: (id: string) => void; onClose: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
   const [q, setQ] = useState("");
-  useEffect(() => { ref.current?.focus(); }, [card.kind, card.kind === "walker" ? card.id : ""]);
   const open = (id: string) => (onOpenSession ? <button onClick={() => { onOpenSession(id); onClose(); }}>Open session</button> : null);
   if (card.kind === "walker") {
     const x = free.find((f) => f.id === card.id);
     return (
-      <div className="ow-free-card" role="dialog" aria-label="Free session" tabIndex={-1} ref={ref} onKeyDown={(e) => e.key === "Escape" && onClose()} data-card="walker">
+      <Popup key={card.id} className="ow-free-card" label="Free session" focus="box" onClose={onClose} data-card="walker">
         <div className="ow-panel-head"><b>{x ? freeSign(x.id) : "Session"} · {x?.live ? "at work" : "ended"}</b><button onClick={onClose}>Close</button></div>
         {x ? <><p>{x.t}</p><p className="muted small">No plan · last active {agoWords(x.lastAt)}{x.live ? "" : " · in the Free work hall"}</p>{open(x.id)}</> : <p className="muted">This session is gone from the last 24 hours.</p>}
-      </div>
+      </Popup>
     );
   }
   const ended = free.filter((f) => !f.live && (!q || f.t.toLowerCase().includes(q.toLowerCase())));
   const n = free.filter((f) => !f.live).length;
   return (
-    <div className="ow-free-card" role="dialog" aria-label="Free work hall" tabIndex={-1} ref={ref} onKeyDown={(e) => e.key === "Escape" && onClose()} data-card="hall">
+    <Popup key="hall" className="ow-free-card" label="Free work hall" focus="box" onClose={onClose} data-card="hall">
       <div className="ow-panel-head"><b>Free work hall · {n} ended</b><button onClick={onClose}>Close</button></div>
       <p className="muted small">Sessions with no plan that ended in the last 24 hours, newest first. {free.filter((f) => f.live).length} at work now walk the streets.</p>
       {n > 0 && <input className="ow-free-q" type="search" placeholder="Search the ended sessions" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search the ended sessions" />}
@@ -562,7 +553,7 @@ export function FreeCard({ card, free, onOpenSession, onClose }: { card: { kind:
         {ended.map((f) => <li key={f.id}><button onClick={() => { onOpenSession?.(f.id); onClose(); }} title={f.t}><b>{freeSign(f.id)}</b> {f.t}<em>{agoWords(f.lastAt)}</em></button></li>)}
         {ended.length === 0 && <li className="muted">{n ? "No match." : "None ended in the last 24 hours."}</li>}
       </ul>
-    </div>
+    </Popup>
   );
 }
 
@@ -644,11 +635,9 @@ function Floor({ plan, w, go, xp, now, onOpenItem, link }: { plan: Plan; w: Extr
 function RunWindow({ plan, run, steps, runs, role, sv, onClose }: { plan: Plan; run: Run; steps: { id: string; title: string; needs?: string[] | null }[]; runs: Run[]; role: Role; sv?: PlanStep; onClose: () => void }) {
   const stepId = run.stepId || run.answerStep || "";
   const results = usePlanResults(stepId ? plan.id : undefined), copies = usePlanCopies(stepId ? plan.id : undefined), moves = usePlanMoves(stepId ? plan.id : undefined), picks = usePlanPicks(stepId ? plan.id : undefined);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { ref.current?.focus(); }, [run.id]);
   const title = steps.find((s) => s.id === stepId)?.title;
   return (
-    <div className="ow-window" role="dialog" aria-label="Run details" tabIndex={-1} ref={ref} onKeyDown={(e) => e.key === "Escape" && onClose()} data-window={run.id}>
+    <Popup key={run.id} className="ow-window" label="Run details" focus="box" onClose={onClose} data-window={run.id}>
       <div className="ow-panel-head"><b>{runName(run)}{title ? ": " + title : ""}</b><button onClick={onClose}>Close</button></div>
       <p className="small">Session {(run.sessionId ?? "").slice(0, 8)} · {STATE_WORD[run.status] ?? run.status} · role{" "}
         <select aria-label="Role of this session" value={role} onChange={(e) => run.sessionId && setOfficeRole(run.sessionId, e.target.value as Role)}>
@@ -659,7 +648,7 @@ function RunWindow({ plan, run, steps, runs, role, sv, onClose }: { plan: Plan; 
         ? <StepChain plan={plan} stepId={stepId} steps={steps} needs={needsOf(steps as never, picks?.steps)} sv={sv} results={results} copies={copies} moves={moves} runs={runs} />
         : run.status === "done" || run.status === "lost" ? <PcText run={run.id} cwd={plan.cwd} /> : <p className="muted">{run.error || STATE_WORD[run.status] || run.status}</p>}
       {run.sessionId && <SessionActs plan={plan} run={run} />}
-    </div>
+    </Popup>
   );
 }
 

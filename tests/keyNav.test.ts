@@ -77,7 +77,7 @@ describe("two views: the switch key and each view's rows", () => {
     expect(rowsFor("personal", "").map((r) => r.label)).toEqual(
       ["Switch to Agent governor", "Home", "Plans", "Sessions", "Runs", "Money", "Rates", "Storage", "Settings", "+ New task"]);
     expect(rowsFor("agent", "").map((r) => r.label)).toEqual(
-      ["Switch to Personal", "Inbox", "Plans", "Sessions", "Runs", "Projects", "Records", "Office", "Settings", "+ Start"]);
+      ["Switch to Personal", "Inbox", "Plans", "Sessions", "Runs", "Report", "Projects", "Records", "Office", "Settings", "+ Start"]);
     expect(rowsFor("personal", "")[0].chord).toBe("Ctrl + Shift + Space");
     expect(rowsFor("agent", "").some((r) => r.mark)).toBe(false);
   });

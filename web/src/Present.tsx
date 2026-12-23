@@ -10,7 +10,8 @@
 import { useEffect, useRef, useState } from "react";
 import { sendMessage, startRun, useOpenPlans, useProjects, useProjectSettings, useRunDoc, type Plan } from "./data";
 import { LiveText, PcText } from "./FileView";
-import { focusInto, otherPopupOpen } from "./keyNav";
+import { otherPopupOpen } from "./keyNav";
+import { Popup } from "./Popup";
 import { folderShort, shortModel, useRunTarget, type Bridge } from "./runTarget";
 import { onSendKey, sendKeyHint } from "./sendKey";
 import "./present.css";
@@ -72,7 +73,6 @@ export function PresentWork() {
 
   const openSheet = () => { if (!otherPopupOpen(document, sheet.current)) setOpen(true); };
   const closeSheet = () => { setOpen(false); requestAnimationFrame(() => gear.current?.focus()); };
-  useEffect(() => { if (open) focusInto(sheet.current); }, [open]);
 
   async function send() {
     const said = text.trim();
@@ -128,10 +128,7 @@ export function PresentWork() {
       </div>
 
       {open && (
-        <div className="pw-pop" onMouseDown={(e) => e.target === e.currentTarget && closeSheet()}>
-          <div ref={sheet} className="pw-sheet" role="dialog" aria-modal="true" aria-labelledby="pw-sheet-title"
-            onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSheet(); } }}
-            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null) && e.relatedTarget) closeSheet(); }}>
+        <Popup boxRef={sheet} className="pw-sheet" back="pw-pop" modal labelledBy="pw-sheet-title" leave="control" onClose={closeSheet}>
             <div className="pw-sheet-head">
               <h3 id="pw-sheet-title">Session settings</h3>
               <button className="pw-x" aria-label="Close (Escape)" onClick={closeSheet}>✕</button>
@@ -173,8 +170,7 @@ export function PresentWork() {
                 onClick={() => { setThread(null); setText(""); closeSheet(); }}>New session</button>
             </div>
             <p className="pw-hint">Kept for the next time. A new bridge, project or plan starts a new session. Escape or a click outside closes.</p>
-          </div>
-        </div>
+        </Popup>
       )}
     </section>
   );

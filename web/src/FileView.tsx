@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { closeOnLeave, focusInto } from "./keyNav";
+import { Popup } from "./Popup";
 import { bridgePostAny, postTo } from "./bridge";
 import { FileTree } from "./FileTree";
 export { bridgePostEach, filesUrl } from "./bridge";
@@ -225,15 +225,7 @@ export function FileViewer() {
   // closes it and the focus goes back to where it was. A file picked in the tree keeps the focus in the tree.
   useEffect(() => {
     if (!isOpen) return;
-    const from = document.activeElement as HTMLElement | null;
-    requestAnimationFrame(() => focusInto(view.current));
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && (e.preventDefault(), setAsk(null));
-    window.addEventListener("keydown", esc);
-    return () => {
-      window.removeEventListener("keydown", esc);
-      setBox(""); setReveal(""); setPhoneTree(false);
-      if (from?.isConnected) from.focus({ preventScroll: true });
-    };
+    return () => { setBox(""); setReveal(""); setPhoneTree(false); }; // focus, Escape and the way back: Popup.tsx
   }, [isOpen]);
   useEffect(() => {
     if (!ask) return;
@@ -255,7 +247,7 @@ export function FileViewer() {
   const openFolder = (i: number) => { setReveal(crumbs.slice(0, i + 1).join(sep) || sep); setTree(true); setPhoneTree(true); };
   const flip = () => setTree((v) => { localStorage.setItem(TREE_KEY, v ? "off" : "on"); return !v; });
   return (
-    <div ref={view} className={`viewer${showTree ? " with-tree" : ""}${phoneTree ? " phone-tree" : ""}`} role="dialog" aria-label="File" tabIndex={-1} onBlur={closeOnLeave(() => setAsk(null))}>
+    <Popup boxRef={view} className={`viewer${showTree ? " with-tree" : ""}${phoneTree ? " phone-tree" : ""}`} label="File" focus="next" leave escape="page" onClose={() => setAsk(null)}>
       <div className="viewer-head">
         {showTree && !phoneTree && <button className="ft-back" onClick={() => setPhoneTree(true)}>‹ Tree</button>}
         {box && <button className={`ft-flip${tree ? " on" : ""}`} onClick={flip} aria-pressed={tree} title="Show or hide the folder tree">Tree</button>}
@@ -288,6 +280,6 @@ export function FileViewer() {
           {t === null ? <p className="muted">Asking the PC</p> : typeof t === "string" ? <p className="bad">{ask.path}: {t}</p> : <Body t={t} />}
         </div>
       </div>
-    </div>
+    </Popup>
   );
 }

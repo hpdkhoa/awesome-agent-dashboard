@@ -1,7 +1,7 @@
 // Rename a plan and copy its link (planName.ts)
 import { useState } from "react";
 import { renamePlan, type Plan } from "./data";
-import { closeOnLeave } from "./keyNav";
+import { Popup } from "./Popup";
 import { nameLength, NAME_LIMIT, planLink, renameFields, tooLong } from "./planName";
 
 export function RenamePlan({ plan, onClose }: { plan: Plan; onClose: () => void }) {
@@ -24,10 +24,8 @@ export function RenamePlan({ plan, onClose }: { plan: Plan; onClose: () => void 
     }
   }
   return (
-    <div className="modal-back" onClick={(e) => (e.stopPropagation(), !busy && onClose())}>
-      <form className="modal" role="dialog" aria-label="Rename plan" data-rename={plan.id} onClick={(e) => e.stopPropagation()}
-        onSubmit={(e) => (e.preventDefault(), void save())} onKeyDown={(e) => e.key === "Escape" && !busy && (e.preventDefault(), e.stopPropagation(), onClose())}
-        onBlur={closeOnLeave(() => !busy && onClose())}>
+    <Popup as="form" className="modal" back="modal-back" quiet label="Rename plan" busy={busy} leave onClose={onClose} data-rename={plan.id}
+      onSubmit={(e) => (e.preventDefault(), void save())}>
         <h3>Rename plan</h3>
         <input className="plan-name-input" autoFocus aria-label="Plan name" value={text} placeholder={first} disabled={busy} onChange={(e) => setText(e.target.value)} />
         <ul className="small muted">
@@ -41,8 +39,7 @@ export function RenamePlan({ plan, onClose }: { plan: Plan; onClose: () => void 
           <button type="button" disabled={busy} onClick={onClose}>Cancel</button>
           <button type="submit" disabled={busy || over}>{busy ? "Saving" : "Save"}</button>
         </div>
-      </form>
-    </div>
+    </Popup>
   );
 }
 

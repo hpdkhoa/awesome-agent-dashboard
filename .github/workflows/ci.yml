@@ -24,6 +24,7 @@ jobs:
           java-version: 17
       - run: npm ci
       - run: npm run check:secrets
+      - run: npm run lint
       - run: npm run build
       - run: npm test
       - uses: gitleaks/gitleaks-action@v2

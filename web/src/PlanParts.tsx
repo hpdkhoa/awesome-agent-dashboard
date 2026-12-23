@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useKept } from "./kept";
-import { closeOnLeave } from "./keyNav";
+import { Popup } from "./Popup";
 import { useSource } from "./fs";
 import { announce } from "./announce";
 import { PlanReading } from "./PlanReading";
@@ -767,7 +767,6 @@ function StepBar({ plan, rows, steps, runs, harness, picks }: {
   const [error, setError] = useState("");
   const [pick, setPick] = useState("");
   const [ticked, setTicked] = useState<string[]>([]);
-  if (phaseOf(plan) === "explore") return <p className="small muted">Run step, Run selected and Run all are off in Explore: move the plan to Build first.</p>;
   const done = (id: string) => steps.find((x) => x.stepId === id)?.state === "done";
   const first = rows.find((r) => !done(r.id))?.id ?? rows[0]?.id ?? "";
   const id = rows.some((r) => r.id === pick) ? pick : first;
@@ -778,6 +777,8 @@ function StepBar({ plan, rows, steps, runs, harness, picks }: {
   const [starting, setStarting] = useState("");
   useEffect(() => { if (going || !starting) return; const t = setTimeout(() => setStarting(""), 15000); return () => clearTimeout(t); }, [going, starting]);
   useEffect(() => { if (going) setStarting(""); }, [going]);
+  // after every hook above: a plan that moves from Explore to Build on this page keeps the same hooks in the same order
+  if (phaseOf(plan) === "explore") return <p className="small muted">Run step, Run selected and Run all are off in Explore: move the plan to Build first.</p>;
   const left = rows.filter((r) => !done(r.id)).length;
   const ended = chain ? endedChain(chain, left) : null; // an old stop is not shown once every step is done (planNext.ts)
   const w = step ? pickOf(picks, step.id, prefs, plan.machine) : null;
@@ -921,10 +922,7 @@ function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks:
               <button type="button" className="picks-more" aria-label={`${r.id} picks`} title="Runner, model, effort, handoff, together, heavy, needs, optional"
                 onClick={() => setOpen(r.id)}>…</button>
               {open === r.id && (
-                <div className="modal-back" onClick={() => setOpen("")}>
-                  <div className="modal picks-pop" role="dialog" aria-label={`${r.id} picks`} onClick={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), e.stopPropagation(), setOpen(""))}
-                    onBlur={closeOnLeave(() => setOpen(""))}>
+                <Popup className="modal picks-pop" back="modal-back" quiet label={`${r.id} picks`} leave onClose={() => setOpen("")}>
                     <h3><b>{r.id}</b> {r.title}</h3>
                     <div className="picks-grid">
                       <label>Runner
@@ -962,8 +960,7 @@ function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks:
                     </div>
                     {error && <p className="bad small">{error}</p>}
                     <div className="row-btns"><button type="button" onClick={() => setOpen("")}>Close</button></div>
-                  </div>
-                </div>
+                </Popup>
               )}
             </li>
           );

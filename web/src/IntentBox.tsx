@@ -25,10 +25,14 @@ export const filledIntent = (i: Intent): Intent | null => {
 
 /** One kept text box per field (kept.ts), so a reload never loses what was typed. */
 export function useIntent(id: string): [Intent, (k: IntentKey, v: string) => void, () => void] {
-  const boxes = INTENT_FIELDS.map(([k]) => [k, ...useKept(`${id}.intent.${k}`)] as const);
-  const value = Object.fromEntries(boxes.map(([k, t]) => [k, t])) as Intent;
-  const set = (k: IntentKey, v: string) => boxes.find(([b]) => b === k)![2](v);
-  const clear = () => boxes.forEach(([, , , forget]) => (forget(), undefined));
+  // one hook call per field, written out: React wants the same hooks in the same order on every draw, never in a loop
+  const boxes: Record<IntentKey, ReturnType<typeof useKept>> = {
+    goal: useKept(`${id}.intent.goal`), why: useKept(`${id}.intent.why`), limits: useKept(`${id}.intent.limits`),
+    done: useKept(`${id}.intent.done`), good: useKept(`${id}.intent.good`), bad: useKept(`${id}.intent.bad`),
+  };
+  const value = Object.fromEntries(INTENT_FIELDS.map(([k]) => [k, boxes[k][0]])) as Intent;
+  const set = (k: IntentKey, v: string) => boxes[k][1](v);
+  const clear = () => INTENT_FIELDS.forEach(([k]) => boxes[k][2]());
   return [value, set, clear];
 }
 

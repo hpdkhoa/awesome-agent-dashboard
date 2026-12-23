@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { deleteRecords, inTrash, linkedRecords, stopRunning, type Linked } from "./links";
 import { planFolder } from "./storeData";
-import { closeOnLeave, focusInto, isPlainTab } from "./keyNav";
+import { isPlainTab } from "./keyNav";
+import { Popup } from "./Popup";
 
 // The "..." button on every record the page stores in Firestore (the owner's words, 2026-11-03: "every item that store
 // in firestore will have a "..." button, inside it will have the first button is delete record from firestore").
@@ -14,13 +15,9 @@ export function MoreMenu({ path, onDeleted, items = [] }: { path: string; onDele
   const [forever, setForever] = useState(false); // the owner's "có option xóa vĩnh viễn" (2026-12-15)
   const box = useRef<HTMLSpanElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLSpanElement>(null);
-  const modal = useRef<HTMLDivElement>(null);
   // keyboard only (the owner, 2026-12-15): the menu and the delete popup take the focus when they open, Escape closes
   // them and gives the focus back to the … button, focus that leaves closes them
-  useEffect(() => { if (open) focusInto(menu.current); }, [open]);
-  useEffect(() => { if (list) focusInto(modal.current); }, [list]);
-  const back = () => btn.current?.focus({ preventScroll: true });
+  // (Popup.tsx does all three, for every popup of the page)
   // the owner, 2026-12-16: "undo it and do "Tab = pick"" (2026-12-15: "in all menu popup kind, tab hotkey mean select
   // (like enter)"): in the … menu Tab presses the focused item as Enter does; Down and Up move between the items, Shift +
   // Tab moves up; Escape closes and gives the focus back to the … button
@@ -28,17 +25,10 @@ export function MoreMenu({ path, onDeleted, items = [] }: { path: string; onDele
     const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
     const i = items.indexOf(document.activeElement as HTMLButtonElement);
     const go = (by: number) => { e.preventDefault(); items[i < 0 ? 0 : Math.max(0, Math.min(items.length - 1, i + by))]?.focus(); };
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); back(); }
-    else if (isPlainTab(e) && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); (items[i] ?? items[0])?.click(); }
+    if (isPlainTab(e) && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); (items[i] ?? items[0])?.click(); }
     else if (e.key === "ArrowDown") go(1);
     else if (e.key === "ArrowUp" || (isPlainTab(e) && e.shiftKey)) go(-1);
   }
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [open]);
 
   async function ask() {
     setOpen(false);
@@ -73,18 +63,15 @@ export function MoreMenu({ path, onDeleted, items = [] }: { path: string; onDele
     <span className="more" ref={box} onClick={(e) => e.stopPropagation()}>
       <button ref={btn} className="more-btn" aria-label="More" aria-haspopup="menu" aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}>…</button>
       {open && (
-        <span ref={menu} className="more-menu" role="menu" onBlur={closeOnLeave(() => setOpen(false))}
+        <Popup as="span" role="menu" className="more-menu" label="More" leave outside="press" within={box} returnTo={btn} onClose={() => setOpen(false)}
           onKeyDown={(e) => menuKeys(e)}>
           <button role="menuitem" className="bad" onClick={ask}>Delete record</button>
           {items.map((x) => <button key={x.label} role="menuitem" onClick={() => (setOpen(false), x.onClick())}>{x.label}</button>)}
-        </span>
+        </Popup>
       )}
       {error && !list && <span className="bad small"> {error}</span>}
       {list && (
-        <div className="modal-back" onClick={() => !busy && setList(null)}>
-          <div ref={modal} className="modal" role="dialog" aria-modal="true" aria-label="Delete records" tabIndex={-1} onClick={(e) => e.stopPropagation()}
-            onBlur={closeOnLeave(() => !busy && setList(null))}
-            onKeyDown={(e) => e.key === "Escape" && !busy && (e.preventDefault(), e.stopPropagation(), setList(null), back())}>
+        <Popup className="modal" back="modal-back" quiet modal label="Delete records" busy={busy} leave returnTo={btn} onClose={() => setList(null)}>
             <h3>Delete {list.length === 1 ? "this record" : `${list.length} records`}?</h3>
             {running > 0 && <p className="wait-fg">{running} running, will be stopped.</p>}
             {plansIn.length > 0 && (!soft || forever) && (
@@ -122,8 +109,7 @@ export function MoreMenu({ path, onDeleted, items = [] }: { path: string; onDele
               <button disabled={busy} onClick={() => setList(null)}>Cancel</button>
               <button className="danger" disabled={busy} onClick={remove}>{busy ? "Deleting" : soft && !forever ? `Move ${list.length} to Trash` : `Delete ${list.length} forever`}</button>
             </div>
-          </div>
-        </div>
+        </Popup>
       )}
     </span>
   );
