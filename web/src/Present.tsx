@@ -72,7 +72,8 @@ export function PresentWork() {
     .filter(Boolean).join(" · ");
 
   const openSheet = () => { if (!otherPopupOpen(document, sheet.current)) setOpen(true); };
-  const closeSheet = () => { setOpen(false); requestAnimationFrame(() => gear.current?.focus()); };
+  // the focus goes back to the gear by Popup.tsx, only when the sheet closes with the focus inside it
+  const closeSheet = () => setOpen(false);
 
   async function send() {
     const said = text.trim();
@@ -128,7 +129,7 @@ export function PresentWork() {
       </div>
 
       {open && (
-        <Popup boxRef={sheet} className="pw-sheet" back="pw-pop" modal labelledBy="pw-sheet-title" leave="control" onClose={closeSheet}>
+        <Popup boxRef={sheet} className="pw-sheet" back="pw-pop" modal labelledBy="pw-sheet-title" leave outside="press" within={gear} returnTo={gear} onClose={closeSheet}>
             <div className="pw-sheet-head">
               <h3 id="pw-sheet-title">Session settings</h3>
               <button className="pw-x" aria-label="Close (Escape)" onClick={closeSheet}>✕</button>

@@ -18,6 +18,7 @@ export type PopupProps = {
   /** its name for a screen reader: label, or the id of its heading */
   label?: string;
   labelledBy?: string;
+  /** a modal keeps Tab inside: after its last control Tab goes to its first, and Shift + Tab the other way */
   modal?: boolean;
   /** while busy (a save runs) nothing closes it */
   busy?: boolean;
@@ -31,12 +32,12 @@ export type PopupProps = {
   portal?: boolean;
   /** what takes the focus on open: its first control, the box itself, the first control one frame later, or nothing */
   focus?: "first" | "box" | "next" | false;
-  /** focus that leaves closes it; "control": only when the focus lands on another control */
-  leave?: boolean | "control";
+  /** focus that leaves closes it */
+  leave?: boolean;
   /** a press outside closes it: a mouse press, or any pointer (touch, pen: for popups over a canvas) */
   outside?: "press" | "pointer";
-  /** the box that also counts as inside (the opener and the popup together) */
-  within?: RefObject<HTMLElement | null>;
+  /** what also counts as inside: the opener's box, or a list of them (the opener and the popup together) */
+  within?: RefObject<HTMLElement | null> | RefObject<HTMLElement | null>[];
   /** where the focus goes back to; by default what had the focus when it opened */
   returnTo?: RefObject<HTMLElement | null>;
   /** where Escape is heard: in the box, on the whole page, or on the page before anything else */
@@ -54,7 +55,7 @@ export function Popup({ onClose, className, as = "div", role = "dialog", label, 
   live.current = { onClose, busy, within, returnTo };
   const giveBack = useRef<() => void>(() => undefined);
   const close = () => { if (!live.current.busy) live.current.onClose(); };
-  const inside = (n: Node | null) => !!n && (!!box.current?.contains(n) || !!live.current.within?.current?.contains(n));
+  const inside = (n: Node | null) => !!n && (!!box.current?.contains(n) || [live.current.within ?? []].flat().some((r) => !!r.current?.contains(n)));
   const esc = (e: { key: string; defaultPrevented: boolean; preventDefault: () => void; stopPropagation: () => void }) => {
     if (e.key !== "Escape" || e.defaultPrevented || live.current.busy) return;
     e.preventDefault(); e.stopPropagation();
@@ -100,10 +101,18 @@ export function Popup({ onClose, className, as = "div", role = "dialog", label, 
     onBlur?.(e);
     if (!leave) return;
     const el = e.currentTarget;
-    if (leave === "control") { const to = e.relatedTarget as Node | null; if (to && !el.contains(to) && !inside(to)) close(); return; }
     setTimeout(() => { if (el.isConnected && document.hasFocus() && !inside(document.activeElement)) close(); }, 0);
   };
-  const keys = (e: ReactKey<HTMLElement>) => { onKeyDown?.(e); if (escape === "box") esc(e); };
+  // the owner, 2026-12-23 ("do it", the Present settings sheet): Tab never walks out of a modal and leaves it open behind
+  const wrapTab = (e: ReactKey<HTMLElement>) => {
+    if (!modal || e.key !== "Tab" || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
+    const all = [...e.currentTarget.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex]")]
+      .filter((x) => x.tabIndex >= 0 && !(x as HTMLButtonElement).disabled && (x.checkVisibility?.() ?? x.offsetParent !== null));
+    const first = all[0], last = all[all.length - 1], at = document.activeElement;
+    if (!first) return e.preventDefault();
+    if (e.shiftKey ? at === first || at === e.currentTarget : at === last) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+  };
+  const keys = (e: ReactKey<HTMLElement>) => { onKeyDown?.(e); if (escape === "box") esc(e); wrapTab(e); };
   const Tag = as as "div";
   const set = (el: HTMLElement | null) => { box.current = el; if (boxRef) boxRef.current = el; };
   let out = (
