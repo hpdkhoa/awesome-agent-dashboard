@@ -2,7 +2,8 @@
 // "Build as shown", "I also want a search and filter box so add it on top"): every project folds open to its plans and
 // its KB count; make, rename, set the default, delete, move a plan (its KB records follow it). The bridge does every
 // change (projects.py through an owner command); the page only reads. Lists are plain text lines, as Linux `ls`.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ProjectSessions, useMoveSession } from "./SessionProject";
 import { Section } from "./Section";
 import { collection, onSnapshot, query } from "./fs";
 import { db } from "./firebase";
@@ -79,18 +80,22 @@ export function ProjectsView({ data, recs, picked, onPick, onStart, onOpenSessio
     sendProjects(machine, op, { project: on.project, name: on.name, planId: on.plan?.id }, words)
       .then((id) => setSent({ id, what: words }), (e) => setError(String((e as { code?: string }).code ?? e)));
   };
+  const mover = useMoveSession(g?.projects);
   if (!g) return <div><h1>Projects</h1><p className="muted" aria-busy="true">Loading projects</p></div>;
   const refused = cmd?.status === "failed" ? `${sent?.what}: refused. ${cmd.error ?? ""}` : "";
-  return <ProjectsBody groups={g.groups} projects={g.projects} recsLoaded={!!recs} picked={picked} onPick={onPick} press={press} error={error || refused}
-    stats={stats} onStart={onStart} onOpenSession={onOpenSession} />;
+  // every session of a project, 10 a page (the owner, 2026-12-24): drawn only by a bridge that counts them all
+  const sessions = (project: string, total: number) =>
+    <ProjectSessions key={project + ":" + total} project={project} total={total} projects={g.projects} onOpenSession={onOpenSession} onMove={mover.move} moved={mover.moved} />;
+  return <ProjectsBody groups={g.groups} projects={g.projects} recsLoaded={!!recs} picked={picked} onPick={onPick} press={press} error={error || refused || mover.error}
+    stats={stats} onStart={onStart} onOpenSession={onOpenSession} sessions={sessions} />;
 }
 
 // The drawn page, from plain values (tests/projectCards.test.ts)
 // stats: what runs in each project (the owner, 2026-12-22, fix B): undefined while it is read, null when the bridge
 // has counted none yet. onStart: Start here. onOpenSession: a press on a session line opens it on the Sessions tab.
-export function ProjectsBody({ groups, projects, recsLoaded, picked, onPick, press, error, stats, onStart, onOpenSession }: {
+export function ProjectsBody({ groups, projects, recsLoaded, picked, onPick, press, error, stats, onStart, onOpenSession, sessions }: {
   groups: ProjectGroup[]; projects: Project[]; recsLoaded: boolean; picked: string; onPick: (id: string) => void; press: Press; error?: string;
-  stats?: ProjectStats | null; onStart?: (project: string) => void; onOpenSession?: (id: string) => void;
+  stats?: ProjectStats | null; onStart?: (project: string) => void; onOpenSession?: (id: string) => void; sessions?: SessionList;
 }) {
   const [name, setName, nameSent] = useKept("projects.new");
   const [q, setQ] = useState("");
@@ -136,17 +141,17 @@ export function ProjectsBody({ groups, projects, recsLoaded, picked, onPick, pre
       {shown.map((g) => (
         <Section key={g.project.id + (narrowed ? ":found" : "")} id={"projects." + g.project.id} open={g.isDefault} main={narrowed}
           title={<span className={g.isDefault ? "pj-def" : undefined}>{g.project.name}{g.isDefault ? " (default)" : ""}</span>}
-          extra={`${g.plans.length} ${narrowed ? "found" : g.plans.length === 1 ? "plan" : "plans"} · ${recsLoaded ? `${nf(g.records)} records` : "records loading"}${headStat(stats?.projects[g.project.id])}`}>
+          extra={`${g.plans.length} ${narrowed ? "found" : g.plans.length === 1 ? "plan" : "plans"}${allOf(stats?.projects[g.project.id])} · ${recsLoaded ? `${nf(g.records)} records` : "records loading"}${headStat(stats?.projects[g.project.id])}`}>
           <ProjectCard g={g} projects={projects} recsLoaded={recsLoaded} press={press} stat={stats === undefined ? undefined : stats?.projects[g.project.id] ?? null} days={stats?.days ?? 30}
-            onStart={onStart} onOpenSession={onOpenSession} />
+            onStart={onStart} onOpenSession={onOpenSession} sessions={sessions} />
         </Section>
       ))}
       {/* the sessions with no plan and no project, under the last project; hidden while a search or a project pick narrows the page */}
-      {stats && !narrowed && !filter.project && stats.free.runs > 0 && (
-        <Section id={FREE_SECTION} title="No project" extra={`${nf(stats.free.sessions)} ${stats.free.sessions === 1 ? "session" : "sessions"}${headStat(stats.free)}`}>
+      {stats && !narrowed && !filter.project && (stats.free.runs > 0 || (stats.free.all ?? 0) > 0) && (
+        <Section id={FREE_SECTION} title="No project" extra={`${nf(stats.free.all ?? stats.free.sessions)} ${(stats.free.all ?? stats.free.sessions) === 1 ? "session" : "sessions"}${headStat(stats.free)}`}>
           <div data-project-free>
-            <p className="muted small">Sessions started with no plan and no project. Their runs read the default project's KB.</p>
-            <StatBlock stat={stats.free} days={stats.days} onOpenSession={onOpenSession} />
+            <p className="muted small">Sessions started with no plan and no project. Their runs read the default project's KB. Move puts a session into a project.</p>
+            <StatBlock stat={stats.free} days={stats.days} onOpenSession={onOpenSession} list={sessions && stats.free.all != null ? sessions("", stats.free.all) : undefined} />
           </div>
         </Section>
       )}
@@ -163,16 +168,21 @@ export function NoProjectChip({ onOpen }: { onOpen?: () => void }) {
 }
 
 // on a fold's header: only what is at work now and the cost, so the header stays one short line
+// every session of one project, drawn by the page that holds the data (ProjectsView); total: the bridge's count
+type SessionList = (project: string, total: number) => ReactNode;
+const allOf = (s?: ProjectStat) => (s?.all != null ? ` · ${nf(s.all)} ${s.all === 1 ? "session" : "sessions"}` : "");
 const headStat = (s?: ProjectStat) => (s ? `${s.running ? ` · ${s.running} running` : ""}${s.held ? ` · ${s.held} held` : ""} · ${usd2(s.costUsd)}` : "");
 
 // One project's runs: the line of numbers, then its sessions as plain lines (state, when, title, runs, cost)
-function StatBlock({ stat, days, onOpenSession }: { stat: ProjectStat | null | undefined; days: number; onOpenSession?: (id: string) => void }) {
+// list: every session of the project, 10 a page (it replaces the short list of the newest ones)
+function StatBlock({ stat, days, onOpenSession, list }: { stat: ProjectStat | null | undefined; days: number; onOpenSession?: (id: string) => void; list?: ReactNode }) {
   if (stat === undefined) return <p className="muted small" aria-busy="true" data-stat>Sessions and runs loading</p>;
   if (stat === null) return <p className="muted small" data-stat>Sessions and runs are not counted yet: press Update on the bridge under Bridge health.</p>;
   return (
     <>
       <p className="small pj-stat" data-stat>{statLine(stat, days)}{stat.lastAt ? ` · last run ${ago(stat.lastAt + "Z")}` : ""}</p>
-      {stat.top.length > 0 && (
+      {list}
+      {!list && stat.top.length > 0 && (
         <>
           <p className="muted small pj-sub">Sessions{stat.sessions > stat.top.length ? ` (${stat.top.length} of ${stat.sessions}: at work first, then newest)` : ""}</p>
           <ul className="pj-tree pj-sessions">
@@ -193,8 +203,8 @@ function StatBlock({ stat, days, onOpenSession }: { stat: ProjectStat | null | u
   );
 }
 
-function ProjectCard({ g, projects, recsLoaded, press, stat, days = 30, onStart, onOpenSession }: { g: ProjectGroup; projects: Project[]; recsLoaded: boolean; press: Press;
-  stat?: ProjectStat | null; days?: number; onStart?: (project: string) => void; onOpenSession?: (id: string) => void }) {
+function ProjectCard({ g, projects, recsLoaded, press, stat, days = 30, onStart, onOpenSession, sessions }: { g: ProjectGroup; projects: Project[]; recsLoaded: boolean; press: Press;
+  stat?: ProjectStat | null; days?: number; onStart?: (project: string) => void; onOpenSession?: (id: string) => void; sessions?: SessionList }) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(g.project.name);
   const [moving, setMoving] = useState("");
@@ -227,7 +237,7 @@ function ProjectCard({ g, projects, recsLoaded, press, stat, days = 30, onStart,
         </button>
         {g.isDefault && <span className="muted small">a new plan with no project goes here</span>}
       </div>
-      <StatBlock stat={stat} days={days} onOpenSession={onOpenSession} />
+      <StatBlock stat={stat} days={days} onOpenSession={onOpenSession} list={sessions && stat?.all != null ? sessions(g.project.id, stat.all) : undefined} />
       {g.plans.length === 0 && <p className="muted small">No plans here. Move on a plan moves it here, and its KB records follow it.</p>}
       {g.plans.length > 0 && <p className="muted small pj-sub">Plans</p>}
       <ul className="pj-tree">

@@ -14,7 +14,7 @@ export const COST_CAP = 5; // the owner, 2026-12-16: "make 5$ as first cost cap"
 export const CONTEXT_LIMIT = 1_000_000; // tokens (bigjob.py CONTEXT_LIMIT); settings/projects.contextLimit overrides
 
 export type { ProjectSettings };
-export type ProjectOp = "create" | "rename" | "set_default" | "delete" | "move_plan" | "set_cost_cap";
+export type ProjectOp = "create" | "rename" | "set_default" | "delete" | "move_plan" | "set_cost_cap" | "move_session";
 
 const newId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 20);
 const send = async (f: Record<string, unknown>) => {
@@ -23,8 +23,8 @@ const send = async (f: Record<string, unknown>) => {
   return id;
 };
 // The owner's press on the Projects page or the Settings group "Projects and jobs" (runs.py _projects)
-export const sendProjects = (machine: string, op: ProjectOp, on: { project?: string; name?: string; planId?: string; value?: number }, words: string) =>
-  send({ action: "projects", machine, op, project: on.project ?? "", name: on.name ?? "", planId: on.planId ?? "", ...(on.value != null ? { value: on.value } : {}), ownerText: words });
+export const sendProjects = (machine: string, op: ProjectOp, on: { project?: string; name?: string; planId?: string; value?: number; session?: string }, words: string) =>
+  send({ action: "projects", machine, op, project: on.project ?? "", name: on.name ?? "", planId: on.planId ?? "", ...(on.session ? { session: on.session } : {}), ...(on.value != null ? { value: on.value } : {}), ownerText: words });
 // The owner's Go on (with a new cost cap) or Stop on a big job (runs.py _bigjob_owner)
 export const sendBigJob = (machine: string, op: "go_on" | "stop", jobId: string, cap: number | null, words: string) =>
   send({ action: "bigjob", machine, op, jobId, ...(cap != null ? { cap } : {}), ownerText: words });
@@ -135,7 +135,11 @@ export const sortJobs = (jobs: readonly BigJob[]) => [...jobs].sort((a, b) =>
 // each project's sessions, runs and cost once (projects.py stats, record projectStats/now); the page reads that one
 // record while the Projects tab is open. free: the runs of sessions with no plan and no project.
 export type SessionStat = { id: string; title: string; runs: number; costUsd: number; running: number; held: number; lastAt: string };
-export type ProjectStat = { sessions: number; runs: number; costUsd: number; running: number; held: number; lastAt: string; top: SessionStat[] };
+// all: every session of the project, of any age (a bridge older than 2026-12-24 sends none)
+export type ProjectStat = { sessions: number; runs: number; costUsd: number; running: number; held: number; lastAt: string; top: SessionStat[]; all?: number };
+// One session's link (projects.py sessionLinks): its project ("" = none), its numbers of every age, its state now.
+// sort: at work first, then held, then newest. movable: no plan decides its project. byHand: the owner moved it.
+export type SessionLink = SessionStat & { project: string; sort: string; movable: boolean; byHand: boolean };
 export type ProjectStats = { at: string; days: number; projects: Record<string, ProjectStat>; free: ProjectStat; linked?: Record<string, string> };
 // a session with no plan and no project (the owner, 2026-12-22: "A. Keep the group, add a link on each free session").
 // false while the counts are not read, or come from a bridge too old to list the linked sessions: never a wrong chip

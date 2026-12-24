@@ -11,7 +11,7 @@ import { useSettings, type TabId } from "./prefs";
 import { signOut } from "firebase/auth";
 import { auth, db } from "./firebase";
 import { isLocal, localSignOut } from "./local";
-import { RECENT_DAYS, isRead, newestFirst, useInbox, useJobs, useLeft, useMachines, usePager, usePlanInbox, usePlan, usePlanRuns, usePlans, planToShow, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
+import { RECENT_DAYS, isRead, newestFirst, useInbox, useJobs, useLeft, useMachines, usePager, usePlanInbox, usePlan, usePlanRuns, usePlans, planToShow, useProjects, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
 import { PlaySessions } from "./PlaySessions";
 import { BoxChips, JobList, MessageBox, ModeSwitch, PlanFromSession, RunList, SearchBox } from "./Runs";
 import { StartDialog, type StartKind } from "./StartDialog";
@@ -57,9 +57,10 @@ import { Md } from "./Markdown";
 import { Section } from "./Section";
 import { DigestView, LocalSearch } from "./LocalSearch";
 import { RecordsSide, RecordsView, useRecords } from "./Records";
-import { NoProjectChip, ProjectsSide, ProjectsView, useProjectsData } from "./Projects";
+import { ProjectsSide, ProjectsView, useProjectsData } from "./Projects";
+import { SessionChip, useMoveSession } from "./SessionProject";
 import { BigJobList } from "./BigJobs";
-import { FREE_SECTION, isFree, useBigJobs, useProjectStats } from "./projectData";
+import { FREE_SECTION, useBigJobs, useProjectStats } from "./projectData";
 import { InboxList, InboxView, cancelPending, isWaiting, shownItem } from "./Inbox";
 import { WaitingCards } from "./WaitingCards";
 import { usePhone } from "./phone";
@@ -343,6 +344,18 @@ export function Dashboard() {
   // free sessions carry a "no project" chip; a press opens the group "No project" on the Projects page (its fold is
   // set open first, the page then scrolls to it once it is drawn)
   const projectStats = useProjectStats(tab === "sessions");
+  // every session row shows its project; a session with none carries the move list (the owner, 2026-12-24)
+  const sessionProjects = useProjects();
+  // a press on a session's project chip: that project alone on the Projects page, its fold open on its sessions
+  const openProjectFold = (id: string) => {
+    try {
+      localStorage.setItem("aad.sections", JSON.stringify({ ...JSON.parse(localStorage.getItem("aad.sections") ?? "{}"), ["projects." + id]: true }));
+    } catch { /* a browser with no storage: the project opens by its own header */ }
+    setPickedProject(id);
+    goTab("projects");
+    if (keyNav) closeItems(); // the session popup of a wide screen closes, so the project itself shows
+  };
+  const sessionMover = useMoveSession(sessionProjects);
   const openFree = () => {
     try {
       localStorage.setItem("aad.sections", JSON.stringify({ ...JSON.parse(localStorage.getItem("aad.sections") ?? "{}"), [FREE_SECTION]: true }));
@@ -604,12 +617,14 @@ export function Dashboard() {
         <div className="pad">
           <LocalSearch onPick={openSession} />
         </div>
+        {sessionMover.error && <p className="bad small pad" role="alert">{sessionMover.error}</p>}
         <ul className="list">
           {shown.map((s) => (
             <li key={s.id} className={s.id === current?.id ? "row on" : "row"} onClick={() => setPicked(s.id)}>
               <span className={isActive(s) ? "dot live" : "dot"} />
               <div className="grow">
-                <div className="title"><PersonalTag x={s} />{isFree(projectStats, s.id) && <NoProjectChip onOpen={openFree} />}{s.title}</div>
+                <div className="title"><PersonalTag x={s} /><SessionChip stats={projectStats} projects={sessionProjects} sessionId={s.id} title={s.title} moved={sessionMover.moved} onMove={sessionMover.move}
+                  onOpenProject={openProjectFold} onOpenFree={openFree} />{s.title}</div>
                 <div className="muted small">
                   {s.workType} · {ago(s.lastAt)} · {num(s.tokens.total)} tok · {usd(s.tokens.costUsd)}
                 </div>

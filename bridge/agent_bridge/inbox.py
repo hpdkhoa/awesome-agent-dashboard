@@ -1115,7 +1115,7 @@ class Inbox:
         # the page's New plan picks the project (plan 54825b10 s4): the start command carries it; the session's own
         # project argument wins, a project that is gone since falls back to the default
         if not project:
-            picked = str((self.running_command() or {}).get("project") or "")
+            picked = str((self.running_command() or {}).get("project") or "") or projects.session_project(self.store, self.session_id)
             project = picked if picked and projects.get(self.store, picked) else ""
         if project and not projects.get(self.store, project):
             names = ", ".join(p["id"] for p in projects.all_projects(self.store)) or "none"

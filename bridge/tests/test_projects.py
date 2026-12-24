@@ -251,3 +251,61 @@ def test_only_a_free_session_reads_another_projects_kb_and_only_that_project(sto
     assert projects.reader_for(store, game, {"id": "c", "planId": "p1"}, "s9") == projects.REFUSED  # wall 2: project work
     store.update("plans/p1", {"sessionId": "s8"})
     assert projects.reader_for(store, game, None, "s8") == projects.REFUSED
+
+
+# -- A session belongs to a project (the owner, 2026-12-24: "A. Stays "no project", you move it by hand") --------------
+def _sessions(store):
+    projects.ensure(store)
+    projects.create(store, "Game")
+    store.put_many({"plans/p1": {"id": "p1", "title": "plan 1", "project": "kai", "sessionId": "s-plan"},
+                    "sessions/s-plan": {"id": "s-plan", "title": "plan work", "lastAt": "2026-12-20T01:00:00Z"},
+                    "sessions/s-free": {"id": "s-free", "title": "free talk", "lastAt": "2026-12-21T01:00:00Z"},
+                    "sessions/s-term": {"id": "s-term", "title": "terminal only", "lastAt": "2026-12-22T01:00:00Z"},
+                    "commands/c1": {"id": "c1", "action": "message", "sessionId": "s-plan", "planId": "p1", "status": "done", "createdAt": "2026-12-20T01:00:00", "costUsd": 1},
+                    "commands/c2": {"id": "c2", "action": "start", "sessionId": "s-free", "status": "running", "createdAt": "2026-12-21T01:00:00", "costUsd": 2}})
+    return datetime(2026, 12, 22, tzinfo=timezone.utc)
+
+
+def test_every_session_gets_a_link_row_and_a_free_one_has_no_project(store):
+    now = _sessions(store)
+    s, links = projects._count(store, now)
+    assert {k: v["project"] for k, v in links.items()} == {"s-plan": "kai", "s-free": "", "s-term": ""}
+    assert links["s-free"]["sort"].startswith("2|") and links["s-term"]["sort"].startswith("0|")  # at work first
+    assert links["s-plan"]["movable"] is False and links["s-free"]["movable"] is True
+    assert s["free"]["all"] == 2 and s["projects"]["kai"]["all"] == 1 and s["projects"]["game"]["all"] == 0
+
+
+def test_the_owner_moves_a_free_session_and_its_runs_count_there(store):
+    now = _sessions(store)
+    assert projects.owner(store, "move_session", "game", session="s-free") == "session s-free moved to game"
+    s, links = projects._count(store, now)
+    assert s["linked"]["s-free"] == "game" and links["s-free"]["byHand"] is True
+    assert s["projects"]["game"]["runs"] == 1 and s["projects"]["game"]["running"] == 1 and s["free"]["runs"] == 0
+    assert projects.session_project(store, "s-free") == "game" and not projects.is_free(store, {}, "s-free")
+    assert store.get("sessionLinks/s-free")["project"] == "game"  # written at once for the page
+    projects.owner(store, "move_session", "game", session="s-term")  # a session with no run on the dashboard moves too
+    assert projects._count(store, now)[0]["projects"]["game"]["all"] == 2
+    projects.owner(store, "move_session", "", session="s-free")  # and back to no project
+    assert projects.is_free(store, {}, "s-free") and "s-free" not in projects.stats(store, now)["linked"]
+
+
+def test_a_session_that_works_for_a_plan_is_never_moved_by_hand(store):
+    _sessions(store)
+    with pytest.raises(ValueError, match="follows its plan's project"):
+        projects.owner(store, "move_session", "game", session="s-plan")
+    with pytest.raises(ValueError, match="No project"):
+        projects.owner(store, "move_session", "nope", session="s-free")
+
+
+def test_publish_writes_a_link_row_only_when_it_changed(store):
+    _sessions(store)
+    state: dict = {}
+    assert projects.publish_stats(store, state, every=0)
+    before = store.stamps("sessionLinks")
+    store.put_many({"commands/c3": {"id": "c3", "action": "message", "sessionId": "s-free", "status": "done", "createdAt": "2026-12-21T02:00:00"}})
+    projects.publish_stats(store, state, every=0)
+    after = store.stamps("sessionLinks")
+    assert sorted(k for k in after if after[k] != before[k]) == ["s-free"]  # only the row that changed is written
+    store.delete("sessions/s-term")
+    projects.publish_stats(store, state, every=0)
+    assert store.get("sessionLinks/s-term") is None

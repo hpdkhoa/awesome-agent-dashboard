@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 KAI = "kai"
 SETTINGS = "settings/projects"
 COST_CAP = 5.0
-OPS = ("create", "rename", "set_default", "delete", "move_plan", "set_cost_cap")
+OPS = ("create", "rename", "set_default", "delete", "move_plan", "set_cost_cap", "move_session")
 
 
 def _now() -> str:
@@ -181,6 +181,46 @@ def move_plan(store, plan_id: str, to: str) -> int:
     return moved
 
 
+# -- A session belongs to a project (the owner, 2026-12-24: "I'll need it so session belong to a project and in project
+# view I can see which session is running or ran belong to it"; the pick "A. Stays "no project", you move it by hand",
+# note "with the option C where no project is default"). A session that works for a plan follows its plan's project
+# (wall 1: a plan sits in one project). Any other session has no project until the owner moves it by hand, or starts
+# it with a project picked.
+PICKS = "sessionPicks"  # sessionPicks/<session id>: {id, project, at}: where the owner moved the session by hand
+LINKS = "sessionLinks"  # sessionLinks/<session id>: one small row per session for the page (written by publish)
+
+
+def plan_bound(store, sid: str) -> bool:
+    """True when the session holds a plan or one of its runs worked for a plan: its plan's project decides."""
+    if not sid or sid == "unknown":
+        return False
+    if store.where("plans", "sessionId", sid):
+        return True
+    return any(r.get("planId") for r in store.where("commands", "sessionId", sid) if r.get("action") in RUNS)
+
+
+def session_project(store, sid: str) -> str:
+    """The project the owner moved this session to, "" when none (or the project is gone, or a plan decides)."""
+    row = store.get(f"{PICKS}/{sid}") if sid and sid != "unknown" else None
+    pj = str((row or {}).get("project") or "")
+    return pj if pj and get(store, pj) and not plan_bound(store, sid) else ""
+
+
+def move_session(store, sid: str, to: str) -> None:
+    """The owner's move of a session: to a project, or back to no project (to = ""). All its runs with no plan count
+    in that project and its next runs read that project's KB. Refused for a session that works for a plan."""
+    if not sid or sid == "unknown":
+        raise ValueError("No session named.")
+    if to:
+        _must(store, to)
+    if plan_bound(store, sid):
+        raise ValueError(f"Session {sid[:8]} works for a plan and follows its plan's project: move the plan instead.")
+    if to:
+        store.put_many({f"{PICKS}/{sid}": {"id": sid, "project": to, "at": _now()}})
+    elif store.get(f"{PICKS}/{sid}"):
+        store.delete(f"{PICKS}/{sid}")
+
+
 def counts(store) -> dict:
     """{project id: {"plans": n, "records": n}} for the page."""
     out = {p["id"]: {"plans": 0, "records": 0} for p in all_projects(store)}
@@ -193,7 +233,7 @@ def counts(store) -> dict:
     return out
 
 
-def owner(store, op: str, project: str = "", name: str = "", plan: str = "", value=None) -> str:
+def owner(store, op: str, project: str = "", name: str = "", plan: str = "", value=None, session: str = "") -> str:
     """The owner's moves from the Projects page and Settings (a command the bridge runs itself, no Claude run)."""
     if op not in OPS:
         raise ValueError(f"no project action {op!r}; the actions are {', '.join(OPS)}")
@@ -211,6 +251,10 @@ def owner(store, op: str, project: str = "", name: str = "", plan: str = "", val
     if op == "move_plan":
         n = move_plan(store, plan, project)
         return f"plan {plan} moved to {project} with {n} records"
+    if op == "move_session":
+        move_session(store, session, project)
+        publish_now(store)  # the page shows the move at once, not at the next count
+        return f"session {session[:8]} moved to {project or 'no project'}"
     set_cost_cap(store, value)
     return f"cost cap is ${cost_cap(store):.2f}"
 
@@ -231,9 +275,15 @@ def _blank() -> dict:
 
 def stats(store, now: datetime | None = None) -> dict:
     """{"at", "days", "projects": {project id: counts}, "free": counts, "linked": {session id: project id}}. A run's project: its plan's project, else
-    the project its start named (Start here), else the project its session last worked for; a run with none of these
-    is free. counts: sessions, runs and costUsd of the last STATS_DAYS days, running (running or stopping now) and
-    held (new, waiting or paused now), lastAt, and top: the STATS_TOP sessions, the ones at work first."""
+    the project the owner moved its session to, else the project its start named (Start here, the Start box), else the
+    project its session last worked for; a run with none of these is free. counts: sessions, runs and costUsd of the
+    last STATS_DAYS days, running (running or stopping now) and held (new, waiting or paused now), lastAt, top: the
+    STATS_TOP sessions, the ones at work first, and all: every session of the project, of any age."""
+    return _count(store, now)[0]
+
+
+def _count(store, now: datetime | None = None) -> tuple[dict, dict[str, dict]]:
+    """(stats, {session id: its sessionLinks row}): one pass over the plans, the runs and the sessions."""
     from .titles import work_title
 
     now = now or datetime.now(timezone.utc)
@@ -242,33 +292,42 @@ def stats(store, now: datetime | None = None) -> dict:
     fallback = default_project(store)
     plan_of: dict[str, str] = {}
     by_session: dict[str, str] = {}
+    bound: set[str] = set()  # sessions that hold a plan or ran for one: the plan's project decides, never a hand move
     for p in store.find("plans", with_id=True):
         pj = str(p.get("project") or "")
         plan_of[str(p.get("id") or p["__id"])] = pj if pj in ids else fallback
         if p.get("sessionId"):
             by_session[str(p["sessionId"])] = plan_of[str(p.get("id") or p["__id"])]
+            bound.add(str(p["sessionId"]))
     rows = sorted((c for c in store.find("commands") if c.get("action") in RUNS), key=lambda c: str(c.get("createdAt") or "")[:19])
+    bound |= {str(c["sessionId"]) for c in rows if c.get("planId") and c.get("sessionId")}
+    picks = {str(p.get("id") or p["__id"]): str(p.get("project") or "") for p in store.find(PICKS, with_id=True)}
+    picks = {sid: pj for sid, pj in picks.items() if pj in ids and sid not in bound}
 
     def own(c: dict) -> str:
         if c.get("planId") and str(c["planId"]) in plan_of:
             return plan_of[str(c["planId"])]
+        if str(c.get("sessionId") or "") in picks:
+            return picks[str(c["sessionId"])]
         pj = str(c.get("project") or "")
         return pj if pj in ids else ""
 
     for c in rows:  # oldest first: the project a session worked for last wins
         if own(c) and c.get("sessionId"):
             by_session[str(c["sessionId"])] = own(c)
+    by_session.update(picks)  # the owner's own move, also for a session with no run on the dashboard
     out: dict[str, dict] = {}
     sess: dict[tuple[str, str], dict] = {}
+    ever: dict[str, dict] = {}  # every session with a run, of any age: its runs, cost and state now
     for c in rows:
         at, status = str(c.get("createdAt") or "")[:19], c.get("status")
         running, held = status in ("running", "stopping"), status in ("new", "waiting", "paused")
-        if at < since and not running and not held:
-            continue
         sid = str(c.get("sessionId") or "")
-        pj = own(c) or by_session.get(sid, "")
         cost = float(c.get("costUsd") or 0)
-        for g in (out.setdefault(pj, _blank()), sess.setdefault((pj, sid), {"id": sid, **_blank()}) if sid else None):
+        recent = at >= since or running or held
+        pj = own(c) or by_session.get(sid, "")
+        for g in (out.setdefault(pj, _blank()) if recent else None, (sess.setdefault((pj, sid), {"id": sid, **_blank()}) if sid else None) if recent else None,
+                  ever.setdefault(sid, {"id": sid, **_blank()}) if sid and sid != "unknown" else None):
             if g is not None:
                 g["runs"] += 1
                 g["costUsd"] += cost
@@ -277,30 +336,68 @@ def stats(store, now: datetime | None = None) -> dict:
                 g["lastAt"] = max(g["lastAt"], at)
     for (pj, _sid) in sess:
         out[pj]["sessions"] += 1
+
+    def title_of(row: dict) -> str:
+        title = str(row.get("title") or "").strip() or str(row.get("firstPrompt") or "").strip().split("\n")[0]
+        return (work_title(title) or title)[:160]  # an older title still carries a handoff wrapper (titles.py)
+
+    docs = {str(d.get("id") or d["__id"]): d for d in store.find("sessions", with_id=True)}
     for pj, g in out.items():
         mine = sorted((s for (k, _), s in sess.items() if k == pj), key=lambda s: (s["running"] + s["held"] > 0, s["lastAt"]), reverse=True)
         for s in mine[:STATS_TOP]:
-            row = store.get(f"sessions/{s['id']}") or {}
-            title = str(row.get("title") or "").strip() or str(row.get("firstPrompt") or "").strip().split("\n")[0]
-            title = work_title(title) or title  # an older title still carries a handoff wrapper (titles.py)
-            g["top"].append({"id": s["id"], "title": title[:160], "runs": s["runs"], "costUsd": round(s["costUsd"], 2),
+            g["top"].append({"id": s["id"], "title": title_of(docs.get(s["id"]) or {}), "runs": s["runs"], "costUsd": round(s["costUsd"], 2),
                              "running": s["running"], "held": s["held"], "lastAt": s["lastAt"]})
         g["costUsd"] = round(g["costUsd"], 2)
-    return {"at": now.isoformat(timespec="seconds"), "days": STATS_DAYS,
-            "projects": {pid: out.get(pid) or _blank() for pid in sorted(ids)}, "free": out.get("") or _blank(),
-            # every session that ever worked for a project, of any age: a session not in it is free, and the page
-            # marks it "no project" (the owner, 2026-12-22: "A. Keep the group, add a link on each free session")
-            "linked": dict(sorted(by_session.items()))}
+    # one row per session, of any age, also a session that never ran on the dashboard (started in a terminal)
+    links: dict[str, dict] = {}
+    all_of: dict[str, int] = {}
+    for sid in sorted(set(docs) | set(ever)):
+        e, d = ever.get(sid) or _blank(), docs.get(sid) or {}
+        pj = by_session.get(sid, "")
+        last = max(e["lastAt"], str(d.get("lastAt") or "")[:19])
+        links[sid] = {"id": sid, "project": pj, "title": title_of(d), "runs": e["runs"], "costUsd": round(e["costUsd"], 2),
+                      "running": e["running"], "held": e["held"], "lastAt": last,
+                      # the page's order: at work first, then held, then the newest (one field, so it pages by 10)
+                      "sort": f"{2 if e['running'] else 1 if e['held'] else 0}|{last}",
+                      "movable": sid not in bound, "byHand": sid in picks}
+        all_of[pj] = all_of.get(pj, 0) + 1
+    projects_out = {pid: {**(out.get(pid) or _blank()), "all": all_of.get(pid, 0)} for pid in sorted(ids)}
+    return ({"at": now.isoformat(timespec="seconds"), "days": STATS_DAYS,
+             "projects": projects_out, "free": {**(out.get("") or _blank()), "all": all_of.get("", 0)},
+             # every session that belongs to a project, of any age: a session not in it is free, and the page
+             # marks it "no project" (the owner, 2026-12-22: "A. Keep the group, add a link on each free session")
+             "linked": dict(sorted(by_session.items()))}, links)
+
+
+def _write_links(store, links: dict[str, dict], known: dict[str, dict] | None) -> dict[str, dict]:
+    """Writes only the sessionLinks rows that changed and drops the rows of sessions that are gone. known: the rows
+    as last written (None: read them from the store)."""
+    if known is None:
+        known = {str(d.get("id") or d["__id"]): {k: v for k, v in d.items() if k != "__id"} for d in store.find(LINKS, with_id=True)}
+    todo = {f"{LINKS}/{sid}": row for sid, row in links.items() if known.get(sid) != row}
+    if todo:
+        store.put_many(todo)
+    for sid in set(known) - set(links):
+        store.delete(f"{LINKS}/{sid}")
+    return links
+
+
+def publish_now(store) -> None:
+    """Counts and writes at once (after the owner's move of a session)."""
+    s, links = _count(store)
+    _write_links(store, links, None)  # the rows first: the page reads them again when the count moves
+    store.put_many({STATS: s})
 
 
 def publish_stats(store, state: dict, every: float = 10.0, clock=time.time) -> bool:
     """Writes projectStats/now when a command changed since the last count, at most once every `every` seconds, and
     only when a number changed. state: the caller's dict, kept between rounds. True when it wrote."""
-    seq = store.seq("commands")
+    seq = (store.seq("commands"), store.seq("sessions"), store.seq(PICKS), store.seq("plans"))
     if seq == state.get("seq") or clock() - state.get("at", 0.0) < every:
         return False
-    s = stats(store)
+    s, links = _count(store)
     state.update(seq=seq, at=clock())
+    state["links"] = _write_links(store, links, state.get("links"))  # a session's row: written only when it changed
     body = {k: v for k, v in s.items() if k != "at"}
     if body == state.get("body"):
         return False
@@ -329,6 +426,8 @@ def is_free(store, command: dict | None = None, session_id: str = "") -> bool:
     if not session_id or session_id == "unknown":
         return True
     if store.where("plans", "sessionId", session_id):
+        return False
+    if session_project(store, session_id):  # the owner moved it into a project by hand
         return False
     ids = {p["id"] for p in all_projects(store)}
     return not any(r.get("planId") or str(r.get("project") or "") in ids

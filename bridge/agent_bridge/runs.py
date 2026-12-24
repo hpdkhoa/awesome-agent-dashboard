@@ -1479,7 +1479,9 @@ class Runs:
             except Exception:  # noqa: BLE001
                 pass
             # a start from Present names its project (Present.tsx): with no plan, its records come from that project
-            rec.project = str(c.get("project") or "")
+            # a session the owner moved into a project reads that project (projects.session_project, 2026-12-24)
+            from . import projects
+            rec.project = str(c.get("project") or "") or projects.session_project(self.store, str(c.get("sessionId") or ""))
             got = rec.gate_for_run(text, str(c.get("planId") or ""), str(c.get("stepId") or ""))
         except Exception as e:  # noqa: BLE001: the run goes on, the row says why it got no records
             return text, {"kb": {"given": [], "error": f"{type(e).__name__}: {str(e)[:200]}", "at": now_iso()}}
@@ -2205,13 +2207,13 @@ class Runs:
 
     def _projects(self, c: dict) -> str:
         """The owner's buttons on the Projects page and the Settings group "Projects and jobs" (projects.owner; plan
-        54825b10): make, rename, set default, delete, move a plan, set the cost cap. Bridge work only, no Claude run.
+        54825b10): make, rename, set default, delete, move a plan, set the cost cap, move a session. Bridge work only, no Claude run.
         Done, the command goes; refused, it stays failed with why, for the page to show."""
         from . import projects
         path = f"commands/{c['id']}"
         try:
             said = projects.owner(self.store, str(c.get("op") or ""), str(c.get("project") or ""), str(c.get("name") or ""),
-                                  str(c.get("planId") or ""), c.get("value"))
+                                  str(c.get("planId") or ""), c.get("value"), str(c.get("session") or ""))
         except ValueError as e:
             self.store.update(path, {"status": "failed", "endedAt": now_iso(), "error": str(e)})
             return f"{c['id']}: projects refused, {e}"

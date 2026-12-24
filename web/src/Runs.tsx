@@ -90,10 +90,13 @@ export function StartForm({ plan = false, personal = false, project: preset = ""
   const [pickedProject, setPickedProject] = useState(preset);
   const fallbackProject = defaultOf(projectSettings, projects ?? []);
   const project = projects?.some((p) => p.id === pickedProject) ? pickedProject : fallbackProject;
+  // a session's own project (the owner, 2026-12-24: "A. Stays "no project" ...", note "with the option C where no
+  // project is default"): the pick is always shown, "No project" is its first choice and is picked until he changes it
+  const sessionProject = !plan && !local && projects?.some((p) => p.id === pickedProject) ? pickedProject : "";
   // way 2 (the owner, 2026-12-22: "A. Chips in the Start box + #project in /r", "this default collapsed"): the projects
   // a free session asks; the row is folded on every open and shows only on a free start (no plan, no Start here)
   const [ask, setAsk] = useState<string[]>([]);
-  const canAsk = !plan && !local && !preset && !!projects?.length;
+  const canAsk = !plan && !local && !sessionProject && !!projects?.length;
   const asked = canAsk ? ask.filter((id) => projects!.some((p) => p.id === id)) : [];
 
   async function start() {
@@ -104,7 +107,7 @@ export function StartForm({ plan = false, personal = false, project: preset = ""
     try {
       if (local) await localRun(t.box, t.model, prompt.trim(), files, t.server, t.effort, personal);
       else await startRun(t.box, path, plan ? planPrompt(prompt.trim()) : prompt.trim(), { model: t.model, effort: t.effort }, plan || keep, personal,
-        (plan || preset) && projects?.length ? { project } : asked.length ? { askProjects: asked } : undefined);
+        plan && projects?.length ? { project } : sessionProject ? { project: sessionProject } : asked.length ? { askProjects: asked } : undefined);
       if (!local) keepFolder(path); // the folder /r and /p use when @ is left out (codes.ts)
       setPrompt("");
       setAsk([]);
@@ -129,10 +132,11 @@ export function StartForm({ plan = false, personal = false, project: preset = ""
       )}
       {!local && path && <p className="muted small pick-full">{path}</p>}
       {plan && <PlanSetupHints t={t} hasFolder={!!path} />}
-      {(plan || (!!preset && !local)) && !!projects?.length && (
+      {(plan || !local) && !!projects?.length && (
         <label className="small start-project" data-mark="project">Project{" "}
-          <select value={project} onChange={(e) => setPickedProject(e.target.value)} aria-label={plan ? "The plan's project" : "The session's project"}>
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}{p.id === fallbackProject ? " (default)" : ""}</option>)}
+          <select value={plan ? project : sessionProject} onChange={(e) => setPickedProject(e.target.value)} aria-label={plan ? "The plan's project" : "The session's project"}>
+            {!plan && <option value="">No project</option>}
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}{plan && p.id === fallbackProject ? " (default)" : ""}</option>)}
           </select>
         </label>
       )}
