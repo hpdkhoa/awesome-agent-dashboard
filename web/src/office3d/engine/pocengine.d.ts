@@ -11,6 +11,11 @@ export class Engine {
      */
     add_mesh(verts: Uint8Array | number[], idx: Uint32Array | number[]): number;
     /**
+     * 3D mode: a see-through mesh of light (a shield, a beam): the same vertex layout, drawn after the solid meshes and
+     * added onto them (no depth write, no shadow); mesh.wgsl fs_fx. The owner, 2026-12-24: "I want a void shield"
+     */
+    add_mesh_fx(verts: Uint8Array | number[], idx: Uint32Array | number[]): number;
+    /**
      * add an RGBA texture (straight alpha); premultiplied and mip-mapped here
      */
     add_texture(w: number, h: number, data: Uint8Array | number[]): number;
@@ -70,6 +75,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_engine_free: (a: number, b: number) => void;
     readonly engine_add_mesh: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly engine_add_mesh_fx: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly engine_add_texture: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly engine_add_texture_named: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
     readonly engine_backend: (a: number) => [number, number];
@@ -88,8 +94,8 @@ export interface InitOutput {
     readonly wasm_bindgen_4824cd55fa362f71___convert__closures_____invoke___js_sys_87abd1461b461a4f___Function_fn_wasm_bindgen_4824cd55fa362f71___JsValue_____wasm_bindgen_4824cd55fa362f71___sys__Undefined___js_sys_87abd1461b461a4f___Function_fn_wasm_bindgen_4824cd55fa362f71___JsValue_____wasm_bindgen_4824cd55fa362f71___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_4824cd55fa362f71___convert__closures_____invoke___wasm_bindgen_4824cd55fa362f71___JsValue__core_608f92abc48d28da___result__Result_____wasm_bindgen_4824cd55fa362f71___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_4824cd55fa362f71___convert__closures_____invoke___wasm_bindgen_4824cd55fa362f71___sys__JsNullable_wgpu_ff335b03108287a3___backend__webgpu__webgpu_sys__gen_GpuAdapter__GpuAdapter___core_608f92abc48d28da___result__Result_____wasm_bindgen_4824cd55fa362f71___JsError___true_: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_4824cd55fa362f71___convert__closures_____invoke___wasm_bindgen_4824cd55fa362f71___sys__JsNullable_wgpu_ff335b03108287a3___backend__webgpu__webgpu_sys__gen_GpuAdapter__GpuAdapter___core_608f92abc48d28da___result__Result_____wasm_bindgen_4824cd55fa362f71___JsError___true__20: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_4824cd55fa362f71___convert__closures_____invoke___wasm_bindgen_4824cd55fa362f71___sys__JsNullable_wgpu_ff335b03108287a3___backend__webgpu__webgpu_sys__gen_GpuAdapter__GpuAdapter___core_608f92abc48d28da___result__Result_____wasm_bindgen_4824cd55fa362f71___JsError___true__21: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_4824cd55fa362f71___convert__closures_____invoke___wasm_bindgen_4824cd55fa362f71___sys__JsNullable_wgpu_ff335b03108287a3___backend__webgpu__webgpu_sys__gen_GpuAdapter__GpuAdapter___core_608f92abc48d28da___result__Result_____wasm_bindgen_4824cd55fa362f71___JsError___true__22: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_4824cd55fa362f71___convert__closures_____invoke___wgpu_ff335b03108287a3___backend__webgpu__webgpu_sys__gen_GpuUncapturedErrorEvent__GpuUncapturedErrorEvent______true_: (a: number, b: number, c: any) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

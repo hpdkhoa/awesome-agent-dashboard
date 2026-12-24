@@ -32,7 +32,7 @@ pub struct Engine {
 /// 3D mode (mode 4): meshes, instances, camera, shadow map, MSAA targets
 struct Mode3 {
     meshes: Vec<(wgpu::Buffer, wgpu::Buffer, u32)>, inst: Vec<f32>, cam: Vec<f32>,
-    pipe: wgpu::RenderPipeline, spipe: wgpu::RenderPipeline, ubuf: wgpu::Buffer, bg0: wgpu::BindGroup, bg1: wgpu::BindGroup,
+    pipe: wgpu::RenderPipeline, spipe: wgpu::RenderPipeline, fxpipe: wgpu::RenderPipeline, fx: Vec<bool>, ubuf: wgpu::Buffer, bg0: wgpu::BindGroup, bg1: wgpu::BindGroup,
     sview: wgpu::TextureView, ibuf: wgpu::Buffer, icap: usize, msaa: Option<(wgpu::TextureView, wgpu::TextureView, wgpu::TextureView, u32, u32)>,
     shadow_dirty: bool,
 }
@@ -110,9 +110,9 @@ impl Engine {
         };
         let view = frame.texture.create_view(&Default::default());
         let mut enc = self.device.create_command_encoder(&Default::default());
-        let draw_runs = |pass: &mut wgpu::RenderPass, meshes: &Vec<(wgpu::Buffer, wgpu::Buffer, u32)>, ibuf: &wgpu::Buffer| {
+        let draw_runs = |pass: &mut wgpu::RenderPass, meshes: &Vec<(wgpu::Buffer, wgpu::Buffer, u32)>, ibuf: &wgpu::Buffer, fxs: &Vec<bool>, fx: bool| {
             pass.set_vertex_buffer(1, ibuf.slice(..));
-            for (m, k0, c) in &runs { if let Some((vb, ib, ni)) = meshes.get(*m) {
+            for (m, k0, c) in &runs { if fxs.get(*m).copied().unwrap_or(false) != fx { continue; } if let Some((vb, ib, ni)) = meshes.get(*m) {
                 pass.set_vertex_buffer(0, vb.slice(..)); pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..*ni, 0, *k0..*k0 + *c);
             } }
@@ -121,7 +121,7 @@ impl Engine {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("shadow"), color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &self.m3.sview, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }), stencil_ops: None }),
                 ..Default::default() });
-            if n > 0 { pass.set_pipeline(&self.m3.spipe); pass.set_bind_group(0, &self.m3.bg0, &[]); draw_runs(&mut pass, &self.m3.meshes, &self.m3.ibuf); }
+            if n > 0 { pass.set_pipeline(&self.m3.spipe); pass.set_bind_group(0, &self.m3.bg0, &[]); draw_runs(&mut pass, &self.m3.meshes, &self.m3.ibuf, &self.m3.fx, false); }
         }
         {   // the town: colour + glow, 4x MSAA, resolved into the scene and glow targets the post pass reads
             let (mc, mg, md, _, _) = self.m3.msaa.as_ref().unwrap();
@@ -133,7 +133,8 @@ impl Engine {
                     Some(wgpu::RenderPassColorAttachment { view: mg, depth_slice: None, resolve_target: Some(gv), ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Discard } })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: md, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }), stencil_ops: None }),
                 ..Default::default() });
-            if n > 0 { pass.set_pipeline(&self.m3.pipe); pass.set_bind_group(0, &self.m3.bg0, &[]); pass.set_bind_group(1, &self.m3.bg1, &[]); draw_runs(&mut pass, &self.m3.meshes, &self.m3.ibuf); }
+            if n > 0 { pass.set_pipeline(&self.m3.pipe); pass.set_bind_group(0, &self.m3.bg0, &[]); pass.set_bind_group(1, &self.m3.bg1, &[]); draw_runs(&mut pass, &self.m3.meshes, &self.m3.ibuf, &self.m3.fx, false);
+                if self.m3.fx.iter().any(|f| *f) { pass.set_pipeline(&self.m3.fxpipe); draw_runs(&mut pass, &self.m3.meshes, &self.m3.ibuf, &self.m3.fx, true); } }
         }
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: None,
@@ -166,8 +167,11 @@ impl Engine {
         use wgpu::util::DeviceExt;
         let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("m3v"), contents: &verts, usage: wgpu::BufferUsages::VERTEX });
         let ib = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("m3i"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX });
-        self.m3.meshes.push((vb, ib, idx.len() as u32)); self.m3.shadow_dirty = true; self.m3.meshes.len() - 1
+        self.m3.meshes.push((vb, ib, idx.len() as u32)); self.m3.fx.push(false); self.m3.shadow_dirty = true; self.m3.meshes.len() - 1
     }
+    /// 3D mode: a see-through mesh of light (a shield, a beam): the same vertex layout, drawn after the solid meshes and
+    /// added onto them (no depth write, no shadow); mesh.wgsl fs_fx. The owner, 2026-12-24: "I want a void shield"
+    pub fn add_mesh_fx(&mut self, verts: Vec<u8>, idx: Vec<u32>) -> usize { let i = self.add_mesh(verts, idx); self.m3.fx[i] = true; i }
     /// 3D mode camera and light (mesh.wgsl struct U): view-projection 16, sun view-projection 16, eye xyz + time,
     /// sun direction + night, sun colour + shadow strength, sky ambient + exposure, ground ambient + fog density,
     /// fog colour + light count, then 64 lights (position + radius, colour + intensity; pad to 512 floats), then the lamp
@@ -455,6 +459,18 @@ pub async fn start(canvas: web_sys::HtmlCanvasElement) -> Result<Engine, JsValue
             targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: None, write_mask: wgpu::ColorWrites::ALL }),
                 Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
         multiview_mask: None, cache: None });
+    // see-through meshes of light: the same pass, after the solid ones; added onto the colour and the glow, depth tested, never written
+    let addb = Some(wgpu::BlendState { color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+        alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add } });
+    let fx_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: Some("fx"), layout: Some(&mlay),
+        vertex: wgpu::VertexState { module: &mmod, entry_point: Some("vs_mesh"), compilation_options: Default::default(), buffers: &mbufs },
+        primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+        depth_stencil: Some(wgpu::DepthStencilState { format: wgpu::TextureFormat::Depth24Plus, depth_write_enabled: Some(false), depth_compare: Some(wgpu::CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
+        multisample: wgpu::MultisampleState { count: 4, ..Default::default() },
+        fragment: Some(wgpu::FragmentState { module: &mmod, entry_point: Some("fs_fx"), compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: addb, write_mask: wgpu::ColorWrites::ALL }),
+                Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8Unorm, blend: addb, write_mask: wgpu::ColorWrites::ALL })] }),
+        multiview_mask: None, cache: None });
     let s_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: Some("shadow"), layout: Some(&slay),
         vertex: wgpu::VertexState { module: &mmod, entry_point: Some("vs_shadow"), compilation_options: Default::default(), buffers: &mbufs },
         primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
@@ -462,7 +478,7 @@ pub async fn start(canvas: web_sys::HtmlCanvasElement) -> Result<Engine, JsValue
         multisample: Default::default(), fragment: Some(wgpu::FragmentState { module: &mmod, entry_point: Some("fs_shadow"), compilation_options: Default::default(), targets: &[] }),
         multiview_mask: None, cache: None });
     let ibuf3 = device.create_buffer(&wgpu::BufferDescriptor { label: Some("m3inst"), size: (256 * INST * 4) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-    let m3 = Mode3 { meshes: vec![], inst: vec![], cam: vec![], pipe: m_pipe, spipe: s_pipe, ubuf, bg0, bg1, sview, ibuf: ibuf3, icap: 256, msaa: None, shadow_dirty: true };
+    let m3 = Mode3 { meshes: vec![], inst: vec![], cam: vec![], pipe: m_pipe, spipe: s_pipe, fxpipe: fx_pipe, fx: vec![], ubuf, bg0, bg1, sview, ibuf: ibuf3, icap: 256, msaa: None, shadow_dirty: true };
     let vbuf = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (MAXV * std::mem::size_of::<Vtx>()) as u64,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
     let ibuf = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (MAXV * 3 * 4) as u64,

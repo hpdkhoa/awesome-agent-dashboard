@@ -57,7 +57,7 @@ export function blockLoop(aves: number[], i: number, span: number): Path {
 
 /** one grown street's loop (its points from the ring road to its end, grow.ts chainsOf): out on the walk left of the
  *  middle, a half circle round the end, back on the walk right of it, then the ring road's outer walk across its mouth */
-export function streetLoop(chain: P2[]): Path {
+export function streetLoop(chain: P2[], ring = WALK.outer): Path {
   const s = WALK.side, n = chain.length, pts: P2[] = [], outer: boolean[] = [];
   const push = (q: P2[], o: boolean) => { for (const p of q) { const l = pts[pts.length - 1]; if (l && Math.hypot(l[0] - p[0], l[1] - p[1]) < 1e-4) continue; pts.push(p); outer.push(o); } };
   const dir = (i: number): P2 => { const a = chain[i], b = chain[i + 1], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
@@ -66,7 +66,7 @@ export function streetLoop(chain: P2[]): Path {
   const off = (i: number, side: number): P2 => { const d0 = dir(Math.max(0, i - 1)), d1 = dir(Math.min(n - 2, i)); let nx = -(d0[1] + d1[1]), ny = d0[0] + d1[0]; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
     const c = Math.max(0.86, nx * -d1[1] + ny * d1[0]); return [chain[i][0] + nx * side * s / c, chain[i][1] + ny * side * s / c]; };
   // a walk's first point, slid along the street onto the ring road's outer walk
-  const base = (side: number): P2 => { const p = off(0, side), d = dir(0), b = p[0] * d[0] + p[1] * d[1], c = p[0] * p[0] + p[1] * p[1] - WALK.outer * WALK.outer, t = -b + Math.sqrt(Math.max(0, b * b - c)); return [p[0] + d[0] * t, p[1] + d[1] * t]; };
+  const base = (side: number): P2 => { const p = off(0, side), d = dir(0), b = p[0] * d[0] + p[1] * d[1], c = p[0] * p[0] + p[1] * p[1] - ring * ring, t = -b + Math.sqrt(Math.max(0, b * b - c)); return [p[0] + d[0] * t, p[1] + d[1] * t]; };
   const L0 = base(1), R0 = base(-1);
   let prev = L0; for (let i = 1; i < n; i++) { const q = off(i, 1); push(line(prev, q), false); prev = q; }
   const e = chain[n - 1], de = dir(n - 2), a0 = Math.atan2(de[0], -de[1]); // the left walk's angle round the end
@@ -74,41 +74,42 @@ export function streetLoop(chain: P2[]): Path {
   prev = off(n - 1, -1); for (let i = n - 2; i >= 1; i--) { const q = off(i, -1); push(line(prev, q), false); prev = q; }
   push(line(prev, R0), false);
   const ta = Math.atan2(R0[1], R0[0]), tb = Math.atan2(L0[1], L0[0]); let d = tb - ta; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
-  const back = arc(WALK.outer, ta, ta + d); back.pop(); push(back.slice(1), true);
+  const back = arc(ring, ta, ta + d); back.pop(); push(back.slice(1), true);
   return pathOf(pts, outer, true);
 }
 
 /** the way into the hall from a point on a loop: on along the loop to the outer walk, round it to the east road, along the
  *  road's walk to the gate, up the path to the door */
-export function exitPath(q: Path, s: number, rev: boolean, hall: Hall): Path {
+export function exitPath(q: Path, s: number, rev: boolean, hall: Hall, ring = WALK.outer): Path {
   const pts: P2[] = [], L = len(q);
   let k = 0; const dir = rev ? -1 : 1;
   for (; k < L + 1; k += STEP) { const a = at(q, s + dir * k); pts.push([a.x, a.y]); if (q.outer[a.i] && k > 0) break; }
   const here = pts[pts.length - 1], th = Math.atan2(here[1], here[0]);
-  const gy = hall.gate[1], thg = Math.asin(gy / WALK.outer);
+  const gy = hall.gate[1], thg = Math.asin(gy / ring);
   let d = thg - th; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
-  for (const p of arc(WALK.outer, th, th + d).slice(1)) pts.push(p);
-  const join: P2 = [WALK.outer * Math.cos(thg), gy];
+  for (const p of arc(ring, th, th + d).slice(1)) pts.push(p);
+  const join: P2 = [ring * Math.cos(thg), gy];
   for (const p of line(join, hall.gate).slice(1)) pts.push(p);
   for (const p of line(hall.gate, hall.door).slice(1)) pts.push(p);
   return pathOf(pts, pts.map(() => false), false);
 }
 
 /** the walkers for this set of sessions: new live ones get a block of their own, ended ones walk to the hall */
-export function makeWalk(aves: number[], hall: Hall, streets: P2[][] = []) {
-  const grown = streets.filter((c) => c.length > 1).map(streetLoop);
+/** ring: the round walk the streets start from (the ring road's outer walk; in the free style city the plaza's walk) */
+export function makeWalk(aves: number[], hall: Hall, streets: P2[][] = [], ring = WALK.outer) {
+  const grown = streets.filter((c) => c.length > 1).map((c) => streetLoop(c, ring));
   const W = new Map<string, Walker>();
   let first = true;
   const set = (list: FreeSess[]) => {
     const live = new Set(list.filter((x) => x.live).map((x) => x.id));
     for (const x of list) if (x.live && !W.has(x.id)) {
       // a block of the old town, or one of the grown streets: every street has the same chance
-      const h = hash(x.id), pick = h % (aves.length + grown.length), i = pick % aves.length, span = 1 + ((h >>> 4) % 3), loop = pick < aves.length ? blockLoop(aves, i, span) : grown[pick - aves.length];
+      const h = hash(x.id), pick = h % (aves.length + grown.length), i = aves.length ? pick % aves.length : 0, span = 1 + ((h >>> 4) % 3), loop = pick < aves.length ? blockLoop(aves, i, span) : grown[pick - aves.length];
       W.set(x.id, { id: x.id, loop, s: ((h >>> 8) % 1000) / 1000 * len(loop), sp: WALK.speed, rev: ((h >>> 12) & 1) === 1, walked: 0, look: (h >>> 14) % 5,
         lane: 0.035, exit: null, e: 0, gone: false, x: 0, y: 0, face: 0 });
     }
     // an ended one walks into the hall; on the first read nobody walks there (they are inside already)
-    for (const w of W.values()) if (!live.has(w.id) && !w.exit) { if (first) W.delete(w.id); else { w.exit = exitPath(w.loop, w.s, w.rev, hall); w.e = 0; } }
+    for (const w of W.values()) if (!live.has(w.id) && !w.exit) { if (first) W.delete(w.id); else { w.exit = exitPath(w.loop, w.s, w.rev, hall, ring); w.e = 0; } }
     first = false;
   };
   const tick = (dt: number) => {

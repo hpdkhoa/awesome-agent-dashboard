@@ -9,7 +9,7 @@ import type { Stage } from "./stage";
 import { styleOf, type Tod } from "./styles";
 import { makeFloor, ROLE_RGB, RIG, poseOf, type CutMan, type Nav } from "./cutFloor";
 import type { RoleNow } from "./floorSim";
-import { avenuesOf, makeWalk, type FreeSess, type Hall } from "./freeWalk";
+import { avenuesOf, makeWalk, WALK, type FreeSess, type Hall } from "./freeWalk";
 import { grownTown, greenOf, chainsOf, type Grow } from "./grow";
 export type TownFloor = { id: string; working: number; waits: number };
 export type TownTower = { id: string; name: string; colour: string; floors: TownFloor[] };
@@ -67,6 +67,88 @@ function boxMesh(w: number, d: number, h: number, rgb: number[], emit: number) {
   }
   return { v: new Uint8Array(v), i: new Uint32Array(idx) };
 }
+/** PREVIEW (mothership): a mesh from points [x, y, z, nx, ny, nz, r, g, b, emit] (colour 0..1 sRGB) in the engine's vertex
+ * layout; flag 0 lit, 1 water, 3 unlit; both = also the back faces */
+function rawMesh(vs: number[][], idx: number[], rough: number, flag: number, both = false, metal = 0) {
+  const v = new ArrayBuffer(vs.length * 24), dv = new DataView(v);
+  vs.forEach((q, k) => { const o = k * 24; for (let j = 0; j < 3; j++) dv.setFloat32(o + j * 4, q[j], true);
+    [q[3], q[4], q[5], 0].forEach((c, j) => dv.setInt8(o + 12 + j, Math.round(c * 127)));
+    [q[6], q[7], q[8]].forEach((c, j) => dv.setUint8(o + 16 + j, Math.round(c * 255))); dv.setUint8(o + 19, Math.round(Math.min(8, q[9]) / 8 * 255));
+    [Math.round(rough * 255), Math.round(metal * 255), flag * 60, 0].forEach((c, j) => dv.setUint8(o + 20 + j, c)); });
+  if (both) { const n = idx.length; for (let k = 0; k < n; k += 3) idx.push(idx[k], idx[k + 2], idx[k + 1]); }
+  return { v: new Uint8Array(v), i: new Uint32Array(idx) };
+}
+/** an engine flame: a teardrop along -x (a unit ring at x = 0, a wider ring at -0.22, a narrow one at -0.6, the tip at
+ * -1), unlit; its colour and glow run from c0 at the bell to c1 at the tip, so it fades out instead of ending as a solid cone */
+function flameMesh(c0: number[], c1: number[], e0: number, e1: number) { const vs: number[][] = [], idx: number[] = [], n = 20, rings: [number, number, number][] = [[0, 0.86, 0], [-0.22, 1, 0.25], [-0.6, 0.5, 0.65]];
+  const mix = (k: number) => [c0[0] + (c1[0] - c0[0]) * k, c0[1] + (c1[1] - c0[1]) * k, c0[2] + (c1[2] - c0[2]) * k, e0 + (e1 - e0) * k];
+  for (const [x, r, k] of rings) for (let i = 0; i < n; i++) { const a = i * 2 * Math.PI / n; vs.push([x, r * Math.cos(a), r * Math.sin(a), 0, Math.cos(a), Math.sin(a), ...mix(k)]); }
+  vs.push([-1, 0, 0, -1, 0, 0, ...mix(1)], [0, 0, 0, 1, 0, 0, ...mix(0)]); const tip = 3 * n, cap = 3 * n + 1;
+  for (let q = 0; q < 2; q++) for (let i = 0; i < n; i++) { const a = q * n + i, b2 = q * n + (i + 1) % n; idx.push(a, b2, b2 + n, a, b2 + n, a + n); }
+  for (let i = 0; i < n; i++) idx.push(2 * n + i, 2 * n + (i + 1) % n, tip, (i + 1) % n, i, cap);
+  return rawMesh(vs, idx, 0.5, 3, true); }
+/** a shock diamond in a flame: two cones base to base along x, unit size */
+function diamondMesh(rgb: number[]) { const vs: number[][] = [], idx: number[] = [], n = 12;
+  for (let i = 0; i < n; i++) { const a = i * 2 * Math.PI / n; vs.push([0, Math.cos(a), Math.sin(a), 0, Math.cos(a), Math.sin(a), ...rgb, 8]); }
+  vs.push([-1, 0, 0, -1, 0, 0, ...rgb, 8], [1, 0, 0, 1, 0, 0, ...rgb, 8]);
+  for (let i = 0; i < n; i++) idx.push(i, (i + 1) % n, n, (i + 1) % n, i, n + 1);
+  return rawMesh(vs, idx, 0.5, 3, true); }
+/** a running light: a small glowing ball */
+function lampMesh(rgb: number[]) { const vs: number[][] = [], idx: number[] = [], R = 6, S = 10;
+  for (let r = 0; r <= R; r++) { const el = (r / R - 0.5) * Math.PI; for (let q = 0; q < S; q++) { const a = q * 2 * Math.PI / S, x = Math.cos(el) * Math.cos(a), y = Math.cos(el) * Math.sin(a), z = Math.sin(el); vs.push([x, y, z, x, y, z, ...rgb, 8]); } }
+  for (let r = 0; r < R; r++) for (let q = 0; q < S; q++) { const a = r * S + q, b2 = r * S + (q + 1) % S, c = a + S, d = b2 + S; idx.push(a, b2, d, a, d, c); }
+  return rawMesh(vs, idx, 0.5, 3, true); }
+/** PREVIEW (mothership; the owner, 2026-12-24: "I want a void shield which has an interval of 5 seconds turned on and 5
+ * seconds turned off"): the void shield, an egg of light round the ship with its long axis on x (half sizes A, B, C), cut
+ * into NB bands from bow to stern so the light can run down it. Each band: a strip of the shell (seen mostly at its rim)
+ * and the honeycomb lines that lie on it (seen face on too). Drawn by the engine's see-through pass (add_mesh_fx). */
+function shieldBands(A: number, B: number, C: number, NB: number, look: number) {
+  const at = (th: number, ph: number): V3 => [A * Math.cos(th), B * Math.sin(th) * Math.cos(ph), C * Math.sin(th) * Math.sin(ph)];
+  const nrm = (p: V3): V3 => { const n: V3 = [p[0] / (A * A), p[1] / (B * B), p[2] / (C * C)], l = Math.hypot(n[0], n[1], n[2]) || 1; return [n[0] / l, n[1] / l, n[2] / l]; };
+  // the owner, 2026-12-24: "weaker color, no cell": no honeycomb; a pale shell. look 0 plain, 1 water, 2 flare (mesh.wgsl fs_fx)
+  const out: { v: Uint8Array; i: Uint32Array }[] = [], S = 64, SUB = 4, COL = look === 1 ? [0.5, 0.82, 0.95] : look === 2 ? [0.62, 0.72, 1] : [0.55, 0.7, 1], EM = look === 1 ? 0.05 : look === 2 ? 0.07 : 0.042;
+  for (let b = 0; b < NB; b++) { const t0 = b * Math.PI / NB, t1 = (b + 1) * Math.PI / NB, vs: number[][] = [], idx: number[] = [];
+    for (let r = 0; r <= SUB; r++) for (let q = 0; q <= S; q++) { const p = at(t0 + (t1 - t0) * r / SUB, q * 2 * Math.PI / S), n = nrm(p); vs.push([...p, ...n, ...COL, EM]); }
+    for (let r = 0; r < SUB; r++) for (let q = 0; q < S; q++) { const a = r * (S + 1) + q, c = a + S + 1; idx.push(a, a + 1, c + 1, a, c + 1, c); }
+    out.push(rawMesh(vs, idx, look === 2 ? 0.02 : 0.05, look, false, 0.3)); }
+  return out; }
+/** PREVIEW island: a hill (kind 0) or a mountain (kind 1) as smooth terrain over a wobbly disc of radius 1, height up to 1:
+ * one mesh with a normal and a colour per point, so the grass, rock and snow run into one another with no steps. */
+function terrainMesh(kind: number) { const R = 56, S = 176, vs: number[][] = [], idx: number[] = [], ph = kind ? [1.1, 4.2, 2.7, 0.4, 5.1, 3.3] : [2.9, 0.7, 5.4, 1.8, 3.9, 0.2], wb = kind ? 0.14 : 0.1;
+  const wob = (a: number) => 1 + wb * (Math.sin(2 * a + ph[0]) + 0.6 * Math.sin(3 * a + ph[1]) + 0.35 * Math.sin(5 * a + ph[2]));
+  const nz = (a: number, r: number) => 0.5 + 0.35 * Math.sin(4 * a + ph[3] + 5 * r) * Math.cos(7 * r + ph[4] + 2 * a) + 0.15 * Math.sin(11 * a + ph[5] + 9 * r);
+  const ridge = (a: number, r: number) => kind ? 0.1 * Math.abs(Math.sin(3.5 * a + ph[1] + 2 * r)) * r * (1 - r) * 4 : 0;
+  const H = (r: number, a: number) => r >= 1 ? 0 : Math.max(0, (kind ? Math.pow(1 - r, 1.3) * (0.88 + 0.12 * Math.cos(9 * r)) - ridge(a, r) * 0.5 : Math.pow(0.5 + 0.5 * Math.cos(Math.PI * r), 1.3)) * (1 + 0.4 * (nz(a, r) - 0.5) * (1 - r)));
+  const P3 = (i: number, j: number): V3 => { const r = Math.max(0, Math.min(1, i / R)), a = j * 2 * Math.PI / S; return [r * wob(a) * Math.cos(a), r * wob(a) * Math.sin(a), H(r, a)]; };
+  const mix = (a: number[], b: number[], k: number) => a.map((v, q) => v + (b[q] - v) * Math.max(0, Math.min(1, k))), ss = (e0: number, e1: number, x: number) => { const k = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return k * k * (3 - 2 * k); };
+  const G1 = [0.612, 0.8, 0.471], G2 = [0.5, 0.72, 0.38], K1 = [0.62, 0.59, 0.55], K2 = [0.46, 0.43, 0.4], SN = [0.97, 0.98, 1];
+  for (let i = 0; i <= R; i++) for (let j = 0; j <= S; j++) { const p = P3(i, j), a = j * 2 * Math.PI / S, r = i / R, n0 = nz(a, r);
+    const u = P3(i + 1, j), d = P3(i - 1, j), e = P3(i, j + 1), w = P3(i, j - 1), ax = u[0] - d[0], ay = u[1] - d[1], az = u[2] - d[2], bx2 = e[0] - w[0], by2 = e[1] - w[1], bz2 = e[2] - w[2];
+    let nx = ay * bz2 - az * by2, ny = az * bx2 - ax * bz2, nzz = ax * by2 - ay * bx2; const l = Math.hypot(nx, ny, nzz); if (i === 0 || l < 1e-9) { nx = 0; ny = 0; nzz = 1; } else { nx /= l; ny /= l; nzz /= l; }
+    let c = mix(G1, G2, ss(0.45, 0.8, n0));
+    if (kind) { const steep = 1 - nzz; c = mix(c, mix(K1, K2, ss(0.3, 0.75, n0)), ss(0.2 + 0.1 * n0, 0.3 + 0.1 * n0, p[2] + steep * 0.12)); c = mix(c, SN, ss(0.56 + 0.1 * n0, 0.64 + 0.1 * n0, p[2])); }
+    vs.push([...p, nx, ny, nzz, ...c, 0]); }
+  for (let i = 0; i < R; i++) for (let j = 0; j < S; j++) { const a = i * (S + 1) + j, b = a + S + 1; idx.push(a, b, b + 1, a, b + 1, a + 1); }
+  return rawMesh(vs, idx, 0.92, 0); }
+/** a x b for two 4 x 4 matrices in the engine's column order */
+function mulM(a: ArrayLike<number>, b: ArrayLike<number>) { const o = new Array<number>(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+  return o; }
+/** the sea: a flat disc, radius 1, water */
+function seaMesh() { const vs: number[][] = [[0, 0, 0, 0, 0, 1, 0.13, 0.42, 0.72, 0]], idx: number[] = [], n = 64;
+  for (let i = 0; i < n; i++) { const a = i * 2 * Math.PI / n; vs.push([Math.cos(a), Math.sin(a), 0, 0, 0, 1, 0.13, 0.42, 0.72, 0]); idx.push(0, 1 + i, 1 + (i + 1) % n); }
+  return rawMesh(vs, idx, 0.08, 1); }
+/** the sky: half a ball of radius 1 seen from inside, pale at the horizon, deep blue overhead; unlit */
+function skyMesh() { const vs: number[][] = [], idx: number[] = [], R = 14, S = 40;
+  for (let r = 0; r <= R; r++) { const el = (r / R) * Math.PI / 2 - 0.06, k = Math.pow(Math.max(0, r / R), 0.7), c = [0.74 + (0.2 - 0.74) * k, 0.87 + (0.46 - 0.87) * k, 0.96 + (0.86 - 0.96) * k];
+    for (let q = 0; q < S; q++) { const a = q * 2 * Math.PI / S; vs.push([Math.cos(el) * Math.cos(a), Math.cos(el) * Math.sin(a), Math.sin(el), 0, 0, -1, ...c, 0]); } }
+  for (let r = 0; r < R; r++) for (let q = 0; q < S; q++) { const a = r * S + q, b = r * S + (q + 1) % S, c = a + S, d = b + S; idx.push(a, b, d, a, d, c); }
+  return rawMesh(vs, idx, 1, 3, true); }
+/** a cloud puff: a white ball of radius 1 */
+function puffMesh() { const vs: number[][] = [], idx: number[] = [], R = 10, S = 16;
+  for (let r = 0; r <= R; r++) { const el = (r / R - 0.5) * Math.PI; for (let q = 0; q < S; q++) { const a = q * 2 * Math.PI / S, x = Math.cos(el) * Math.cos(a), y = Math.cos(el) * Math.sin(a), z = Math.sin(el); vs.push([x, y, z, x, y, z, 1, 1, 1, 0.5]); } }
+  for (let r = 0; r < R; r++) for (let q = 0; q < S; q++) { const a = r * S + q, b = r * S + (q + 1) % S, c = a + S, d = b + S; idx.push(a, b, d, a, d, c); }
+  return rawMesh(vs, idx, 1, 0); }
 /** a lit slab made here: x, y in -1..1 (a square, or round with 48 sides), z 0..1; colour in sRGB bytes, roughness 0..1 */
 function slabMesh(round: boolean, rgb: number[], rough: number) {
   const ring: number[][] = round ? Array.from({ length: 48 }, (_, i) => [Math.cos(i * Math.PI / 24), Math.sin(i * Math.PI / 24)]) : [[-1, -1], [1, -1], [1, 1], [-1, 1]];
@@ -84,11 +166,55 @@ function slabMesh(round: boolean, rgb: number[], rough: number) {
 }
 
 export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<string, HTMLElement | null>) {
+  // PREVIEW (the owner, 2026-12-24: "the shape can expand and building bigger also unlock the circle pattern in the center of
+  // city, let it free style too"): aad.office.free = "1" loads the town with no ring of houses (city-free.*, streets and
+  // house places grown from the plaza, scripts/town/city3d/grow.py grow_free); "big" the same with bigger lots and houses
+  // The owner approved it (2026-12-25: "I approved"; "both" = the city built bigger and the houses bigger): "big" is the town; "ring" in aad.office.free brings the old ring town back for a check
+  let FREEK = "big"; try { FREEK = sessionStorage.getItem("aad.office.free") || "big"; } catch { /* no storage */ }
+  if (FREEK === "ring") FREEK = "";
+  if (FREEK) assets = Promise.all([fetch(base + (FREEK === "big" ? "city-freebig.json" : "city-free.json")).then((r) => r.json()), fetch(base + "city-free.bin").then((r) => r.arrayBuffer())]).then(([man, bin]) => ({ man, bin }));
   assets ??= Promise.all([fetch(base + "city.json").then((r) => r.json()), fetch(base + "city.bin").then((r) => r.arrayBuffer())]).then(([man, bin]) => ({ man, bin }));
   const { man, bin } = await assets;
+  const FREE = !!(man as unknown as { free?: boolean }).free, HK = (man as unknown as { housek?: number }).housek ?? 1;
   const eng = st.eng; eng.set_mode(4);
   const id: Record<string, number> = {}, mesh: Record<string, M3> = {};
   for (const m of man.meshes) { mesh[m.name] = m; id[m.name] = eng.add_mesh(new Uint8Array(bin, m.v0, m.nv * 24), new Uint32Array(bin, man.vbytes + m.i0, m.ni)); }
+  // PREVIEW (branch mothership-preview; the owner, 2026-12-24: "I want the mothership is a 3D like the city", "make the ship
+  // fly around, not stay at fixed place, with booster animation too", "with the ship fly higher", "now try the sky and sea
+  // outside of the city map"): the Report mothership (public/town3d/ship.bin + ship.json, made by
+  // cc/dashboard/mothership/export_ship.py) flies a slow circle above the town; the circle's middle glides to the far
+  // side of the town from the camera, so the ship passes behind the houses more than before them; its engines burn.
+  // Round the map: a beach, the sea to the horizon, a sky with clouds.
+  let ship: { nozzles: number[][]; turrets: number[][]; radars: number[][]; lights: number[][]; top: number; bottom: number; length: number } | null = null;
+  // PREVIEW knobs for the size question (the owner, 2026-12-24: "bigger the city or smaller the ship ... calculate the size and
+  // the performance and bring back two options"): aad.office.shipk = the ship's scale, aad.office.townn = how many street
+  // places of the grown town are laid out as land, streets and green (no houses added)
+  const knob = (k: string, d: number) => { try { const v = Number(sessionStorage.getItem(k)); return v > 0 ? v : d; } catch { return d; } };
+  const SHIPK = knob("aad.office.shipk", 1), TOWNN = Math.round(knob("aad.office.townn", FREEK ? 40 : 0));
+  let SK = "W"; try { SK = sessionStorage.getItem("aad.office.ship") || "W"; } catch { /* no storage */ }   // W: the short ship, no tower bridge (the owner, 2026-12-24: "B. Short ship, 55.5")
+  const SHIP = { x: 0, y: 12, z: 18.5, yaw: 0, cx: 0, cy: 0, hold: null as number | null, r: 11 };
+  try { const [sm, sb] = await Promise.all([fetch(base + "ship-" + SK + ".json").then((r) => (r.ok ? r.json() : null)), fetch(base + "ship-" + SK + ".bin").then((r) => (r.ok ? r.arrayBuffer() : null))]);
+    if (sm && sb) { for (const m of sm.meshes) id[m.name] = eng.add_mesh(new Uint8Array(sb, m.v0, m.nv * 24), new Uint32Array(sb, sm.vbytes + m.i0, m.ni)); ship = sm; } } catch { /* no ship in this build */ }
+  // PREVIEW (the owner, 2026-12-24: "A. Bigger city", "Draw more thing to the map, current one is too empty, and the island
+  // need the shape, not this square block"): the island's props (public/town3d/island.bin, cc/dashboard/mothership/island_kit.py)
+  if (ship && TOWNN > 0) try { const [im, ib] = await Promise.all([fetch(base + "island.json").then((r) => (r.ok ? r.json() : null)), fetch(base + "island.bin").then((r) => (r.ok ? r.arrayBuffer() : null))]);
+    if (im && ib) for (const m of im.meshes) id["isl:" + m.name] = eng.add_mesh(new Uint8Array(ib, m.v0, m.nv * 24), new Uint32Array(ib, im.vbytes + m.i0, m.ni)); } catch { /* no island in this build */ }
+  // the void shield: an egg 4 clear of the hull every way; 30 bands; on 5 s, off 5 s
+  const NB = 30, SHA = ship ? (ship.length ?? 70) / 2 + 5.5 : 40, SHB = 14.5, SHZ = ship ? ((ship.top ?? 19) - (ship.bottom ?? 8.4)) / 2 : 5, SHC = ship ? ((ship.top ?? 19) + (ship.bottom ?? 8.4)) / 2 + 3 : 17;
+  const fxAdd = (eng as unknown as { add_mesh_fx?: (v: Uint8Array, i: Uint32Array) => number }).add_mesh_fx?.bind(eng);
+  let SLOOK = 1; try { SLOOK = ({ plain: 0, water: 1, flare: 2 } as Record<string, number>)[sessionStorage.getItem("aad.office.shield") || "water"] ?? 1; } catch { /* no storage */ }
+  const shieldIds = ship && fxAdd ? shieldBands(SHA, SHB, SHC, NB, SLOOK).map((m) => fxAdd(m.v, m.i)) : [];
+  const SHIELD = { hold: null as number | null, on: 0 };
+  // PREVIEW (the owner, 2026-12-24: "B. Weaker by day."): aad.office.shieldday = the shield's strength by day against the night (1 = the same)
+  const SDAY = knob("aad.office.shieldday", 0.35);   // the owner, 2026-12-24: "A. 35% by day."
+  // PREVIEW (the owner, 2026-12-24: "the animation need to be longer, the effect turn on and off at longer duration so it is
+  // smoother when effect running"): seconds the light takes to run on (shieldin) and to fold off (shieldout), seconds on and
+  // off (shieldon, shieldoff), and the width of the soft edge of the running light as a part of the hull (shieldsoft, 0 = hard)
+  const S_IN = knob("aad.office.shieldin", 4), S_OUT = knob("aad.office.shieldout", 4), S_ON = knob("aad.office.shieldon", 10), S_OFF = knob("aad.office.shieldoff", 10), S_SOFT = knob("aad.office.shieldsoft", 0.35);   // the owner, 2026-12-24: "B. 4 s on, 4 s off turn; cycle 10 s and 10 s."
+  const fOut = flameMesh([0.3, 0.6, 1], [0.05, 0.12, 0.55], 2.2, 0.2), fMid = flameMesh([0.7, 0.88, 1], [0.15, 0.4, 1], 5, 1), fIn = flameMesh([1, 1, 1], [0.7, 0.9, 1], 8, 5), dia = diamondMesh([0.85, 0.95, 1]), lmp = [lampMesh([0.2, 1, 0.4]), lampMesh([1, 0.22, 0.15]), lampMesh([1, 1, 1])], seaM = seaMesh(), skyM = skyMesh(), puffM = puffMesh(), sandM = slabMesh(false, [0xe8, 0xd6, 0xa8], 0.95);
+  const flameOut = eng.add_mesh(fOut.v, fOut.i), flameMid = eng.add_mesh(fMid.v, fMid.i), flameIn = eng.add_mesh(fIn.v, fIn.i), diaId = eng.add_mesh(dia.v, dia.i), lampIds = lmp.map((m) => eng.add_mesh(m.v, m.i)), seaId = eng.add_mesh(seaM.v, seaM.i), skyId = eng.add_mesh(skyM.v, skyM.i), puffId = eng.add_mesh(puffM.v, puffM.i), sandId = eng.add_mesh(sandM.v, sandM.i);
+  const fr0 = (v: number) => v - Math.floor(v);
+  const CLOUDS = Array.from({ length: 16 }, (_, k) => { const a = k * 2.399 + 0.4, r = 125 + 90 * fr0(Math.sin(k * 7.13) * 4375.5); return { a, r, z: 16 + 26 * fr0(Math.sin(k * 3.7) * 917.3), s: 5 + 6 * fr0(Math.sin(k * 1.9) * 553.1), k }; });
   const rainM = boxMesh(0.012, 0.012, 0.32, [0.85, 0.9, 1], 0.6), snowM = boxMesh(0.05, 0.05, 0.05, [1, 1, 1], 1.2);
   const rainId = eng.add_mesh(rainM.v, rainM.i), snowId = eng.add_mesh(snowM.v, snowM.i);
   // a failed run's mark over the worker's head: a red "!" (bar and dot), flat, glowing, with a white rim, turned to face the
@@ -129,7 +255,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const pickRoom = (style: string) => { const was = roomPick[style]; let v = Math.floor(Math.random() * 3); if (v === was) v = (v + 1 + Math.floor(Math.random() * 2)) % 3;
     roomPick[style] = v; st.canvas.dataset.room = `${style}-${v}`; // read by the floor checks
     void loadRoom(`${style}-${v}`); void loadRoom(`${style}-bots`); };
-  const R = man.rings;
+  const R = man.rings, RC = FREE ? R.inner + 0.5 : R.outer;   // RC: the radius nothing of the grown land may stand inside
 
   // ---- houses: each project on its slot of the ring (its own house where the city has it, else the next free slot) ----
   let T = towers;
@@ -137,7 +263,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   // the next project takes the next place on the grown streets (grow.ts), in the order the places were made, so every
   // project has a house, the town is the same on every open, and a new project never moves an older one.
   const G = man.grow;
-  const slots = [...man.houses.map((h) => ({ x: h.x, y: h.y, style: h.id })), ...(G ? [] : man.extra_slots.map(([x, y]) => ({ x, y, style: "" })))];
+  const slots = FREE ? [] : [...man.houses.map((h) => ({ x: h.x, y: h.y, style: h.id })), ...(G ? [] : man.extra_slots.map(([x, y]) => ({ x, y, style: "" })))];
   let grownN = 0;
   const place = () => {
     const used = new Set<number>(), at: { t: TownTower; style: string; x: number; y: number }[] = []; let g = 0;
@@ -148,9 +274,38 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   };
   let H = place();
   // the grown part: its streets and lots, how far the land outside the ring moves out (d), the map's half size
-  const L = grownTown(G, grownN, R.outer, R.half), D = L.d, HALF = L.half, FK = HALF / R.half, Z = man.zones ?? {};
+  const L = grownTown(G, Math.max(grownN, ship ? TOWNN : 0), R.outer, R.half), D = L.d, HALF = L.half, FK = HALF / R.half, Z = man.zones ?? {};
   const zx = (z: string) => (Z[z]?.[0] ?? 0) * D, zy = (z: string) => (Z[z]?.[1] ?? 0) * D;
   const hall: Hall | undefined = man.hall ? { ...man.hall, x: man.hall.x + zx("out:east"), door: [man.hall.door[0] + zx("out:east"), man.hall.door[1]], gate: [man.hall.gate[0] + zx("out:east"), man.hall.gate[1]] } : undefined;
+  // PREVIEW island: the coast as a radius for each of 360 directions. A wavy base (bays and headlands), pushed out
+  // where the land must hold something (the fair, the park, the sports field, the playground, the hall, every street
+  // end, the ends of the roads out), smoothed; the west side stays a straight shore beside the river and harbour.
+  const ISL = !!ship && TOWNN > 0 && id["isl:hill"] !== undefined, CN = 360, coast = new Float32Array(CN);
+  const ZB = [[9.3 + D, 9.6 + D, 19.5 + D, 19.5 + D], [-16.2 - D, -18.8 - D, -8.6 - D, -9.2 - D], [9.4 + D, -16.2 - D, 16.2 + D, -11.6 - D], [-3.6, 15.2 + D, 1.9, 19.5 + D], [15.2 + D, -4.6, 19.5 + D, -1.1]];
+  if (ISL) { const kk = HALF / 44.7, must: number[][] = [];
+    for (const q of ZB) must.push([q[0], q[1], 4], [q[2], q[1], 4], [q[2], q[3], 4], [q[0], q[3], 4]);
+    for (const sg of L.segs) must.push([sg.x1, sg.y1, 6]); must.push([HALF + 0.6, 0, 3], [0, HALF + 0.6, 3], [0, -HALF - 0.6, 3]);
+    for (let i = 0; i < CN; i++) { const a = i * 2 * Math.PI / CN; let r = kk * (64 + 3.8 * Math.sin(3 * a + 1) + 2.8 * Math.sin(5 * a + 2.3) + 1.7 * Math.sin(8 * a + 0.7) + 0.9 * Math.sin(13 * a + 4));
+      for (const [x, y, pad] of must) { const rho = Math.hypot(x, y) + pad; let da = Math.abs(a - Math.atan2(y, x)); if (da > Math.PI) da = 2 * Math.PI - da; if (rho > r) r += (rho - r) * Math.exp(-Math.pow(da / 0.2, 2)); }
+      coast[i] = r; }
+    for (let q = 0; q < 3; q++) { const c = coast.slice(); for (let i = 0; i < CN; i++) coast[i] = (c[(i + CN - 2) % CN] + c[(i + CN - 1) % CN] + c[i] * 2 + c[(i + 1) % CN] + c[(i + 2) % CN]) / 6; }
+    for (let i = 0; i < CN; i++) { const c = Math.cos(i * 2 * Math.PI / CN); const a = i * 2 * Math.PI / CN; if (c < -0.05) coast[i] = Math.min(coast[i], (HALF + 5.5 + 3 * Math.sin(3.3 * a) + 2 * Math.sin(7 * a + 1)) / -c); } }
+  const coastAt = (a: number) => { const f = ((a / (2 * Math.PI)) % 1 + 1) % 1 * CN, i = Math.floor(f), u = f - i; return coast[i % CN] * (1 - u) + coast[(i + 1) % CN] * u; };
+  const inland = (x: number, y: number, m = 0) => Math.hypot(x, y) < coastAt(Math.atan2(y, x)) - m;
+  const ISLR = ISL ? Math.max(...coast) : HALF;
+  // the land (grass to the coast), the beach that slopes into the sea, a band of pale shallow water round it
+  let islGrass: number | undefined, islSand: number | undefined, islShal: number | undefined;
+  if (ISL) { const G0 = [0.612, 0.8, 0.471], SA = [0.91, 0.84, 0.66], gv: number[][] = [[0, 0, 0, 0, 0, 1, ...G0, 0]], gi: number[] = [], sv: number[][] = [], si: number[] = [], wv: number[][] = [], wi: number[] = [];
+    for (let i = 0; i < CN; i++) { const a = i * 2 * Math.PI / CN, c = Math.cos(a), sn = Math.sin(a), r = coast[i], j = (i + 1) % CN;
+      gv.push([c * r, sn * r, 0, 0, 0, 1, ...G0, 0]); gi.push(0, 1 + i, 1 + j);
+      sv.push([c * (r - 0.5), sn * (r - 0.5), 0.006, 0, 0, 1, ...SA, 0], [c * (r + 0.6), sn * (r + 0.6), -0.05, c * 0.1, sn * 0.1, 0.99, ...SA, 0], [c * (r + 4.2), sn * (r + 4.2), -0.6, c * 0.15, sn * 0.15, 0.98, ...SA, 0]);
+      si.push(3 * i, 3 * j, 3 * j + 1, 3 * i, 3 * j + 1, 3 * i + 1, 3 * i + 1, 3 * j + 1, 3 * j + 2, 3 * i + 1, 3 * j + 2, 3 * i + 2);
+      wv.push([c * (r + 0.9), sn * (r + 0.9), 0, 0, 0, 1, 0.42, 0.82, 0.86, 0], [c * (r + 8.5), sn * (r + 8.5), 0, 0, 0, 1, 0.2, 0.55, 0.8, 0]); wi.push(2 * i, 2 * j, 2 * j + 1, 2 * i, 2 * j + 1, 2 * i + 1); }
+    const g = rawMesh(gv, gi, 0.95, 0), sa = rawMesh(sv, si, 0.95, 0), sh = rawMesh(wv, wi, 0.08, 1); islGrass = eng.add_mesh(g.v, g.i); islSand = eng.add_mesh(sa.v, sa.i); islShal = eng.add_mesh(sh.v, sh.i); }
+  const terr = ISL ? [0, 1].map((k) => { const m = terrainMesh(k); return eng.add_mesh(m.v, m.i); }) : [];
+  // things that move on and round the island: 0 windmill sails, 1 turbine rotor, 2 sailing boat, 3 hot air balloon
+  let propN = 0; const SPOTS: { n: string; x: number; y: number }[] = [];
+  const DYN: { k: number; x: number; y: number; rz: number; ph: number; r: number; w: number; z: number }[] = [];
 
   // ---- camera: target, turn (yaw), tilt (pitch), distance ----
   const hr = new Date().getHours();
@@ -161,7 +316,9 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const goal = { tx: view.tx, ty: view.ty, yaw: view.yaw, pitch: view.pitch, dist: view.dist };
   const syncGoal = () => { goal.tx = view.tx; goal.ty = view.ty; goal.yaw = view.yaw; goal.pitch = view.pitch; goal.dist = view.dist; };
   let lastNow = 0;
-  const HOME = { tx: 0, ty: 0, tz: 0.8, pitch: 0.7, dist: 30 }, WHOLE = { tx: 0, ty: 0, tz: 0, pitch: 0.9, dist: 58 * FK }, FAR = Math.max(400, 170 * FK);
+  const HOME = { tx: 0, ty: 0, tz: 0.8, pitch: 0.7, dist: 30 }, WHOLE = { tx: 0, ty: 0, tz: 0, pitch: 0.9, dist: 58 * FK * (ISL ? ISLR / HALF * 0.82 : 1) }, FAR = Math.max(400, 170 * FK);
+  const BK = Math.max(1, HALF / 27.29);   // PREVIEW: how much wider the land is than today's (27.29 half size with 10 projects)
+  if (ship) { Object.assign(HOME, { tz: 8, pitch: 0.47, dist: 54 * BK }); Object.assign(view, { tz: 8, pitch: 0.47, dist: 54 * BK }); syncGoal(); SHIP.r = 11 * BK; SHIP.z = 8 + 10.5 * SHIPK; }   // PREVIEW: the wider home view (the owner: "B. Wider home view")
   // levels in one world (the owner, 2026-12-18: "zoom in will match the style and no glitch for user to see"): the town,
   // the street in front of a house (its approved front stands on the page over it, "B. Approved front, live town behind"),
   // and the house's floor cut open ("B. Near walls low"); a move between them is one camera flight
@@ -180,6 +337,8 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     choinao: { z0: 0.2, z1: 1.22, hx: 1.11, hy: 1.11 }, phetho: { z0: 0.06, z1: 0.88, hx: 1.31, hy: 1.31 }, doantau: { z0: 0.1, z1: 0.74, hx: 1.26, hy: 0.7 },
     toangtown: { z0: 0.05, z1: 0.78, hx: 1.36, hy: 1.36 }, falling: { z0: 0.12, z1: 0.98, hx: 1.36, hy: 1.36 }, kpi: { z0: 0.2, z1: 0.92, hx: 1.11, hy: 1.06 },
     ivss: { z0: 0.5, z1: 1.98, hx: 0.32, hy: 0.32, round: true } };
+  // the bigger houses of the free style city (the owner, 2026-12-24: "both"): every body size grows with the house (HK)
+  if (HK !== 1) for (const b of Object.values(BODY)) { b.z0 *= HK; b.z1 *= HK; b.hx *= HK; b.hy *= HK; if (b.set) b.set = [b.set[0] * HK, b.set[1] * HK]; }
   // a lower floor opened in place (the owner, 2026-12-18: "when click the list on which floor will need to open the office
   // in that floor", picked "A. Cut at the picked floor"): the house as the town draws it, all above floor n's band cut off
   // in the shader (the same bands the floor rows' leaders point at), the two walls nearest the camera cut low; the floor
@@ -188,15 +347,15 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const LOTZ = 0.03; // the lot plinth under every house (ring_preview lot_house): a ground floor stands on it, not under it
   const openOf = (h: { t: TownTower; style: string }): Open => {
     const top = (): Open => { const st = cut && cut.man.floor[h.style] !== undefined ? h.style : "core", [k, rx, ry] = cut?.man.room?.[st] ?? [1, 0, 0];
-      return { top: true, zf: cut?.man.floor[st] ?? (BODY[h.style] ?? BODY.core).z1 * 0.9, k, rx, ry }; };
+      const zc = cut?.man.floor[st]; return { top: true, zf: zc !== undefined ? zc * HK : (BODY[h.style] ?? BODY.core).z1 * 0.9, k: k * HK, rx: rx * HK, ry: ry * HK }; };
     const n = focus.id === h.t.id ? focus.n : undefined, N = focus.N ?? 0;
     if (!n || !N || n >= N) return top();
     const b = BODY[h.style] ?? BODY.core, z0 = b.z0 + (b.z1 - b.z0) * (n - 1) / N, z1 = b.z0 + (b.z1 - b.z0) * n / N, zm = (z0 + z1) / 2;
-    const ins = b.set && zm > b.set[0] ? b.set[1] : 0, hx = b.hx - ins - 0.07, hy = b.hy - ins - 0.07;
+    const ins = b.set && zm > b.set[0] ? b.set[1] : 0, hx = b.hx - ins - 0.07 * HK, hy = b.hy - ins - 0.07 * HK;
     // the office fills the floor's walls like the top floor's (at most its scale 1): nothing stands above the cut, so a short
     // storey (core: 21 bands of 0.16) never shrinks it (the owner, 2026-12-18: "display the office with full size")
-    const k = Math.round(Math.min(1, (Math.min(hx, hy) - 0.03) / (1.13 * (b.round ? 1.33 : 1))) * 1000) / 1000;
-    return { top: false, zf: Math.max(z0, LOTZ) + 0.015, k, rx: 0, ry: 0, z0, z1, low: z0 + Math.min(0.2, 0.25 * (z1 - z0)), hx, hy, round: b.round };
+    const k = Math.round(Math.min(1, (Math.min(hx, hy) / HK - 0.03) / (1.13 * (b.round ? 1.33 : 1))) * 1000) / 1000 * HK;
+    return { top: false, zf: Math.max(z0, LOTZ) + 0.015, k, rx: 0, ry: 0, z0, z1, low: z0 + Math.min(0.2 * HK, 0.25 * (z1 - z0)), hx, hy, round: b.round };
   };
   const camNow = (): Cam => ({ tx: view.tx, ty: view.ty, tz: view.tz, yaw: view.yaw, pitch: view.pitch, dist: view.dist });
   const flyTo = (to: Cam, ms = 900, line = false) => { const from = camNow(); const d = ((to.yaw - from.yaw + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
@@ -267,38 +426,91 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const robots = man.robots.map((p, k) => ({ x: p[0], y: p[1], ph: k * 2.1, r: 0.25 + 0.2 * fr(Math.sin(k * 3.1) * 77) }));
   // sessions with no plan (freeWalk.ts): the live ones walk the sidewalks as people (the Company tower's own family,
   // loaded the first time one walks), an ended one walks into the Free work hall (the owner, 2026-12-19)
-  const walk = hall ? makeWalk(avenuesOf(man.houses), hall, chainsOf(L.segs)) : null, WK = 0.9, LOOKS = ["PO", "Leader", "Dev", "DBA", "QA"];
+  const walk = hall ? (FREE ? makeWalk([], hall, chainsOf(L.segs), WALK.inner) : makeWalk(avenuesOf(man.houses), hall, chainsOf(L.segs))) : null, WK = 0.9, LOOKS = ["PO", "Leader", "Dev", "DBA", "QA"];
   let freeTags: Record<string, HTMLElement | null> = {}, hallTag: HTMLElement | null = null, freeLive = 0;
   // instances: one growing buffer, written in place each frame
   let IB = new Float32Array(INST * 1024), iN = 0;
   const drops = Array.from({ length: 700 }, (_, i) => ({ x: fr(Math.sin(i * 12.9898) * 43758.5) * 2 - 1, y: fr(Math.sin(i * 78.233) * 24634.6) * 2 - 1, z: fr(Math.sin(i * 3.7) * 9173.1), s: 0.7 + fr(Math.sin(i * 1.3) * 5531.7) * 0.6 }));
 
-  const carsByMesh = [...cars].sort((a, b) => a.mesh - b.mesh);
+  const carsByMesh = cars.filter((c) => !FREE || c.kind === "inner").sort((a, b) => a.mesh - b.mesh);   // free style: the ring road and the avenues are gone, their cars with them
   // ---- the grown town's still parts, made once: [mesh, 16 matrix floats] each (stretched unit blocks and prototypes from
   // the same builders as the old town). More ground round the old square, the four roads out and the river carried on to
   // the new edge, the streets (walk, road, centre dashes, a round joint at each end), the lots, lamps, and green ----
-  const grownList: number[] = []; let greenN = 0;
+  const grownList: number[] = []; let greenN = 0, sandDisc: number | undefined;
+  const islSandDisc = () => { if (sandDisc === undefined) { const m = slabMesh(true, [0xe8, 0xd6, 0xa8], 0.95); sandDisc = eng.add_mesh(m.v, m.i); } return sandDisc; };
   const add = (m: number | undefined, M: number[]) => { if (m !== undefined) grownList.push(m, ...M); };
   if (D > 0 && id["u:grass"] !== undefined) {
     const H0 = R.half, w = HALF - H0;
-    for (const [cx, cy, sx, sy] of [[-(H0 + HALF) / 2, 0, w, 2 * HALF], [(H0 + HALF) / 2, 0, w, 2 * HALF], [0, -(H0 + HALF) / 2, 2 * H0, w], [0, (H0 + HALF) / 2, 2 * H0, w]]) add(id["u:grass"], trsS(cx, cy, -0.3, 0, sx, sy, 0.3));
-    for (let a = 0; a < 4; a++) { const ang = a * Math.PI / 2, r = (H0 + 0.6 + HALF + 0.6) / 2, len = HALF - H0; // the baked roads out end at half + 0.6
-      add(id["u:walk"], trsS(Math.cos(ang) * r, Math.sin(ang) * r, 0, ang, len, 1.12, 0.008)); add(id["u:road"], trsS(Math.cos(ang) * r, Math.sin(ang) * r, 0, ang, len, 0.8, 0.01)); }
-    for (const sg of [-1, 1]) { add(id["u:bank"], trsS(-HALF + 1.95, sg * (H0 + HALF) / 2, 0, 0, 3.9, w, 0.012)); add(id["u:water"], trsS(-HALF + 1.7, sg * (H0 + HALF) / 2, 0, 0, 3.4, w, 0.03)); }
+    if (!ISL) for (const [cx, cy, sx, sy] of [[-(H0 + HALF) / 2, 0, w, 2 * HALF], [(H0 + HALF) / 2, 0, w, 2 * HALF], [0, -(H0 + HALF) / 2, 2 * H0, w], [0, (H0 + HALF) / 2, 2 * H0, w]]) add(id["u:grass"], trsS(cx, cy, -0.3, 0, sx, sy, 0.3));
+    for (let a = 0; a < 4; a++) { if (FREE && a % 2) continue;   // free style: one main street, west to east through the plaza
+      const r0 = FREE ? R.inner : H0 + 0.6, ang = a * Math.PI / 2, r = (r0 + HALF + 0.6) / 2, len = HALF + 0.6 - r0; // the baked roads out end at half + 0.6
+      add(id["u:walk"], trsS(Math.cos(ang) * r, Math.sin(ang) * r, 0, ang, len, 1.12, 0.008)); add(id["u:road"], trsS(Math.cos(ang) * r, Math.sin(ang) * r, 0, ang, len, 0.8, 0.01));
+      if (FREE) for (let k = 0; k < Math.floor((len - 5) / 0.45); k++) { const q = r0 + 0.4 + k * 0.45; add(id["u:line"], trsS(Math.cos(ang) * q, Math.sin(ang) * q, 0, ang, 0.22, 0.04, 0.012)); } }
+    for (const sg of [-1, 1]) { let ye = HALF;   // on the island the river runs on to the sea: to the last point of its line that is on land
+      if (ISL) { ye = H0; while (ye < HALF + 40 && inland(-HALF + 1.7, sg * (ye + 0.5), 0.2)) ye += 0.5; }
+      add(id["u:bank"], trsS(-HALF + 1.95, sg * (H0 + ye) / 2, 0, 0, 3.9, ye - H0, 0.012)); add(id["u:water"], trsS(-HALF + 1.7, sg * (H0 + ye) / 2, 0, 0, 3.4, ye - H0, 0.03)); }
     const walkRd = slab(true, [0xe6, 0xd9, 0xc4], 0.85), roadRd = slab(true, [0x8f, 0x85, 0x7b], 0.9);
     for (const s of L.segs) { const mx = (s.x0 + s.x1) / 2, my = (s.y0 + s.y1) / 2, ux = Math.cos(s.ang), uy = Math.sin(s.ang);
       add(id["u:walk"], trsS(mx, my, 0, s.ang, s.len, 1.12, 0.014)); add(id["u:road"], trsS(mx, my, 0, s.ang, s.len, 0.8, 0.016));
       add(walkRd, trsS(s.x1, s.y1, 0, 0, 0.56, 0.56, 0.014)); add(roadRd, trsS(s.x1, s.y1, 0, 0, 0.4, 0.4, 0.016));
       for (let k = 0; k < Math.floor(s.len / 0.45); k++) { const q = 0.2 + k * 0.45; add(id["u:line"], trsS(s.x0 + ux * q, s.y0 + uy * q, 0, s.ang, 0.22, 0.04, 0.018)); } }
     const lot = G?.lot ?? 1.75;
-    for (const p of L.lots) add(id["u:lot"], trsS(p.x, p.y, 0, 0, 2 * lot, 2 * lot, 0.02));
+    for (const p of L.lots.slice(0, grownN)) add(id["u:lot"], trsS(p.x, p.y, 0, 0, 2 * lot, 2 * lot, 0.02));
+    // PREVIEW free style: each house keeps a small garden as the ring houses had (a pond or a flower bed on one side, trees
+    // at its corners), set only where it is clear of every street, the main street and every other lot
+    const gard: number[][] = [];
+    if (FREE) { const TRG = ["tree:0:0", "tree:0:1", "tree:0:2", "tree:1:0", "tree:2:0", "tree:2:1", "tree:2:2"], used = L.lots.slice(0, grownN);
+      const sdd = (x: number, y: number, q: { x0: number; y0: number; x1: number; y1: number }) => { const dx = q.x1 - q.x0, dy = q.y1 - q.y0, u = Math.max(0, Math.min(1, ((x - q.x0) * dx + (y - q.y0) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - q.x0 - u * dx, y - q.y0 - u * dy); };
+      const clear = (x: number, y: number, r: number, me: number) => Math.hypot(x, y) > R.inner + 0.6 + r && Math.abs(y) > 0.75 + r && !L.segs.some((q) => sdd(x, y, q) < 0.7 + r) && !used.some((q, j) => j !== me && Math.abs(x - q.x) < lot + r + 0.2 && Math.abs(y - q.y) < lot + r + 0.2) && !gard.some((q) => Math.hypot(x - q[0], y - q[1]) < r + q[2] + 0.1);
+      used.forEach((p, k) => { let side = false;
+        for (let j = 0; j < 4; j++) { const a = (j + k) * Math.PI / 2, x = p.x + Math.cos(a) * (lot + 1.15), y = p.y + Math.sin(a) * (lot + 1.15); if (side || !clear(x, y, 0.9, k)) continue; side = true; gard.push([x, y, 0.9]);
+          if (k % 2) add(id.bed, trs(x, y, 0, a + Math.PI / 2)); else add(id.pond, trs(x, y, 0, a + Math.PI / 2)); }
+        for (let j = 0; j < 4; j++) { const a = Math.PI / 4 + j * Math.PI / 2, x = p.x + Math.cos(a) * (lot + 0.55) * Math.SQRT2, y = p.y + Math.sin(a) * (lot + 0.55) * Math.SQRT2; if (!clear(x, y, 0.35, k)) continue; gard.push([x, y, 0.35]); greenN++;
+          add(id[TRG[(k * 3 + j) % 7]], trs(x, y, 0, 0, 0, 0.85 + 0.12 * ((k + j) % 4))); } }); }
     for (const p of L.lamps) add(id.lamp, trs(p.x, p.y, 0));
     // where no tree may stand: the river, the rides, the park, the fields, the playground, the meadow benches, the hall
     const bx = (z: string, x0: number, y0: number, x1: number, y1: number) => [x0 + zx(z), y0 + zy(z), x1 + zx(z), y1 + zy(z)];
     const busy = [[-HALF - 1, -HALF - 1, -HALF + 4.4, HALF + 1], bx("out:fun", 9.3, 9.6, 99, 99), bx("out:park", -16.2, -18.8, -8.6, -9.2), bx("out:sport", 9.4, -16.2, 16.2, -11.6),
       bx("out:play", -3.6, 15.2, 1.9, 99), bx("out:east", 15.2, -4.6, 17.2, -1.1), ...(hall ? [[hall.x - hall.lot - 0.6, hall.y - hall.lot - 1.2, hall.x + hall.lot + 0.6, hall.y + hall.lot + 0.6]] : [])];
     const TREES = ["tree:0:0", "tree:0:1", "tree:0:2", "tree:1:0", "tree:2:0", "tree:2:1", "tree:2:2"];
-    for (const g of greenOf(L, R.outer, busy, lot)) { greenN++;
+    // PREVIEW island: what stands on the land. Every place comes from one fixed number, so the island is the same on
+    // every open. A thing is placed only where it is clear of the coast, the ring, the roads out, every street and lot,
+    // the old town's land pieces and every thing placed before it.
+    const props: number[][] = [];
+    if (ISL) { let sd = 20261224; const rnd = () => { sd = sd + 0x6D2B79F5 | 0; let q = Math.imul(sd ^ sd >>> 15, 1 | sd); q = q + Math.imul(q ^ q >>> 7, 61 | q) ^ q; return ((q ^ q >>> 14) >>> 0) / 4294967296; };
+      const I = (n: string) => id["isl:" + n], reach = Math.max(RC + 2, ...L.segs.map((q) => Math.hypot(q.x1, q.y1)));
+      const sd2 = (x: number, y: number, q: { x0: number; y0: number; x1: number; y1: number }) => { const dx = q.x1 - q.x0, dy = q.y1 - q.y0, u = Math.max(0, Math.min(1, ((x - q.x0) * dx + (y - q.y0) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - q.x0 - u * dx, y - q.y0 - u * dy); };
+      const free = (x: number, y: number, r: number) => inland(x, y, r + 1.5) && Math.hypot(x, y) > RC + 3 + r && (FREE || Math.abs(x) > 1.4 + r) && Math.abs(y) > 1.4 + r && x > -HALF + 5 + r
+        && !ZB.some((q) => x > q[0] - r - 0.6 && x < q[2] + r + 0.6 && y > q[1] - r - 0.6 && y < q[3] + r + 0.6) && !L.segs.some((q) => sd2(x, y, q) < r + 1.3)
+        && !L.lots.slice(0, grownN).some((q) => Math.hypot(x - q.x, y - q.y) < r + 2.8) && !props.some((q) => Math.hypot(x - q[0], y - q[1]) < r + q[2] + 0.8);
+      const spot = (r: number, rmin = RC + 4, tries = 700): number[] | null => { for (let k = 0; k < tries; k++) { const a = rnd() * 2 * Math.PI, d = rmin + rnd() * (ISLR - rmin), x = Math.cos(a) * d, y = Math.sin(a) * d; if (free(x, y, r)) { props.push([x, y, r]); return [x, y]; } } return null; };
+      const at2 = (q: number[], rz: number, u: number, v: number) => [q[0] + u * Math.cos(rz) - v * Math.sin(rz), q[1] + u * Math.sin(rz) + v * Math.cos(rz)];
+      let q = spot(10, reach + 6); if (q) { add(terr[1], trsS(q[0], q[1], -0.02, rnd() * 6, 11, 11, 8.5)); SPOTS.push({ n: "mountain", x: q[0], y: q[1] }); }
+      for (let k = 0; k < 6; k++) { const r = 4.5 + rnd() * 3.5; q = spot(r * 0.92, reach); if (q) add(terr[0], trsS(q[0], q[1], -0.02, rnd() * 6, r, r, r * (0.38 + rnd() * 0.2))); }
+      q = spot(3, reach + 1); if (q) { add(I("mast"), trs(q[0], q[1], 0, rnd() * 6)); SPOTS.push({ n: "spire", x: q[0], y: q[1] }); }
+      q = spot(3); if (q) { add(I("stones"), trs(q[0], q[1], 0, rnd() * 6)); SPOTS.push({ n: "stones", x: q[0], y: q[1] }); }
+      for (let k = 0; k < 4; k++) { const r = 3.6 + rnd() * 2.4; q = spot(r * 1.25, RC + 6); if (q) { add(I("lake"), trsS(q[0], q[1], 0, rnd() * 6, r, r, 2.2)); if (k === 0) SPOTS.push({ n: "lake", x: q[0], y: q[1] }); } }
+      for (let k = 0; k < 3; k++) { q = spot(5.6, reach - 4); if (!q) continue; const rz = rnd() * Math.PI; if (k === 0) SPOTS.push({ n: "turbines", x: q[0], y: q[1] });   // a row of five wind turbines
+        for (let j = -2; j <= 2; j++) { const c = at2(q, rz, j * 2.5, 0), ph = rnd() * 6; add(I("turbine"), trs(c[0], c[1], 0, rz)); DYN.push({ k: 1, x: c[0], y: c[1], rz, ph, r: 0, w: 1.3 + rnd() * 0.5, z: 0 }); } }
+      for (let k = 0; k < 16; k++) { const fw = 6 + rnd() * 3.5, fh = 4 + rnd() * 2.2, rz = rnd() * Math.PI, kind = ["wheat", "crop", "lav"][k % 3]; q = spot(Math.hypot(fw, fh) / 2 * 0.92, RC + 5); if (!q) continue;
+        add(I("field:" + kind), trsS(q[0], q[1], 0.004, rz, fw, fh, 1)); if (k === 0) SPOTS.push({ n: "field", x: q[0], y: q[1] });
+        if (kind === "wheat") for (let j = 0; j < 5; j++) { const c = at2(q, rz, (rnd() - 0.5) * fw * 0.8, (rnd() - 0.5) * fh * 0.8); add(I("bale"), trs(c[0], c[1], 0.05, rnd() * 6)); } }
+      for (let k = 0; k < 4; k++) { q = spot(1.9, RC + 5); if (!q) continue; const rz = rnd() * 6; add(I("windmill"), trs(q[0], q[1], 0, rz)); if (k === 0) SPOTS.push({ n: "windmill", x: q[0], y: q[1] }); DYN.push({ k: 0, x: q[0], y: q[1], rz, ph: rnd() * 6, r: 0, w: 0.7 + rnd() * 0.3, z: 0 }); }
+      for (let k = 0; k < 6; k++) { q = spot(2.6, RC + 5); if (!q) continue; for (let j = 0; j < 9; j++) { const a = rnd() * 6.28, d = rnd() * 2.2; add(I("sheep"), trs(q[0] + Math.cos(a) * d, q[1] + Math.sin(a) * d, 0, rnd() * 6, 0, 1.7)); } }
+      const TR = ["tree:0:0", "tree:0:1", "tree:0:2", "tree:1:0", "tree:2:0", "tree:2:1", "tree:2:2"];
+      for (let k = 0; k < 26; k++) { q = spot(3.8, RC + 6); if (!q) continue;   // woods: thick clumps of trees
+        for (let j = 0; j < 26; j++) { const a = rnd() * 6.28, d = Math.sqrt(rnd()) * 3.6; add(id[TR[Math.floor(rnd() * 7)]], trs(q[0] + Math.cos(a) * d, q[1] + Math.sin(a) * d, 0, 0, 0, 0.9 + rnd() * 0.8)); greenN++; } }
+      for (let k = 0; k < 1800; k++) { const a = rnd() * 6.28, d = HALF * 0.9 + rnd() * (ISLR - HALF * 0.9), x = Math.cos(a) * d, y = Math.sin(a) * d;   // loose trees on the outer land, past the grown green
+        if ((Math.abs(x) > HALF - 0.5 || Math.abs(y) > HALF - 0.5) && free(x, y, 0.35)) { add(id[TR[Math.floor(rnd() * 7)]], trs(x, y, 0, 0, 0, 0.8 + rnd() * 0.6)); greenN++; } }
+      for (let k = 0; k < 34; k++) { const a = rnd() * 6.28; if (Math.cos(a) < -0.35) continue; const r = coastAt(a) + 0.05; add(I("umbrella"), trs(Math.cos(a) * r, Math.sin(a) * r, -0.02, rnd() * 6, 0, 1.4)); }
+      for (let k = 0; k < 4; k++) { const a = -1.2 + k * 0.85 + rnd() * 0.3, r = coastAt(a) - 0.6; add(I("pier"), trs(Math.cos(a) * r, Math.sin(a) * r, -0.04, a)); }
+      for (let k = 0; k < 14; k++) { const a = rnd() * 6.28, r = coastAt(a) + 6 + rnd() * 16; add(I("rock"), trs(Math.cos(a) * r, Math.sin(a) * r, -0.16, rnd() * 6, 0, 1.2 + rnd() * 2.4)); }
+      for (let k = 0; k < 3; k++) { const a = 0.6 + k * 2.1 + rnd() * 0.5, r = coastAt(a) + 14 + rnd() * 8, hr = 4 + rnd() * 3; add(terr[0], trsS(Math.cos(a) * r, Math.sin(a) * r, -0.5, rnd() * 6, hr, hr, hr * 0.42));   // three small isles off the coast
+        add(islSandDisc(), trsS(Math.cos(a) * r, Math.sin(a) * r, -0.62, 0, hr * 1.25, hr * 1.25, 0.5)); }
+      for (let k = 0; k < 9; k++) DYN.push({ k: 2, x: 0, y: 0, rz: 0, ph: rnd() * 6.28, r: ISLR + 7 + rnd() * 24, w: (rnd() < 0.5 ? -1 : 1) * (0.006 + rnd() * 0.008), z: 0 });
+      for (let k = 0; k < 6; k++) DYN.push({ k: 3, x: 0, y: 0, rz: 0, ph: rnd() * 6.28, r: RC + 8 + rnd() * (ISLR - RC - 12), w: (rnd() < 0.5 ? -1 : 1) * (0.003 + rnd() * 0.004), z: 3.4 + rnd() * 2.2 }); }
+    propN = props.length;
+    for (const g of greenOf({ ...L, lots: L.lots.slice(0, grownN) }, RC, busy, lot, !FREE)) { if (ISL && (!inland(g.x, g.y, 1.2) || props.some((q) => Math.hypot(g.x - q[0], g.y - q[1]) < q[2] + 0.3))) continue; if (gard.some((q) => Math.hypot(g.x - q[0], g.y - q[1]) < q[2] + 0.5)) continue; greenN++;
       if (g.kind === "tree") add(id[TREES[g.v % TREES.length]], trs(g.x, g.y, 0, 0, 0, g.s)); else add(id[g.kind], trs(g.x, g.y, 0)); }
   }
   const grownI = new Float32Array(grownList);
@@ -341,12 +553,12 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     // 2 mm, so from high up the roads fought the grass and flickered (the owner, 2026-12-18: "the town view got shuttering
     // and broken frame when the view goes higher and when view from top then all the street is broken"). Nothing sits
     // between the eye and that top, and half the height keeps the near plane clear of the frame's corners.
-    VP = mul(persp(FOV, view.aspect, Math.max(0.3, (e[2] - 15) * 0.5), FAR), look(e, [view.tx, view.ty, view.tz]));
+    VP = mul(persp(FOV, view.aspect, Math.max(0.3, (e[2] - (ship ? 38 : 15)) * 0.5), FAR), look(e, [view.tx, view.ty, view.tz]));
     const night = view.tod === "night" ? 1 : 0;
     lampGrid();
     CAM.set(VP, 0); CAM.set(shadowVP, 16); CAM.set(e, 32); CAM[35] = t; CAM.set(SUN, 36); CAM[39] = night;
     CAM.set(night ? SUNC_N : SUNC_D, 40); CAM.set(night ? SKY_N : SKY_D, 44); CAM.set(night ? GND_N : GND_D, 48);
-    CAM.set(night ? FOG_N : FOG_D, 52); CAM[55] = lampN;
+    CAM.set(night ? FOG_N : ship ? [0.72, 0.79, 0.87] : FOG_D, 52); CAM[55] = lampN;
     eng.set_cam3(CAM);
     // instances, grouped by mesh
     iN = 0;
@@ -360,12 +572,55 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     let botAt: { role: string; x: number; y: number; z: number }[] = [];
     H.forEach((h, k) => {
       if (focus.id === h.t.id && focus.kind === "cut" && cut) { botAt = drawCut(h, t, e); return; }
-      const at = h.t.floors.reduce((a, f) => a + f.working, 0); put(id["house:" + h.style], trs(h.x, h.y, 0), at ? 1 : 0, k * 1.3); });
+      const at = h.t.floors.reduce((a, f) => a + f.working, 0); put(id["house:" + h.style], trs(h.x, h.y, 0, 0, 0, HK), at ? 1 : 0, k * 1.3); });
     const fx = man.ferris[0] + zx("out:fun"), fy = man.ferris[1] + zy("out:fun"), fz = man.ferris[2], fa = t * 0.12;
     put(id.ferris, trs(fx, fy, fz, 0, fa));
     for (const c of man.cabins) { const dx = c.x - man.ferris[0], dz = c.z - fz, x = dx * Math.cos(fa) + dz * Math.sin(fa), z = -dx * Math.sin(fa) + dz * Math.cos(fa); put(id["cabin:" + c.col], trs(fx + x, c.y + zy("out:fun"), fz + z)); }
     put(id.carousel, trs(man.carousel[0] + zx("out:fun"), man.carousel[1] + zy("out:fun"), 0, t * 0.6));
     put(id.globe, trs(0, 0, 2.2, t * 0.15));
+    if (ship) {
+      if (ISL) { put(islGrass, trs(0, 0, -0.002)); put(islSand, ID); put(islShal, trs(0, 0, -0.152));
+        for (const d of DYN) {
+          if (d.k === 0) put(id["isl:windmill:sails"], mulM([...trs(d.x, d.y, 0, d.rz)], trs(0, -0.62, 2.42, 0, t * d.w + d.ph)));
+          else if (d.k === 1) put(id["isl:turbine:rotor"], mulM([...trs(d.x, d.y, 0, d.rz)], trs(0, -0.42, 4.42, 0, t * d.w + d.ph)));
+          else if (d.k === 2) { const a = d.ph + t * d.w; put(id["isl:boat"], trs(Math.cos(a) * d.r, Math.sin(a) * d.r, -0.2 + 0.04 * Math.sin(t * 1.3 + d.ph), a + (d.w > 0 ? Math.PI / 2 : -Math.PI / 2), 0.05 * Math.sin(t * 1.1 + d.ph), 1.6)); }
+          else { const a = d.ph + t * d.w; put(id[Math.floor(d.ph * 10) % 2 ? "isl:balloon:0" : "isl:balloon:1"], trs(Math.cos(a) * d.r, Math.sin(a) * d.r, d.z + 0.35 * Math.sin(t * 0.4 + d.ph), a, 0, 1.15)); } } }
+      else put(sandId, trsS(0, 0, -0.34, 0, HALF + 1.1, HALF + 1.1, 0.3));
+      put(seaId, trsS(e[0], e[1], -0.16, 0, 395, 395, 1)); put(skyId, trsS(e[0], e[1], -3, 0, 300, 300, 300));
+      for (const c of CLOUDS) { const a = c.a + t * 0.004, x = Math.cos(a) * c.r, y = Math.sin(a) * c.r;
+        for (let j = 0; j < 5; j++) { const o = (j - 2) * c.s * 0.62, w = c.s * (1 - 0.14 * Math.abs(j - 2)) * (j % 2 ? 0.8 : 1); put(puffId, trsS(x + o * Math.cos(c.k), y + o * Math.sin(c.k), c.z + (j % 2 ? 0.5 : 0) * c.s * 0.3, c.k, w, w * 0.8, w * 0.42)); } }
+      // the circle's middle glides to the far side of the town from the camera; the ship flies the circle, nose first
+      SHIP.cx += (-7 * BK * Math.cos(view.yaw) - SHIP.cx) * 0.012; SHIP.cy += (-7 * BK * Math.sin(view.yaw) - SHIP.cy) * 0.012;
+      const a = SHIP.hold ?? t * 0.07, cz = Math.cos(a), sz = Math.sin(a); SHIP.x = SHIP.cx + SHIP.r * cz; SHIP.y = SHIP.cy + SHIP.r * sz; SHIP.yaw = a + Math.PI / 2;
+      // the ship's own matrix: turned to its heading, banked into its turn; every moving part rides on it
+      const z = SHIP.z + Math.sin(t * 0.35) * 0.3, cy2 = Math.cos(SHIP.yaw), sy2 = Math.sin(SHIP.yaw), roll = SHIP.hold === null ? -0.11 : -0.11, cr = Math.cos(roll), sr = Math.sin(roll);
+      const K = SHIPK, SM = [cy2 * K, sy2 * K, 0, 0, -sy2 * cr * K, cy2 * cr * K, sr * K, 0, sy2 * sr * K, -cy2 * sr * K, cr * K, 0, SHIP.x, SHIP.y, z, 1];
+      put(id.ship, SM);
+      // the void shield: 5 s on, 5 s off. On: the light runs from the bow to the stern in 0.9 s, then holds, with a slow
+      // flicker and a ripple that runs down the hull every 1.7 s. Off: it folds back from the stern to the bow in 0.6 s.
+      if (shieldIds.length) { const ph = SHIELD.hold ?? (t % (S_ON + S_OFF)), SMs = mulM(SM, trs(-0.6, 0, SHZ)); SHIELD.on = ph < S_ON ? 1 : 0;
+        const sm = (v: number) => { const c = Math.max(0, Math.min(1, v)); return c * c * (3 - 2 * c); };
+        for (let b = 0; b < NB; b++) { const u = (b + 0.5) / NB; let g = 0;
+          const rip = Math.exp(-Math.pow((u - fr(ph / 1.7)) * 9, 2)) + Math.exp(-Math.pow((u - fr(ph / 1.7 + 0.5)) * 9, 2)), steady = 0.62 + 0.08 * Math.sin(t * 9 + b) + 0.5 * rip;
+          if (S_SOFT > 0) { const f = ph < S_ON ? ph / S_IN : 1 - (ph - S_ON) / S_OUT, fq = f * (1 + S_SOFT);   // a soft edge runs down the hull and back
+            if (ph < S_ON + S_OUT) g = sm((fq - u) / S_SOFT) * steady + (f < 1.3 ? 0.9 * Math.exp(-Math.pow((u - fq + S_SOFT / 2) * 5, 2)) * sm(f * 6) : 0); }
+          else if (ph < S_ON) { const f = ph / S_IN; g = u < f ? steady + 2.2 * Math.exp(-Math.pow((u - f) * 10, 2)) : 0; }
+          else if (ph < S_ON + S_OUT) { const f = 1 - (ph - S_ON) / S_OUT; g = u < f ? 0.62 + 2.6 * Math.exp(-Math.pow((u - f) * 10, 2)) : 0; }
+          if (view.tod !== "night") g *= SDAY; if (g > 0.004) put(shieldIds[b], SMs, 0, 0, g, g, g); } }
+      // the great turrets sweep slowly, each in its own time; the radar turns; the running lights pulse, the white ones flash
+      for (const q of ship.turrets) put(id["ship:turret"], mulM(SM, trs(q[0], q[1], q[2], q[4] * Math.PI / 180 + 0.5 * Math.sin(t * 0.22 + q[5]), 0, q[3])));
+      for (const q of ship.radars) put(id["ship:radar"], mulM(SM, trs(q[0], q[1], q[2], t * 1.3, 0, q[3])));
+      for (const q of ship.lights) { const on = q[3] === 2 ? (fr(t * 0.9) < 0.1 || (fr(t * 0.9) > 0.2 && fr(t * 0.9) < 0.3) ? 1 : 0) : 0.7 + 0.3 * Math.sin(t * 2.2 + q[3] * 3);
+        if (on > 0) put(lampIds[q[3]], mulM(SM, trs(q[0], q[1], q[2], 0, 0, 0.14 * on))); }
+      // the engines: three flames inside one another per bell (blue, pale, white), four shock diamonds that run down the
+      // flame, a flicker on length and width, a slow surge of thrust every 16 s
+      const surge = 1 + 0.35 * Math.pow(Math.max(0, Math.sin(t * 0.39)), 6);
+      ship.nozzles.forEach((nz, i) => { const r = nz[3], f = 1 + 0.1 * Math.sin(t * 23 + i * 1.7) + 0.07 * Math.sin(t * 37 + i * 0.9) + 0.05 * Math.sin(t * 61 + i * 2.3), len = r * 7.5 * f * surge, wob = 1 + 0.06 * Math.sin(t * 29 + i);
+        put(flameOut, mulM(SM, trsS(nz[0], nz[1], nz[2], 0, len, r * 0.8 * wob, r * 0.8 * wob))); put(flameMid, mulM(SM, trsS(nz[0], nz[1], nz[2], 0, len * 0.58, r * 0.52, r * 0.52)));
+        put(flameIn, mulM(SM, trsS(nz[0], nz[1], nz[2], 0, len * 0.26, r * 0.3, r * 0.3)));
+        // six thin tongues round each flame, each with its own length, so the edge licks and is never one smooth cone
+        for (let q = 0; q < 6; q++) { const a = q * Math.PI / 3 + i, g = 0.55 + 0.45 * Math.abs(Math.sin(t * (17 + q * 3.1) + i * 2 + q)); put(flameMid, mulM(SM, trsS(nz[0] - 0.1 * r, nz[1] + Math.cos(a) * r * 0.5, nz[2] + Math.sin(a) * r * 0.5, 0, len * 0.5 * g, r * 0.2, r * 0.2))); }
+        for (let d = 0; d < 4; d++) { const p = fr((d + t * 1.7 + i * 0.37) / 4), k = (1 - p) * (0.6 + 0.4 * Math.sin(p * Math.PI)); put(diaId, mulM(SM, trsS(nz[0] - len * (0.1 + 0.55 * p), nz[1], nz[2], 0, r * 0.5 * k, r * 0.26 * k, r * 0.26 * k))); } }); }
     for (let k = 0; k < 3; k++) put(id["orbit" + k], trs(0, 0, 2.2, t * (0.25 + 0.12 * k) * (k % 2 ? -1 : 1)));
     // cars by mesh (sorted once, below)
     for (const c of carsByMesh) {
@@ -396,7 +651,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     // name tags above each house; a tag never sits on another (the owner's label rule, 2026-12-16: "invent the new way for
     // the lanel display"): nearer and busier houses keep their place, the others step up above them, with a thin leader
     fno++; const cw = cv.clientWidth || 1, chh = cv.clientHeight || 1, placed: number[][] = [];
-    const order = H.map((h) => { const m = mesh["house:" + h.style]; const top = proj([h.x, h.y, (m?.hi[2] ?? 2) + 0.5]), foot = proj([h.x, h.y, (m?.hi[2] ?? 2)]);
+    const order = H.map((h) => { const m = mesh["house:" + h.style]; const top = proj([h.x, h.y, (m?.hi[2] ?? 2) * HK + 0.5]), foot = proj([h.x, h.y, (m?.hi[2] ?? 2) * HK]);
       const busy = h.t.floors.reduce((a, f) => a + f.waits * 10 + f.working, 0), d = Math.hypot(h.x - e[0], h.y - e[1]); return { h, top, foot, key: -busy * 100 + d }; }).sort((a, b) => a.key - b.key);
     for (const o of order) {
       const el = tags[o.h.t.id]; if (!el) continue; const p = o.top;
@@ -464,14 +719,14 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     if (O.top) {
       // the whole house as the town draws it, its roof off and its top floor open (cut_floor.py): below the floor, then the
       // top floor's own walls; the office set on the floor at the scale (k) that fits inside those walls and under the roof
-      if (id["cutbase:" + st] !== undefined) put(id["cutbase:" + st], trs(h.x, h.y, 0)); // a house whose top floor is its ground floor has none
+      if (id["cutbase:" + st] !== undefined) put(id["cutbase:" + st], trs(h.x, h.y, 0, 0, 0, HK)); // a house whose top floor is its ground floor has none
       const ex = e[0] - ox, ey = e[1] - oy, el = Math.hypot(ex, ey) || 1;
-      for (const [sd, nx, ny] of SIDE) put(id[`cutwall:${st}:${sd}:${(nx * ex + ny * ey) / el > 0.3 ? "low" : "full"}`], trs(h.x, h.y, 0));
-      if (id[rv + "plate"] !== undefined) put(id[rv + "plate"], trs(h.x, h.y, 0)); // the floor in the house's own shape and theme
+      for (const [sd, nx, ny] of SIDE) put(id[`cutwall:${st}:${sd}:${(nx * ex + ny * ey) / el > 0.3 ? "low" : "full"}`], trs(h.x, h.y, 0, 0, 0, HK));
+      if (id[rv + "plate"] !== undefined) put(id[rv + "plate"], trs(h.x, h.y, 0, 0, 0, HK)); // the floor in the house's own shape and theme
     } else {
       // a lower floor: the town's own house, all above the band cut off, the near walls low; the plate on the band's floor
       // in the house's shape, the charging corner in grass under the docks
-      put(id["house:" + h.style], trs(h.x, h.y, 0), 0, 0, 1, 1, 1, O.z1!, O.low!);
+      put(id["house:" + h.style], trs(h.x, h.y, 0, 0, 0, HK), 0, 0, 1, 1, 1, O.z1!, O.low!);
       put(O.round ? woodRd : woodSq, trsS(h.x, h.y, Math.max(O.z0!, LOTZ), 0, O.hx!, O.hy!, 0.015));
     }
     if (id[rv + "cutin"] !== undefined) put(id[rv + "cutin"], trs(ox, oy, zf - 0.03 * k, 0, 0, k)); // this visit's inside (its house's own, interiors.py)
@@ -513,7 +768,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     // shows whole across 90% of the width, its right part beside the rows; a tower fills the height, centred right of
     // the rows, its sides may run off
     const hpx = c.clientHeight || VH, n = (H.find((x) => x.x === h.x && x.y === h.y)?.t.floors.length ?? 1), tall = phone && n > 8;
-    const fill = Math.max(0.35, Math.min(phone ? 0.6 : 0.8, n * 36 / hpx)), top = mesh["house:" + h.style]?.hi[2] ?? b.z1;
+    const fill = Math.max(0.35, Math.min(phone ? 0.6 : 0.8, n * 36 / hpx)), top = mesh["house:" + h.style] ? mesh["house:" + h.style].hi[2] * HK : b.z1;
     const dist = Math.max(3.2, (b.z1 - b.z0) / (2 * th * fill), (top + 0.2) / (2 * th * 0.95), tall ? 0 : 2 * rr / (2 * th * asp * (phone ? 0.9 : 0.42)));
     // the house's left edge as the camera will see it (its near corner looks bigger): project its corners, move the
     // target sideways until that edge sits where it should (NDC: desktop -0.08, phone 0.3); 4 passes settle it
@@ -570,10 +825,10 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   /** the camera over a house's top floor: aimed at its floor, as far as its size needs */
   const cutCam = (h: { t: TownTower; x: number; y: number; style: string }, yaw: number): Cam => {
     const b = BODY[h.style] ?? BODY.core, tp = cut?.man.top?.[cut.man.top[h.style] ? h.style : "core"], rm = cut?.man.room?.[h.style], O = openOf(h);
-    const zf = O.top ? (tp ? tp[0] : b.z1 * 0.9) : O.zf, office = 1.13 * (O.top ? (rm?.[0] ?? 1) : O.k);
+    const zf = O.top ? (tp ? tp[0] * HK : b.z1 * 0.9) : O.zf, office = 1.13 * (O.top ? (rm?.[0] ?? 1) * HK : O.k);
     // as near as the office needs: a small office gets a close camera so it shows full size (the owner, 2026-12-18: "if
     // the office is small then zoom bigger to display the office with full size")
-    return { tx: h.x + (O.top ? (rm?.[1] ?? 0) : 0), ty: h.y + (O.top ? (rm?.[2] ?? 0) : 0), tz: zf + 0.05, yaw, pitch: 0.8, dist: (0.8 + 4.4 * office) * wide() };
+    return { tx: h.x + (O.top ? (rm?.[1] ?? 0) * HK : 0), ty: h.y + (O.top ? (rm?.[2] ?? 0) * HK : 0), tz: zf + 0.05, yaw, pitch: 0.8, dist: (0.8 + 4.4 * office) * wide() };
   };
   const go = (to: { tx: number; ty: number; tz: number; pitch: number; dist: number }) => { Object.assign(view, to); clampView(); syncGoal(); };
   return {
@@ -610,6 +865,8 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     /** lamps lit now, cells that had more than 8 lamps (0 expected), instances last frame: for the frame-cost check */
     stats: () => ({ lamps: lampN, lampDrop, inst: iN }),
     /** the town's layout now (the Office checks): houses drawn, those on grown streets, streets, how far the land moved out */
+    camAt: (x: number, y: number, z: number, yaw: number, pitch: number, dist: number) => { Object.assign(view, { tx: x, ty: y, tz: z, yaw, pitch, dist }); view.to = yaw; syncGoal(); }, islSpots: () => SPOTS,
+    island: () => ({ on: ISL, widest: +(2 * ISLR).toFixed(1), narrowest: +(2 * Math.min(...coast)).toFixed(1), things: propN, moving: DYN.length }),
     layout: () => ({ houses: H.length, projects: T.length, grown: grownN, streets: L.segs.length, d: +D.toFixed(2), half: +HALF.toFixed(2), green: greenN, segs: L.segs.map((s) => [s.x0, s.y0, s.x1, s.y1]), at: H.map((h) => [h.t.id, +h.x.toFixed(3), +h.y.toFixed(3)]) }),
     /** the house under a point of the view (1280 x 720 units): the nearest box the ray enters */
     hit: (vx: number, vy: number) => {
@@ -622,7 +879,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
           let u = (lo[a] - o[a]) / d[a], w = (hi[a] - o[a]) / d[a]; if (u > w) [u, w] = [w, u]; t0 = Math.max(t0, u); t1 = Math.min(t1, w); if (t0 > t1) ok = false; }
         if (ok && t0 < bt) { bt = t0; best = bid; } }
       for (const h of H) { const m = mesh["house:" + h.style]; if (!m) continue;
-        const lo = [m.lo[0] + h.x - 0.3, m.lo[1] + h.y - 0.3, 0], hi = [m.hi[0] + h.x + 0.3, m.hi[1] + h.y + 0.3, m.hi[2] + 0.4]; let t0 = 0, t1 = 1e9, ok = true;
+        const lo = [m.lo[0] * HK + h.x - 0.3, m.lo[1] * HK + h.y - 0.3, 0], hi = [m.hi[0] * HK + h.x + 0.3, m.hi[1] * HK + h.y + 0.3, m.hi[2] * HK + 0.4]; let t0 = 0, t1 = 1e9, ok = true;
         for (let a = 0; a < 3 && ok; a++) { if (Math.abs(d[a]) < 1e-6) { if (o[a] < lo[a] || o[a] > hi[a]) ok = false; continue; }
           let u = (lo[a] - o[a]) / d[a], w = (hi[a] - o[a]) / d[a]; if (u > w) [u, w] = [w, u]; t0 = Math.max(t0, u); t1 = Math.min(t1, w); if (t0 > t1) ok = false; }
         if (ok && t0 < bt) { bt = t0; best = h.t.id; } }
@@ -644,6 +901,9 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     zoomAt: (f: number, vx: number, vy: number) => { if (fly) return; if (focus.kind === "cut") { goal.dist /= f; clampGoal(); return; } if (focus.kind !== "town") return; const g0 = ground(vx, vy); goal.dist /= f; if (g0) { const k = 1 - 1 / f; goal.tx += (g0[0] - goal.tx) * k; goal.ty += (g0[1] - goal.ty) * k; } clampGoal(); },
     fit: () => go({ ...WHOLE, dist: WHOLE.dist * wide() }),
     home: () => go({ ...HOME, dist: HOME.dist * wide() }),
+    /** PREVIEW: the camera on the mothership (turn, tilt, distance), free of the town's limits; hold the ship at a point of its circle (null = fly) */
+    shipView: (yaw: number, pitch: number, dist: number, off = 0) => { Object.assign(view, { tx: SHIP.x + Math.cos(SHIP.yaw) * off, ty: SHIP.y + Math.sin(SHIP.yaw) * off, tz: SHIP.z, yaw, pitch, dist }); view.to = yaw; syncGoal(); },
+    shipHold: (a: number | null) => { SHIP.hold = a; }, shieldHold: (p: number | null) => { SHIELD.hold = p; }, shieldNow: () => ({ on: SHIELD.on, bands: shieldIds.length, look: SLOOK, fx: !!fxAdd }), shipNow: () => ({ ...SHIP }), hasShip: () => !!ship,
     stop: () => { alive = false; cancelAnimationFrame(raf); },
   };
 }

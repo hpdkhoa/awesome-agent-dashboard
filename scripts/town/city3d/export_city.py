@@ -118,11 +118,28 @@ class Buf:
         self.v += vb; self.i += struct.pack(f"<{len(ib)}I", *ib)
         print("MESH", name, nv, len(ib) // 3)
 
-buf = Buf()
-objs = [o for o in sc.objects if o.type == "MESH"]
+# PREVIEW (branch mothership-preview; the owner, 2026-12-24: "unlock the circle pattern in the center of city, let it free
+# style too"): CITY_FREE=1 writes city-free.bin + city-free.json (today's lots) and city-freebig.json (bigger lots for
+# bigger houses): the old town without its ring of lots, its nine avenues, its ring road and its four roads out. The globe
+# plaza and its small ring stay; the streets and house places come from grow.py grow_free; the page lays them.
+FREE = bool(os.environ.get("CITY_FREE"))
 def top(o):
     while o.parent is not None: o = o.parent
     return o
+if FREE:
+    R_KEEP = R_IN + 0.5
+    def _mid(o):
+        c = sum((o.matrix_world @ Vector(q) for q in o.bound_box), Vector()) / 8; return math.hypot(c.x, c.y)
+    gone = 0
+    for o in [o for o in sc.objects if o.type == "MESH"]:
+        t = top(o).name; nm = o.name.split(".")[0]
+        if t.startswith("root-") or nm == "ground" or TAG.get(o.name, "static") != "static": continue
+        if nm in ("outerwalk", "outer", "innergrass", "ave", "ln", "out", "lot") or _mid(o) > R_KEEP: bpy.data.objects.remove(o); gone += 1
+    ROBOTS[:] = [r for r in ROBOTS if math.hypot(r[0], r[1]) < R_KEEP]; CARS[:] = [c for c in CARS if math.hypot(c["x"], c["y"]) < R_KEEP]
+    NIGHT_LIGHTS[:] = [l for l in NIGHT_LIGHTS if l[5] != "static" or math.hypot(l[0], l[1]) < R_KEEP]
+    print("FREE: ring pieces removed", gone, "robots", len(ROBOTS), "cars", len(CARS), "lights", len(NIGHT_LIGHTS))
+buf = Buf()
+objs = [o for o in sc.objects if o.type == "MESH"]
 def base(o): return o.name.split(".")[0]
 used = set()
 # houses
@@ -196,6 +213,14 @@ man = {"format": "pos f32x3, normal snorm8x4, colour unorm8x4 (sRGB, emit/8), pa
        "grow": {"segs": [[round(s[0], 3), round(-s[1], 3), round(s[2], 3), round(-s[3], 3)] for s in GSEG], "slots": [[round(x, 3), round(-y, 3), k] for (x, y, k) in GSLOT], "lot": GROW.LOT, "lamp": [0.95, 14, "#ffd08a"]},
        "hall": HALL, "extra_slots": [[-2.6, -17.4], [2.6, 17.6]], "rings": {"plaza": R_PLAZA, "inner": R_IN, "house": R_HOUSE, "outer": R_OUT, "half": H}, "ferris": list(F), "carousel": [C[0], C[1]],
        "vbytes": len(buf.v), "ibytes": len(buf.i)}
+if FREE:
+    open(os.path.join(OUTD, "city-free.bin"), "wb").write(bytes(buf.v) + bytes(buf.i))
+    for nm, lot, hk in (("city-free", GROW.LOT, 1.0), ("city-freebig", 2.6, 1.45)):
+        fs, fl = GROW.grow_free(120, lot=lot)
+        man["grow"] = {"segs": [[round(s[0], 3), round(-s[1], 3), round(s[2], 3), round(-s[3], 3)] for s in fs], "slots": [[round(x, 3), round(-y, 3), k] for (x, y, k) in fl], "lot": lot, "lamp": [0.95, 14, "#ffd08a"]}
+        man["free"] = True; man["housek"] = hk
+        json.dump(man, open(os.path.join(OUTD, nm + ".json"), "w"), indent=0)
+    print("DONE free export", len(buf.v), len(buf.i)); sys.exit(0)
 open(os.path.join(OUTD, "city.bin"), "wb").write(bytes(buf.v) + bytes(buf.i))
 json.dump(man, open(os.path.join(OUTD, "city.json"), "w"), indent=0)
 print("DONE export", len(buf.v), len(buf.i), "robots", len(ROBOTS), "cars", len(CARS), "lights", len(NIGHT_LIGHTS))

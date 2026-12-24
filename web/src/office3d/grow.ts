@@ -44,17 +44,17 @@ const hash = (i: number, j: number, k: number) => { let h = Math.imul(i * 374761
 /** Trees, ponds and flower beds on the land outside the ring road: one try per 2 x 2 cell of a fixed grid, so a tree
  *  stands where it stood until a street or a house takes its ground. Clear of streets, lots, the four roads out and the
  *  boxes in `busy` ([x0, y0, x1, y1]: the river, the rides, the park, the fields, the hall). */
-export function greenOf(L: Layout, outer: number, busy: number[][], lot = 1.75): Green[] {
+export function greenOf(L: Layout, outer: number, busy: number[][], lot = 1.75, ns = true): Green[] {
   const out: Green[] = [], C = 2, n = Math.ceil(L.half / C), r0 = outer + 2.2;
   for (let i = -n; i < n; i++) for (let j = -n; j < n; j++) {
     if (hash(i, j, 1) > 0.5) continue;
     const x = (i + 0.15 + 0.7 * hash(i, j, 2)) * C, y = (j + 0.15 + 0.7 * hash(i, j, 3)) * C, pick = hash(i, j, 4);
-    if (Math.hypot(x, y) < r0 || Math.abs(x) > L.half - 0.5 || Math.abs(y) > L.half - 0.5 || Math.abs(x) < 1.1 || Math.abs(y) < 1.1) continue;
+    if (Math.hypot(x, y) < r0 || Math.abs(x) > L.half - 0.5 || Math.abs(y) > L.half - 0.5 || (ns && Math.abs(x) < 1.1) || Math.abs(y) < 1.1) continue;
     const kind = pick < 0.07 ? "pond" : pick < 0.14 ? "bed" : "tree", pad = kind === "pond" ? 1.0 : kind === "bed" ? 0.7 : 0;
     if (busy.some((b) => x > b[0] - pad && x < b[2] + pad && y > b[1] - pad && y < b[3] + pad)) continue;
     if (L.lots.some((p) => Math.abs(x - p.x) < lot + 0.9 + pad && Math.abs(y - p.y) < lot + 0.9 + pad)) continue;
     if (L.segs.some((s) => segD(x, y, s) < 1.5 + pad) || L.lamps.some((p) => Math.hypot(x - p.x, y - p.y) < 0.5 + pad)) continue;
-    if (pad && (Math.abs(x) < 1.6 + pad || Math.abs(y) < 1.6 + pad)) continue;
+    if (pad && ((ns && Math.abs(x) < 1.6 + pad) || Math.abs(y) < 1.6 + pad)) continue;
     out.push({ kind, x, y, s: 0.85 + 0.45 * hash(i, j, 5), v: Math.floor(hash(i, j, 6) * 7) });
   }
   return out;
