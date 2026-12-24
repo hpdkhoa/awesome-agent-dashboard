@@ -254,13 +254,22 @@ class DataApi:
         except Exception:  # the sweep never blocks a call; it runs again on the next one
             self._swept = self.clock() - SWEEP_SECONDS + 60
         if op == "get":
-            return {"doc": picked(s.get(_path(body)), _picks(body))}
+            picks = _picks(body)
+            # a pick that the record's display row holds is answered from it: the whole record is not opened (lookup.py)
+            if picks and getattr(s, "can_show", None) and s.can_show(_path(body).split("/")[0], body["pick"]):
+                ok, row = s.shown(_path(body))
+                if ok:
+                    return {"doc": picked(row, picks)}
+            return {"doc": picked(s.get(_path(body)), picks)}
         if op == "find":
             filters = [(str(f[0]), str(f[1]), f[2]) for f in body.get("filters") or [] if isinstance(f, (list, tuple)) and len(f) == 3]
             limit = min(int(body.get("limit") or MAX_LIMIT), MAX_LIMIT)
             after = body["after"] if "after" in body else MISSING
             picks = _picks(body)
-            rows = s.find(_coll(body), filters, str(body.get("order") or ""), bool(body.get("desc", True)), limit, after, with_id=True)
+            order = str(body.get("order") or "")
+            show = bool(picks) and bool(getattr(s, "can_show", None)) and s.can_show(
+                _coll(body), [*body["pick"], *[f[0] for f in filters if f[0] != "@project"], *([order] if order else [])])
+            rows = s.find(_coll(body), filters, order, bool(body.get("desc", True)), limit, after, with_id=True, **({"show": True} if show else {}))
             return {"docs": [{"id": r["__id"], "data": picked({k: v for k, v in r.items() if k != "__id"}, picks)} for r in rows]}
         if op == "count":
             return {"count": s.count(_coll(body))}

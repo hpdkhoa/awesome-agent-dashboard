@@ -18,6 +18,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import lookup
+
 OPS = {
     "EQUAL": lambda a, b: a == b, "==": lambda a, b: a == b,
     "NOT_EQUAL": lambda a, b: a != b, "!=": lambda a, b: a != b,
@@ -80,6 +82,15 @@ class LocalStore:
                 "CREATE INDEX IF NOT EXISTS changes_coll ON changes (coll, seq);"
                 "CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);"
             )
+            self._look(db)
+
+    def _look(self, db) -> bool:
+        """True when the database holds the lookup this code knows (lookup.py), built here when it holds none or an
+        older one. False: a newer one, or it could not be built: the search then reads the collection, as before."""
+        try:
+            return lookup.install(db)
+        except sqlite3.Error:
+            return False
 
     @contextmanager
     def _db(self):
@@ -190,12 +201,55 @@ class LocalStore:
             db.execute("INSERT INTO changes (path, coll, op, at) VALUES (?, ?, 'delete', ?)", (path, coll, time.time()))
             db.execute("COMMIT")
 
-    def find(self, collection: str, filters=None, order: str = "", desc: bool = True, limit: int = 0, after=MISSING,
-             with_id: bool = False) -> list[dict]:
-        """Documents of one collection that match every filter [(field, op, value)], ordered by one field (documents
-        without it are left out, like Firestore), after a cursor value, at most `limit`."""
+    def _rows(self, db, collection: str, filters, show: bool):
+        """(rows (id, JSON text), the filters still to check): the records a search has to look at. With the lookup
+        (lookup.py; the owner, 2026-12-24: "can we create a lookup table to pre-filter and faster the search?") only
+        the records that hit a key filter are read; every filter but "@project" is checked again on them, so the
+        result is the same as a read of the whole collection. show: the display rows instead of the whole records."""
+        filters = list(filters or [])
+        keyed = [(f, [v] if op in ("EQUAL", "==") else list(v)) for f, op, v in filters
+                 if f in lookup.KEYS and (op in ("EQUAL", "==") and lookup.usable(v)
+                                          or op in ("IN", "in") and isinstance(v, (list, tuple)) and all(lookup.usable(x) for x in v))]
+        project = [f for f in filters if f[0] == lookup.PROJECT]
+        if (keyed or show or project) and self._look(db):
+            if any(f[1] not in ("EQUAL", "==", "IN", "in") or (f[0], [f[2]] if f[1] in ("EQUAL", "==") else list(f[2])) not in keyed for f in project):
+                raise ValueError('"@project" takes an equal or an in filter with project ids')
+            sql = "SELECT substr(x.path, ?), x.show FROM look_show x WHERE x.coll = ?" if show else "SELECT x.id, x.data FROM docs x WHERE x.coll = ?"
+            args: list = [len(collection) + 2, collection] if show else [collection]
+            for f, vals in keyed:
+                if not vals:
+                    return [], filters
+                sql += f" AND x.path IN (SELECT path FROM look WHERE coll = ? AND field = ? AND value IN ({','.join('?' * len(vals))}))"
+                args += [collection, f, *vals]
+            return db.execute(sql, args).fetchall(), [f for f in filters if f[0] != lookup.PROJECT]
+        if project or show:
+            raise ValueError("this search needs the lookup, which this database does not hold for this code")
+        return db.execute("SELECT id, data FROM docs WHERE coll = ?", (collection,)).fetchall(), filters
+
+    def can_show(self, collection: str, fields) -> bool:
+        """True when every named field of the collection is in its display row (lookup.SHOWN)."""
+        have = lookup.SHOWN.get(collection)
+        return bool(have) and all(f in have[0] for f in fields)
+
+    def shown(self, path: str) -> tuple[bool, dict | None]:
+        """(True, the display row of a record or None when there is no such record); (False, None): no lookup here."""
         with self._db() as db:
-            rows = db.execute("SELECT id, data FROM docs WHERE coll = ?", (collection,)).fetchall()
+            if not self._look(db):
+                return False, None
+            row = db.execute("SELECT show FROM look_show WHERE path = ?", (path,)).fetchone()
+        return True, (json.loads(row[0]) if row else None)
+
+    def look_check(self) -> dict:
+        with self._db() as db:
+            return lookup.check(db)
+
+    def find(self, collection: str, filters=None, order: str = "", desc: bool = True, limit: int = 0, after=MISSING,
+             with_id: bool = False, show: bool = False) -> list[dict]:
+        """Documents of one collection that match every filter [(field, op, value)], ordered by one field (documents
+        without it are left out, like Firestore), after a cursor value, at most `limit`. show: each document is its
+        display row (only when can_show says the fields asked for are in it)."""
+        with self._db() as db:
+            rows, filters = self._rows(db, collection, filters, show)
         out = []
         for doc_id, data in rows:
             d = json.loads(data)
@@ -309,7 +363,8 @@ class RemoteStore:
     def delete(self, path: str) -> None:
         self._send({"op": "delete", "path": path})
 
-    def find(self, collection: str, filters=None, order: str = "", desc: bool = True, limit: int = 0, after=MISSING, with_id: bool = False) -> list[dict]:
+    def find(self, collection: str, filters=None, order: str = "", desc: bool = True, limit: int = 0, after=MISSING, with_id: bool = False,
+             show: bool = False) -> list[dict]:
         body = {"op": "find", "coll": collection, "filters": [list(f) for f in filters or []], "order": order, "desc": desc, "limit": limit}
         if after is not MISSING:
             body["after"] = after
