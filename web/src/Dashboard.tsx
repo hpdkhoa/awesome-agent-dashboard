@@ -2,6 +2,7 @@ import { keyName } from "./keyMap";
 import { SHORTCUTS_EVENT, ShortcutPopup } from "./ShortcutMap";
 import { BoxTag } from "./boxLook";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useEndLoad } from "./endLoad";
 import { SelectAsk } from "./SelectAsk";
 import { QUOTE_EVENT, type QuoteAsk } from "./quote";
 import { DEFAULT_LAYOUT, fit, gridColumns, loadLayout, maxWidth, MIN_PANEL, saveLayout, type Layout } from "./layout";
@@ -86,33 +87,11 @@ const dedupe = <T extends { id: string }>(rows: T[]) => rows.filter((r, i) => ro
 // Show more: the next 10 older rows, one read each, never a listener (the owner's words, 2026-11-13).
 // The owner (2026-12-15): "the load more is not accessible in the popup, must have an action that at the end of the list
 // showed on screen, load 10 more". In the item popup the row loads the next 10 by itself when it comes on screen (a
-// scroll, Ctrl + Down or the Down mark reaching the last row). It loads again only after it left the screen and came back,
-// so a short or searched list never chains reads; there the row is a button (Tab then Enter, or a press).
+// scroll, Ctrl + Down or the Down mark reaching the last row). It is a real button too (Tab then Enter, or a press).
+// The owner (2026-12-24): "do as infinite scroll effect which hold the view and only load more below": outside the popup
+// (the phone lists, the Runs tab) the row loads by itself too when a scroll brings it on screen (endLoad.ts).
 function MoreRow<T>({ pager, what }: { pager: Pager<T>; what: string }) {
-  const at = useRef<HTMLLIElement>(null);
-  const now = useRef(pager);
-  now.current = pager; // the observer calls the pager of the last draw (its more() reads after the last page read)
-  useEffect(() => {
-    const el = at.current;
-    if (!el || pager.done || !el.closest(".items-pop")) return;
-    const seen = new IntersectionObserver(([e]) => {
-      const p = now.current;
-      if (e.isIntersecting && !p.loading && !p.done && el.checkVisibility?.()) p.more();
-    });
-    seen.observe(el);
-    return () => seen.disconnect();
-  }, [pager.done]);
-  // The owner (2026-12-24): "do as infinite scroll effect which hold the view and only load more below". The view stays
-  // at the list end after a page, so a page that added only a few rows leaves this row on screen and the observer does
-  // not fire again: the next page is read here, until the row is pushed under the screen or no older row is left. Only
-  // in a list longer than its box (a short list never chains reads) and only after a page that came (never on an error).
-  useEffect(() => {
-    const el = at.current;
-    const pop = el?.closest<HTMLElement>(".items-pop");
-    if (!el || !pop || !pager.pages || pager.loading || pager.done || !el.checkVisibility?.()) return;
-    const r = el.getBoundingClientRect(), b = pop.getBoundingClientRect();
-    if (pop.scrollHeight > pop.clientHeight + 1 && r.top < b.bottom && r.bottom > b.top) pager.more();
-  }, [pager.pages]);
+  const at = useEndLoad<HTMLLIElement>(pager.more, !pager.done, pager.pages, (el) => !!el.closest(".items-pop"));
   if (pager.done) return <li className="muted small">{pager.pages ? `no older ${what}` : ""}</li>;
   return (
     <li ref={at} className="more-row">

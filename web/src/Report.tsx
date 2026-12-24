@@ -3,6 +3,7 @@
 // ends) over today, 7 days or 14 days. Search and filters on top, every section folds with its count, each chart shows
 // its points, its legend and its stats, runs newest first, 10 at a time. The numbers stay inside the dashboard.
 import { useMemo, useState } from "react";
+import { useEndLoad } from "./endLoad";
 import { useAllPlans, useProjectSettings, useProjects } from "./data";
 import { useReport } from "./reportData";
 import { nf } from "./fmt";
@@ -14,6 +15,11 @@ const CLIP = 90;
 const head = (title: string, n: number) => <>{title} <span className="count">{nf(n)}</span></>;
 const tone = (s: string) => (s === "done" ? "rep-ok" : s === "stopped" ? "rep-warn" : "rep-bad");
 
+// the end row of the runs table: a button that also loads the next 10 when a scroll brings it on screen (endLoad.ts)
+function LoadRuns({ left, shown, more }: { left: number; shown: number; more: () => void }) {
+  const end = useEndLoad<HTMLButtonElement>(more, true, shown);
+  return <button ref={end} type="button" className="rep-load" onClick={more}>Load 10 more ({nf(left)} left)</button>;
+}
 // a long task shows its first words and a Show more button that opens the rest (W2: no cut text)
 function Task({ text, more }: { text: string; more?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -161,7 +167,7 @@ export function ReportView() {
         </table>
         <div className="rep-cards">{page.map((r) => <RunCard key={r.id} r={r} />)}</div>
         {rows.length > shown
-          ? <button type="button" className="rep-load" onClick={() => setShown((n) => n + 10)}>Load 10 more ({nf(rows.length - shown)} left)</button>
+          ? <LoadRuns left={rows.length - shown} shown={shown} more={() => setShown((n) => n + 10)} />
           : <div className="muted small">no older run in this range</div>}
       </Section>
     </section>

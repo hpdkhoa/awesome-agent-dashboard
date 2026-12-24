@@ -2,6 +2,7 @@ import { BoxTag, useLooks } from "./boxLook";
 import { PersonalTag } from "./ViewSwitch";
 import { lookFor } from "./look";
 import { useEffect, useRef, useState } from "react";
+import { useEndLoad } from "./endLoad";
 import { useKept } from "./kept";
 import { forSession, QUOTE_EVENT, takeQuote } from "./quote";
 import {
@@ -551,6 +552,7 @@ export function RunList({ runs, title = "Runs from the dashboard", paged = false
   const all = newestFirst(runs.filter((r) => r.action === "start" || r.action === "message" || r.action === "plan" || r.action === "search" || r.action === "local"), "createdAt");
   const [count, setCount] = useState(PAGE);
   const shown = paged ? all.slice(0, count) : all;
+  const end = useEndLoad<HTMLButtonElement>(() => setCount((c) => c + PAGE), paged && shown.length < all.length, count);
   return (
     <Section id={"runs.list." + title} title={title} extra={paged && all.length > PAGE ? `${shown.length} of ${all.length}` : all.length}>
       {shown.length === 0 && <p className="muted small">None yet.</p>}
@@ -648,7 +650,7 @@ export function RunList({ runs, title = "Runs from the dashboard", paged = false
         </Section>
       ))}
       {shown.length < all.length && (
-        <button className="link small" onClick={() => setCount(count + PAGE)}>
+        <button ref={end} className="link small" onClick={() => setCount(count + PAGE)}>
           Show more ({Math.min(PAGE, all.length - shown.length)} older of {all.length - shown.length} left)
         </button>
       )}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEndLoad } from "./endLoad";
 import { useKept } from "./kept";
 import { Popup } from "./Popup";
 import { useSource } from "./fs";
@@ -204,6 +205,7 @@ function OnMessages({ runs, plan, where }: { runs: Run[]; plan: Plan; where: On 
   // the newest 10, the rest behind Show more (the owner's words, 2026-11-14: "newest and top 10, the rest show in show more")
   const [count, setCount] = useState(PAGE);
   const list = all.slice(0, count);
+  const end = useEndLoad<HTMLButtonElement>(() => setCount((c) => c + PAGE), list.length < all.length, count);
   if (all.length === 0) return null;
   return (
     <div className="on-msgs">
@@ -221,7 +223,7 @@ function OnMessages({ runs, plan, where }: { runs: Run[]; plan: Plan; where: On 
         </Section>
       ))}
       {list.length < all.length && (
-        <button className="link small" onClick={() => setCount(count + PAGE)}>
+        <button ref={end} className="link small" onClick={() => setCount(count + PAGE)}>
           Show more ({Math.min(PAGE, all.length - list.length)} older of {all.length - list.length} left)
         </button>
       )}

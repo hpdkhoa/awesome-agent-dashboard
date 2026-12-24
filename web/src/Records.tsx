@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useEndLoad } from "./endLoad";
 import { boxes } from "./bridge";
 import { byId as once, fuse, silent, type FromBox } from "./eachBox";
 import { bridgePostEach } from "./FileView";
@@ -92,6 +93,7 @@ export function RecordsSide({ rows, picked, onPick }: { rows: Rec[] | null; pick
   const shown = hits && typeof hits !== "string"
     ? hits.ids.map((id) => byId.get(id)).filter((r): r is Rec => !!r && base.includes(r))
     : [...base].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const end = useEndLoad<HTMLLIElement>(() => setN((x) => x + 60), shown.length > n, n);
   return (
     <div className="records-side" data-records-side>
       <div className="pad">
@@ -130,7 +132,7 @@ export function RecordsSide({ rows, picked, onPick }: { rows: Rec[] | null; pick
             </div>
           </li>
         ))}
-        {shown.length > n && <li className="row muted" onClick={() => setN(n + 60)}>Show more ({shown.length - n} left)</li>}
+        {shown.length > n && <li ref={end} className="row muted" onClick={() => setN(n + 60)}>Show more ({shown.length - n} left)</li>}
         {rows !== null && shown.length === 0 && <li className="muted">No record.</li>}
       </ul>
     </div>
