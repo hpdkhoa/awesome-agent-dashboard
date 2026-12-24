@@ -3,6 +3,10 @@
 sign-in checked there. One JSON body per call:
 
   {"op": "get", "path"}                                   -> {"doc": {...} | null}
+  "pick": ["field", "a.b", ...] on a get or a find         -> each record holds only the named fields (a slim answer)
+        a name that crosses a list takes the field from every item: "parts.steps.title" gives parts.steps[i].title.
+        The owner, 2026-12-24: "Fix all" on "The answer still carries whole plan versions (142 KB sent, about 10 KB
+        needed) ... a slim answer from the bridge". At most PICK_MAX names; a call without pick is answered whole.
   {"op": "find", "coll", "filters": [[field, op, value]], "order", "desc", "limit", "after"} -> {"docs": [{"id", "data"}]}
   {"op": "set", "path", "data", "merge"}                  -> {"ok": true}
   {"op": "update", "path", "fields"}                      -> {"ok": bool}   (false: no such document)
@@ -60,6 +64,8 @@ from .localdb import MISSING
 
 MAX_WAIT = 25.0
 MAX_LIMIT = 500
+PICK_MAX = 24  # field names in one pick
+_FIELD = re.compile(r"[A-Za-z0-9_]{1,60}(?:\.[A-Za-z0-9_]{1,60}){0,5}")
 # the money collections stay on Firestore (the owner's pick 2b); the page never asks the bridge for them
 READS = {"get", "find", "count", "seq", "changes"}
 # s11: one value check per kind, each a full match; no kind lets a line break, a quote or a # through
@@ -248,13 +254,14 @@ class DataApi:
         except Exception:  # the sweep never blocks a call; it runs again on the next one
             self._swept = self.clock() - SWEEP_SECONDS + 60
         if op == "get":
-            return {"doc": s.get(_path(body))}
+            return {"doc": picked(s.get(_path(body)), _picks(body))}
         if op == "find":
             filters = [(str(f[0]), str(f[1]), f[2]) for f in body.get("filters") or [] if isinstance(f, (list, tuple)) and len(f) == 3]
             limit = min(int(body.get("limit") or MAX_LIMIT), MAX_LIMIT)
             after = body["after"] if "after" in body else MISSING
+            picks = _picks(body)
             rows = s.find(_coll(body), filters, str(body.get("order") or ""), bool(body.get("desc", True)), limit, after, with_id=True)
-            return {"docs": [{"id": r["__id"], "data": {k: v for k, v in r.items() if k != "__id"}} for r in rows]}
+            return {"docs": [{"id": r["__id"], "data": picked({k: v for k, v in r.items() if k != "__id"}, picks)} for r in rows]}
         if op == "count":
             return {"count": s.count(_coll(body))}
         if op == "swap":
@@ -327,6 +334,45 @@ class DataApi:
             s.delete(p)
             return {"ok": True}
         raise ValueError("unknown op")
+
+
+def _picks(body: dict) -> list[list[str]] | None:
+    """The field names of a call's pick, each split at its dots; None: no pick, the whole record is answered."""
+    names = body.get("pick")
+    if names is None:
+        return None
+    if not isinstance(names, list) or not names or len(names) > PICK_MAX or not all(isinstance(n, str) and _FIELD.fullmatch(n) for n in names):
+        raise ValueError(f"pick is 1 to {PICK_MAX} field names of letters, digits and _, joined by dots")
+    return [n.split(".") for n in names]
+
+
+def _take(src, parts: list[str], dst: dict) -> None:
+    key = parts[0]
+    if not isinstance(src, dict) or key not in src:
+        return
+    v = src[key]
+    if len(parts) == 1:
+        dst[key] = v
+    elif isinstance(v, dict):
+        got = dst.setdefault(key, {})
+        if isinstance(got, dict):
+            _take(v, parts[1:], got)
+    elif isinstance(v, list):
+        got = dst.setdefault(key, [{} for _ in v])  # one slot per item, so the items keep their order and count
+        if isinstance(got, list) and len(got) == len(v):
+            for item, slot in zip(v, got):
+                if isinstance(slot, dict):
+                    _take(item, parts[1:], slot)
+
+
+def picked(doc: dict | None, picks: list[list[str]] | None):
+    """The record with only the picked fields; whole when there is no pick. A field the record lacks is left out."""
+    if doc is None or picks is None:
+        return doc
+    out: dict = {}
+    for parts in picks:
+        _take(doc, parts, out)
+    return out
 
 
 def _in_trash(path: str) -> bool:

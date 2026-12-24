@@ -10,7 +10,7 @@ import type { MissedKind } from "./Missed";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { StepCommand } from "./runTree";
 import type { PersonalMark } from "./personal";
-import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, setDoc, startAfter, updateDoc, where, type QueryConstraint, type QueryDocumentSnapshot, isGone, useUpKey } from "./fs";
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, picked, query, setDoc, startAfter, updateDoc, where, type QueryConstraint, type QueryDocumentSnapshot, isGone, useUpKey } from "./fs";
 import { db } from "./firebase";
 import { useActive } from "./pageReads";
 
@@ -573,13 +573,15 @@ export function usePlanVersions(planId: string | undefined): PlanVersion[] | nul
 // running now and optimize loading phase".
 // One listener per version however many parts of the screen show it (the floor's row, its group count, the Start sheet).
 type VersionSteps = { id: string; title: string }[];
+const STEP_PICK = ["parts.steps.id", "parts.steps.title"];
 const stepsRead = new Map<string, VersionSteps>();
 const stepsLive = new Map<string, { fns: Set<(rows: VersionSteps) => void>; off: () => void }>();
 function watchSteps(key: string, planId: string, n: number, fn: (rows: VersionSteps) => void): () => void {
   let w = stepsLive.get(key);
   if (!w) {
     const fns = new Set<(rows: VersionSteps) => void>();
-    const off = onSnapshot(doc(db, "planVersions", `${planId}_v${n}`), (s) => {
+    // only the step ids and titles are asked for (STEP_PICK): the rows need no more, a whole version is up to 289 KB
+    const off = onSnapshot(picked(doc(db, "planVersions", `${planId}_v${n}`), STEP_PICK), (s) => {
       const v = s.data() as PlanVersion | undefined;
       const rows = (v?.parts?.steps ?? []).map((x) => ({ id: x.id, title: x.title }));
       stepsRead.set(key, rows);

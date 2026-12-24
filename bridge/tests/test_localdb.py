@@ -119,3 +119,26 @@ def test_the_file_can_be_moved_after_use(tmp_path):
     s.settle()
     os.replace(tmp_path / "a.importing", tmp_path / "data.sqlite")  # no connection left open (Windows refuses otherwise)
     assert LocalStore(tmp_path / "data.sqlite").get("plans/p") == {"id": "p"}
+
+
+def test_a_pick_answers_only_the_named_fields(tmp_path):
+    """The owner, 2026-12-24: "Fix all" on "The answer still carries whole plan versions (142 KB sent, about 10 KB needed)"."""
+    s = store_at(tmp_path)
+    v = {"id": "p_v2", "planId": "p", "n": 2, "text": "x" * 5000, "madeBy": {"sessionId": "s1", "runId": "r1"},
+         "parts": {"steps": [{"id": "s1", "title": "One", "body": "long"}, {"id": "s2", "title": "Two", "body": "long"}, "odd"], "rules": ["r"]}}
+    s.put_many({"planVersions/p_v2": v, "planVersions/p_v1": {**v, "id": "p_v1", "n": 1}, "planVersions/q_v1": {"id": "q_v1", "planId": "q", "n": 1}})
+    api = DataApi(s, sleep=lambda x: None)
+    pick = ["parts.steps.id", "parts.steps.title", "n", "madeBy.runId", "nope.deep"]
+    slim = {"parts": {"steps": [{"id": "s1", "title": "One"}, {"id": "s2", "title": "Two"}, {}]}, "n": 2, "madeBy": {"runId": "r1"}}
+    assert api.answer({"op": "get", "path": "planVersions/p_v2", "pick": pick}) == {"doc": slim}  # items keep their order and count
+    assert api.answer({"op": "get", "path": "planVersions/p_v2"}) == {"doc": v}  # no pick: the whole record, as before
+    assert api.answer({"op": "get", "path": "planVersions/none", "pick": pick}) == {"doc": None}
+    assert api.answer({"op": "get", "path": "planVersions/q_v1", "pick": pick}) == {"doc": {"n": 1}}  # a field it lacks is left out
+    found = api.answer({"op": "find", "coll": "planVersions", "filters": [["planId", "==", "p"]], "order": "n", "pick": ["n"]})
+    assert found == {"docs": [{"id": "p_v2", "data": {"n": 2}}, {"id": "p_v1", "data": {"n": 1}}]}
+    many = api.answer({"op": "many", "calls": [{"op": "get", "path": "planVersions/p_v2", "pick": ["n"]}, {"op": "get", "path": "planVersions/q_v1"}]})
+    assert many == {"results": [{"doc": {"n": 2}}, {"doc": {"id": "q_v1", "planId": "q", "n": 1}}]}
+    for bad in ([], "n", ["a b"], ["a..b"], ["$.x"], ["n"] * 25, [1]):
+        with pytest.raises(ValueError):
+            api.answer({"op": "get", "path": "planVersions/p_v2", "pick": bad})
+    assert s.get("planVersions/p_v2") == v  # a pick never changes what is stored

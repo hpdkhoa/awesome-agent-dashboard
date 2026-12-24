@@ -23,7 +23,7 @@ export type QueryConstraint =
   | { t: "limit"; n: number }
   | { t: "startAfter"; snap: QueryDocumentSnapshot };
 type CollRef = { kind: "coll"; name: string };
-type DocRef = { kind: "doc"; coll: string; id: string; path: string };
+type DocRef = { kind: "doc"; coll: string; id: string; path: string; pick?: string[] };
 type Query = { kind: "query"; name: string; cons: QueryConstraint[] };
 type Data = Record<string, unknown>;
 
@@ -39,6 +39,10 @@ export function doc(_db: unknown, a: string, b?: string): DocRef {
   const [coll, id] = b === undefined ? a.split("/") : [a, b];
   return { kind: "doc", coll, id, path: `${coll}/${id}` };
 }
+// A record read with only the named fields (the bridge's "pick": a slim answer). A name that crosses a list takes the
+// field from every item: "parts.steps.title". The owner, 2026-12-24: "Fix all" on "The answer still carries whole plan
+// versions (142 KB sent, about 10 KB needed)". A bridge that does not know pick answers the whole record, which reads the same.
+export const picked = (ref: DocRef, fields: string[]): DocRef => ({ ...ref, pick: fields });
 export const where = (field: string, op: string, value: unknown): QueryConstraint => ({ t: "where", f: [field, op, value] });
 export const orderBy = (field: string, dir: "asc" | "desc" = "asc"): QueryConstraint => ({ t: "orderBy", field, desc: dir === "desc" });
 export const limit = (n: number): QueryConstraint => ({ t: "limit", n });
@@ -255,29 +259,30 @@ async function findAll(q: Query, kept?: Kept): Promise<Row[] | null> {
 // The owner, 2026-12-24: "in the office view, current reading floor is too long, check how it is running now and optimize
 // loading phase": a house asked one call per floor; now its floors' plan versions are one call, each read by its id.
 // One record asked alone is a plain "get", as before.
-type Wait = { path: string; ok: (d: Data | null) => void; no: (e: unknown) => void };
+type Wait = { path: string; pick?: string[]; ok: (d: Data | null) => void; no: (e: unknown) => void };
 const waits = new Map<Live, Wait[]>();
 const MANY = 40; // the bridge answers at most 40 reads in one "many"
-function getFrom(b: Live, path: string): Promise<Data | null> {
+function getFrom(b: Live, path: string, pick?: string[]): Promise<Data | null> {
   return new Promise((ok, no) => {
     let q = waits.get(b);
     if (!q) {
       waits.set(b, (q = []));
       queueMicrotask(() => sendGets(b));
     }
-    q.push({ path, ok, no });
+    q.push({ path, pick, ok, no });
   });
 }
+const getCall = (w: Wait) => (w.pick ? { op: "get", path: w.path, pick: w.pick } : { op: "get", path: w.path });
 function sendGets(b: Live) {
   const q = waits.get(b) ?? [];
   waits.delete(b);
   for (let i = 0; i < q.length; i += MANY) {
     const part = q.slice(i, i + MANY);
     if (part.length === 1) {
-      callBox<{ doc: Data | null }>(b, { op: "get", path: part[0].path }).then((r) => part[0].ok(r.doc), part[0].no);
+      callBox<{ doc: Data | null }>(b, getCall(part[0])).then((r) => part[0].ok(r.doc), part[0].no);
       continue;
     }
-    callBox<{ results: { doc: Data | null }[] }>(b, { op: "many", calls: part.map((w) => ({ op: "get", path: w.path })) }).then((r) => {
+    callBox<{ results: { doc: Data | null }[] }>(b, { op: "many", calls: part.map(getCall) }).then((r) => {
       // an answer with fewer results than asked is no answer: never read as "no such record"
       if (!Array.isArray(r.results) || r.results.length !== part.length) return part.forEach((w) => w.no(new Error("The bridge answered a part of the reads only.")));
       part.forEach((w, k) => w.ok(r.results[k].doc ?? null));
@@ -293,7 +298,7 @@ async function getAll(ref: DocRef): Promise<{ doc: Data | null } | null> {
   let stuck: Error | null = null;
   for (const b of ordered) {
     try {
-      const d = await getFrom(b, ref.path);
+      const d = await getFrom(b, ref.path, ref.pick);
       answered = true;
       if (d) {
         owners.set(ref.path, b.url);

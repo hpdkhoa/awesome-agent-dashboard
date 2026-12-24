@@ -9,6 +9,21 @@ const merge = (a: Record<string, unknown>, b: Record<string, unknown>): Record<s
   return out;
 };
 
+// the bridge's pick (dataapi.py picked): only the named fields; a name that crosses a list takes the field from every item
+function take(src: any, parts: string[], dst: any) {
+  const k = parts[0];
+  if (!src || typeof src !== "object" || Array.isArray(src) || !(k in src)) return;
+  const v = src[k];
+  if (parts.length === 1) dst[k] = v;
+  else if (Array.isArray(v)) { dst[k] ??= v.map(() => ({})); v.forEach((x, i) => take(x, parts.slice(1), dst[k][i])); }
+  else if (v && typeof v === "object") take(v, parts.slice(1), (dst[k] ??= {}));
+}
+function slim(d: Record<string, unknown> | null, pick?: string[]) {
+  if (!d || !pick) return d;
+  const out = {};
+  for (const p of pick) take(d, p.split("."), out);
+  return out;
+}
 export class FakeBox {
   docs: Docs = new Map();
   log: { path: string; coll: string }[] = [];
@@ -41,8 +56,8 @@ export class FakeBox {
   async answer(b: Record<string, any>): Promise<unknown> {
     this.calls.push({ op: b.op });
     if (b.op === "batch") return b.writes.forEach((w: Record<string, unknown>) => this.one(w)), { ok: true };
-    if (b.op === "get") return { doc: this.docs.get(b.path) ?? null };
-    if (b.op === "many") return { results: b.calls.slice(0, 40).map((c: Record<string, any>) => ({ doc: this.docs.get(c.path) ?? null })) };
+    if (b.op === "get") return { doc: slim(this.docs.get(b.path) ?? null, b.pick) };
+    if (b.op === "many") return { results: b.calls.slice(0, 40).map((c: Record<string, any>) => ({ doc: slim(this.docs.get(c.path) ?? null, c.pick) })) };
     if (b.op === "count") return { count: [...this.docs.keys()].filter((p) => p.startsWith(b.coll + "/")).length };
     if (b.op === "seq") return { seq: this.log.length };
     if (b.op === "changes") {

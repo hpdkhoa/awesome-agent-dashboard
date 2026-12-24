@@ -7,7 +7,7 @@ import { FakeBox, fakeBridge } from "./fakeBox";
 const state = vi.hoisted(() => ({ boxes: [] as never[] }));
 vi.mock("../web/src/firebase", () => ({ db: {}, auth: {} }));
 vi.mock("../web/src/bridge", () => fakeBridge(state as never));
-const { doc, getDoc, onSnapshot, reloadBoxes } = await import("../web/src/fs");
+const { doc, getDoc, onSnapshot, picked, reloadBoxes } = await import("../web/src/fs");
 
 let pc: FakeBox, linux: FakeBox, run = 0; // a new address each test: the page keeps a box's change number by its address
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
@@ -59,6 +59,17 @@ describe("records asked by id at the same moment", () => {
     await tick(120);
     expect([a, b]).toEqual([1, 2]);
     offs.forEach((f) => f());
+  });
+  it("a picked read brings only the named fields, alone and in one call with others", async () => {
+    const whole = { ...version("a", 1, 3), text: "x".repeat(5000), parts: { steps: [{ id: "s0", title: "One", body: "long" }, { id: "s1", title: "Two", body: "long" }], rules: ["r"] } };
+    pc.put("planVersions/a_v1", whole);
+    pc.put("planVersions/b_v1", whole);
+    const pick = ["parts.steps.id", "parts.steps.title"];
+    const slim = { parts: { steps: [{ id: "s0", title: "One" }, { id: "s1", title: "Two" }] } };
+    expect((await getDoc(picked(doc(null, "planVersions", "a_v1"), pick))).data()).toEqual(slim);
+    const [a, b, full] = await Promise.all([getDoc(picked(doc(null, "planVersions", "a_v1"), pick)), getDoc(picked(doc(null, "planVersions", "b_v1"), pick)), getDoc(doc(null, "planVersions", "a_v1"))]);
+    expect([a.data(), b.data()]).toEqual([slim, slim]);
+    expect((full.data() as any).text.length).toBe(5000); // a read without pick in the same call stays whole
   });
   it("two boxes: each record comes from the box that holds it", async () => {
     state.boxes = [pc, linux] as never[];
