@@ -72,14 +72,17 @@ export const scoreText = (x: LocalModel) =>
 // Start a session or a plan: Bridge, Provider, Model, Effort (the owner, 2026-12-09: "A: hayaku order everywhere"), then
 // the picked bridge's own folders (Claude) or files (local). A plan is a Claude session, so its provider is Claude.
 // personal: the Personal Home's "+ New task" (s5): the run, its session and its plans are marked personal by the bridge.
-export function StartForm({ plan = false, personal = false, project: preset = "" }: { machines?: Machine[]; plan?: boolean; personal?: boolean; project?: string }) {
+// text: opened by Check on an app row (ProjectApps.tsx): the check is written in the box; it has its own kept draft, so
+// the owner's own unsent text of a plain start is never replaced
+export function StartForm({ plan = false, personal = false, project: preset = "", text = "" }: { machines?: Machine[]; plan?: boolean; personal?: boolean; project?: string; text?: string }) {
   const { t, setRaw, bridges } = useRunTarget("", plan);
   const folders = t.bridge?.folders ?? [];
   const local = t.provider === "local";
   const [files, setFiles] = useState<string[]>([]);
   const [folder, setFolder] = useState("");
   const [keep, setKeep] = useState(true);
-  const [prompt, setPrompt] = useKept(plan ? "start.plan" : personal ? "start.personal" : "start.session");
+  const [prompt, setPrompt] = useKept(text ? "start.check" : plan ? "start.plan" : personal ? "start.personal" : "start.session");
+  useEffect(() => { if (text) setPrompt(text); }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const path = folders.some((f) => f.path === folder) ? folder : folders[0]?.path ?? "";

@@ -36,7 +36,8 @@ describe("the Projects tab", () => {
     expect(html).toContain("kai (default)");
     expect(html).toContain("2 plans · 1 records");
     expect(html).toContain("0 plans · 0 records");
-    expect([...html.matchAll(/aria-expanded="(true|false)"/g)].map((m) => m[1])).toEqual(["true", "false"]);
+    // the open default project also draws its own fold "Apps with UI", folded (the owner, 2026-12-24)
+    expect([...html.matchAll(/aria-expanded="(true|false)"/g)].map((m) => m[1])).toEqual(["true", "false", "false"]);
   });
   it("lists each plan as a line: phase, short id, title, its KB count, Move", () => {
     const row = html.split("<li ").find((x) => x.startsWith('data-plan="54825b100d79"')) ?? "";
@@ -198,5 +199,34 @@ describe("the no project chip on a free session", () => {
     expect(html).toMatch(/^<button[^>]*data-no-project[^>]*>no project<\/button>$/);
     expect(html).toContain("Projects page");
     expect(FREE_SECTION).toBe("projects.free");
+  });
+});
+
+// The UI/UX Hall (the owner, 2026-12-24: "3 created project at begin: core (default), report, UI/UX Hall"; picks
+// "A. Build as shown, Check included", "A. Locked"): a built-in project is marked and stands under the default one;
+// a project's apps with a UI are a fold with the count and the names on its header; a check is written for the Start box.
+describe("the UI/UX Hall on the Projects tab", async () => {
+  const { appState, checkPrompt } = await import("../web/src/ProjectApps");
+  const app = { name: "Dashboard", kind: "url" as const, target: "https://agent.500kv.co", walls: 6, taps: 80, checkedAt: "2026-12-24T10:00:00+00:00" };
+  const ps: Project[] = [{ id: "kai", name: "kai", apps: [app] }, { id: "zeta", name: "Zeta" }, { id: "ui-ux-hall", name: "UI/UX Hall", builtIn: true }];
+  const gs = groupProjects(ps, [], [], "kai").sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || Number(!!b.project.builtIn) - Number(!!a.project.builtIn));
+  const html = renderToStaticMarkup(createElement(ProjectsBody, { groups: gs, projects: ps, recsLoaded: true, picked: "", onPick: () => undefined, press: () => undefined }));
+  it("marks the built-in project and lists it before the other projects", () => {
+    expect(html).toContain("UI/UX Hall (built in)");
+    expect(html.indexOf("UI/UX Hall (built in)")).toBeLessThan(html.lastIndexOf("Zeta"));
+  });
+  it("shows a project's apps as a fold with the count and the names", () => {
+    expect(html).toContain("Apps with UI");
+    expect(html).toContain("1 · Dashboard");
+  });
+  it("names an app's state from its measure", () => {
+    expect(appState(app)[0]).toBe("6 wall fails");
+    expect(appState({ ...app, walls: 1 })[0]).toBe("1 wall fail");
+    expect(appState({ ...app, walls: 0 })[0]).toBe("clear");
+    expect(appState({ name: "x", kind: "file", target: "K:/x.html" })[0]).toBe("not measured");
+  });
+  it("writes a check that names the app, where it opens and the result call", () => {
+    const text = checkPrompt(ps[0], app);
+    for (const part of ['"Dashboard"', '"kai"', "https://agent.500kv.co", 'ux_app_result(app="Dashboard"', "no fix before the owner's OK"]) expect(text).toContain(part);
   });
 });

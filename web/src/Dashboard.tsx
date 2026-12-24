@@ -59,6 +59,7 @@ import { Section } from "./Section";
 import { DigestView, LocalSearch } from "./LocalSearch";
 import { RecordsSide, RecordsView, useRecords } from "./Records";
 import { ProjectsSide, ProjectsView, useProjectsData } from "./Projects";
+import { checkPrompt } from "./ProjectApps";
 import { SessionChip, useMoveSession } from "./SessionProject";
 import { BigJobList } from "./BigJobs";
 import { FREE_SECTION, useBigJobs, useProjectStats } from "./projectData";
@@ -132,6 +133,7 @@ export function Dashboard() {
   };
   const source = useSource(); // which bridges answer now (fs.ts)
   const [startProject, setStartProject] = useState(""); // Start here on the Projects page: the project the form starts on
+  const [startText, setStartText] = useState(""); // Check on an app row of the Projects page: the check written in the Start box
   const [starting, setStarting] = useState<StartKind | null>(null); // D1: the Start popup, open on session or plan
   const [spendDays, setSpendDays] = useState(1); // the spend range: today by default (the owner's words, 2026-11-13)
   const usage = useUsage(spendDays);
@@ -549,7 +551,7 @@ export function Dashboard() {
           onClick={() => togglePanel("right")}>{panes.rightHidden ? "‹" : "›"}</button>}
       </header>
       {personal && <HomeNeeds onCount={setHomeNeeds} />}
-      <StartDialog kind={starting} onKind={setStarting} onClose={() => { setStarting(null); setStartProject(""); }} personal={personal} project={startProject} />
+      <StartDialog kind={starting} onKind={setStarting} onClose={() => { setStarting(null); setStartProject(""); setStartText(""); }} personal={personal} project={startProject} text={startText} />
 
       <TabHold />
       <ShortcutPopup />
@@ -660,7 +662,8 @@ export function Dashboard() {
           <StorageView name={store} />
         ) : tab === "projects" ? (
           <ProjectsView data={projectsData} recs={records} picked={pickedProject} onPick={setPickedProject}
-            onStart={(id) => { setStartProject(id); setStarting("session"); }}
+            onStart={(id) => { setStartProject(id); setStartText(""); setStarting("session"); }}
+            onCheck={(p, a) => { setStartProject(p.id); setStartText(checkPrompt(p, a)); setStarting("session"); }}
             onOpenSession={(id) => { void openSession(id).then((ok) => ok && goTab("sessions")); }} />
         ) : tab === "records" ? (
           <RecordsView rows={records} picked={pickedRecord} onPick={setPickedRecord} />

@@ -14,6 +14,7 @@ import { PHASES, type Phase } from "./phases";
 import { useBridges } from "./runTarget";
 import { FREE_SECTION, defaultOf, deleteWhy, filterGroups, groupProjects, nameWhy, sendProjects, sessionState, shownPlans, statLine, usd2, useProjectStats, type Filter, type ProjectGroup, type ProjectOp, type ProjectStat, type ProjectStats } from "./projectData";
 import { ago, nf } from "./fmt";
+import { HALL, HallApps, ProjectApps, type AppCheck, type AppPress } from "./ProjectApps";
 
 export type ProjectsData = { projects: Project[] | null; plans: Plan[] | null };
 // read only while the Projects tab is open: every project and every plan (a project lists all its plans, not the newest ten)
@@ -37,7 +38,8 @@ function useGroups(d: ProjectsData, recs: Recs) {
     if (!d.projects || !d.plans) return null;
     const projects = [...d.projects].sort((a, b) => a.name.localeCompare(b.name));
     const fallback = defaultOf(settings, projects);
-    return { projects, fallback, groups: groupProjects(projects, d.plans, recs ?? [], fallback).sort((a, b) => Number(b.isDefault) - Number(a.isDefault)) };
+    return { projects, fallback, groups: groupProjects(projects, d.plans, recs ?? [], fallback)// the default first, then the built-in projects (the owner, 2026-12-24: "3 created project at begin"), then the rest by name
+      .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || Number(!!b.project.builtIn) - Number(!!a.project.builtIn)) };
   }, [d.projects, d.plans, recs, settings]);
 }
 
@@ -53,7 +55,7 @@ export function ProjectsSide({ data, recs, picked, onPick }: { data: ProjectsDat
       {g.groups.map((x) => (
         <li key={x.project.id} className={picked === x.project.id ? "row on" : "row"} onClick={() => onPick(x.project.id)}>
           <div className="grow">
-            <div className="title">{x.project.name}{x.isDefault && <span className="pj-def"> (default)</span>}</div>
+            <div className="title">{x.project.name}{x.isDefault && <span className="pj-def"> (default)</span>}{x.project.builtIn && <span className="muted"> (built in)</span>}</div>
             <div className="muted small">{x.plans.length} plans{recs ? ` · ${nf(x.records)} records` : ""}</div>
           </div>
         </li>
@@ -62,10 +64,10 @@ export function ProjectsSide({ data, recs, picked, onPick }: { data: ProjectsDat
   );
 }
 
-type Press = (op: ProjectOp, on: { project?: string; name?: string; plan?: Plan }, words: string) => void;
+type Press = (op: ProjectOp, on: { project?: string; name?: string; plan?: Plan; value?: { kind: string; target: string } }, words: string) => void;
 
-export function ProjectsView({ data, recs, picked, onPick, onStart, onOpenSession }: { data: ProjectsData; recs: Recs; picked: string; onPick: (id: string) => void;
-  onStart?: (project: string) => void; onOpenSession?: (id: string) => void }) {
+export function ProjectsView({ data, recs, picked, onPick, onStart, onOpenSession, onCheck }: { data: ProjectsData; recs: Recs; picked: string; onPick: (id: string) => void;
+  onStart?: (project: string) => void; onOpenSession?: (id: string) => void; onCheck?: AppCheck }) {
   const g = useGroups(data, recs);
   const stats = useProjectStats(true);
   const bridges = useBridges();
@@ -77,7 +79,7 @@ export function ProjectsView({ data, recs, picked, onPick, onStart, onOpenSessio
     const machine = on.plan?.machine || host;
     if (!machine) return setError("No bridge is on: the change cannot be sent now.");
     setError("");
-    sendProjects(machine, op, { project: on.project, name: on.name, planId: on.plan?.id }, words)
+    sendProjects(machine, op, { project: on.project, name: on.name, planId: on.plan?.id, value: on.value }, words)
       .then((id) => setSent({ id, what: words }), (e) => setError(String((e as { code?: string }).code ?? e)));
   };
   const mover = useMoveSession(g?.projects);
@@ -87,15 +89,15 @@ export function ProjectsView({ data, recs, picked, onPick, onStart, onOpenSessio
   const sessions = (project: string, total: number) =>
     <ProjectSessions key={project + ":" + total} project={project} total={total} projects={g.projects} onOpenSession={onOpenSession} onMove={mover.move} moved={mover.moved} />;
   return <ProjectsBody groups={g.groups} projects={g.projects} recsLoaded={!!recs} picked={picked} onPick={onPick} press={press} error={error || refused || mover.error}
-    stats={stats} onStart={onStart} onOpenSession={onOpenSession} sessions={sessions} />;
+    stats={stats} onStart={onStart} onOpenSession={onOpenSession} sessions={sessions} onCheck={onCheck} />;
 }
 
 // The drawn page, from plain values (tests/projectCards.test.ts)
 // stats: what runs in each project (the owner, 2026-12-22, fix B): undefined while it is read, null when the bridge
 // has counted none yet. onStart: Start here. onOpenSession: a press on a session line opens it on the Sessions tab.
-export function ProjectsBody({ groups, projects, recsLoaded, picked, onPick, press, error, stats, onStart, onOpenSession, sessions }: {
+export function ProjectsBody({ groups, projects, recsLoaded, picked, onPick, press, error, stats, onStart, onOpenSession, sessions, onCheck }: {
   groups: ProjectGroup[]; projects: Project[]; recsLoaded: boolean; picked: string; onPick: (id: string) => void; press: Press; error?: string;
-  stats?: ProjectStats | null; onStart?: (project: string) => void; onOpenSession?: (id: string) => void; sessions?: SessionList;
+  stats?: ProjectStats | null; onStart?: (project: string) => void; onOpenSession?: (id: string) => void; sessions?: SessionList; onCheck?: AppCheck;
 }) {
   const [name, setName, nameSent] = useKept("projects.new");
   const [q, setQ] = useState("");
@@ -140,10 +142,10 @@ export function ProjectsBody({ groups, projects, recsLoaded, picked, onPick, pre
       {shown.length === 0 && <p className="muted">No plan matches. Clear the search to see every project.</p>}
       {shown.map((g) => (
         <Section key={g.project.id + (narrowed ? ":found" : "")} id={"projects." + g.project.id} open={g.isDefault} main={narrowed}
-          title={<span className={g.isDefault ? "pj-def" : undefined}>{g.project.name}{g.isDefault ? " (default)" : ""}</span>}
+          title={<span className={g.isDefault ? "pj-def" : undefined}>{g.project.name}{g.isDefault ? " (default)" : ""}{g.project.builtIn ? " (built in)" : ""}</span>}
           extra={`${g.plans.length} ${narrowed ? "found" : g.plans.length === 1 ? "plan" : "plans"}${allOf(stats?.projects[g.project.id])} · ${recsLoaded ? `${nf(g.records)} records` : "records loading"}${headStat(stats?.projects[g.project.id])}`}>
           <ProjectCard g={g} projects={projects} recsLoaded={recsLoaded} press={press} stat={stats === undefined ? undefined : stats?.projects[g.project.id] ?? null} days={stats?.days ?? 30}
-            onStart={onStart} onOpenSession={onOpenSession} sessions={sessions} />
+            onStart={onStart} onOpenSession={onOpenSession} sessions={sessions} onCheck={onCheck} />
         </Section>
       ))}
       {/* the sessions with no plan and no project, under the last project; hidden while a search or a project pick narrows the page */}
@@ -240,15 +242,18 @@ function StatBlock({ stat, days, onOpenSession, list }: { stat: ProjectStat | nu
   );
 }
 
-function ProjectCard({ g, projects, recsLoaded, press, stat, days = 30, onStart, onOpenSession, sessions }: { g: ProjectGroup; projects: Project[]; recsLoaded: boolean; press: Press;
-  stat?: ProjectStat | null; days?: number; onStart?: (project: string) => void; onOpenSession?: (id: string) => void; sessions?: SessionList }) {
+function ProjectCard({ g, projects, recsLoaded, press, stat, days = 30, onStart, onOpenSession, sessions, onCheck }: { g: ProjectGroup; projects: Project[]; recsLoaded: boolean; press: Press;
+  stat?: ProjectStat | null; days?: number; onStart?: (project: string) => void; onOpenSession?: (id: string) => void; sessions?: SessionList; onCheck?: AppCheck }) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(g.project.name);
   const [moving, setMoving] = useState("");
   const others = projects.filter((p) => p.id !== g.project.id);
   const [to, setTo] = useState("");
   const target = others.some((p) => p.id === to) ? to : others[0]?.id ?? "";
-  const why = deleteWhy(g);
+  // a built-in project is locked (the owner, 2026-12-24: "A. Locked"): no Rename, no Set default, Delete off
+  const builtIn = !!g.project.builtIn;
+  const why = builtIn ? "built in: never deleted" : deleteWhy(g);
+  const appPress: AppPress = (op, p, app, value) => press(op, { project: p.id, name: app, value }, op === "add_app" ? `Add app ${app} to project ${p.name}` : `Remove app ${app} from project ${p.name}`);
   const renameWhy = renaming ? nameWhy(name, projects, g.project.id) : "";
   const rename = () => {
     if (renameWhy) return;
@@ -259,7 +264,7 @@ function ProjectCard({ g, projects, recsLoaded, press, stat, days = 30, onStart,
     <div data-project={g.project.id}>
       <div className="pj-bar">
         {onStart && <button className="chip primary" data-start-here title={`Start a session or a plan in project ${g.project.name}`} onClick={() => onStart(g.project.id)}>Start here</button>}
-        {!g.isDefault && <button className="chip" onClick={() => press("set_default", { project: g.project.id }, `Set default project ${g.project.name}`)}>Set default</button>}
+        {!g.isDefault && !builtIn && <button className="chip" onClick={() => press("set_default", { project: g.project.id }, `Set default project ${g.project.name}`)}>Set default</button>}
         {renaming ? (
           <>
             <input type="text" value={name} autoFocus aria-label={`New name for ${g.project.name}`} onChange={(e) => setName(e.target.value)}
@@ -268,12 +273,13 @@ function ProjectCard({ g, projects, recsLoaded, press, stat, days = 30, onStart,
             <button className="chip" onClick={() => setRenaming(false)}>Cancel</button>
             {renameWhy && <span className="bad small" role="alert">{renameWhy}</span>}
           </>
-        ) : <button className="chip" onClick={() => { setName(g.project.name); setRenaming(true); }}>Rename</button>}
+        ) : !builtIn && <button className="chip" onClick={() => { setName(g.project.name); setRenaming(true); }}>Rename</button>}
         <button className="chip pj-del" disabled={!!why} onClick={() => press("delete", { project: g.project.id }, `Delete project ${g.project.name}`)}>
           Delete{why ? ` (${why})` : " (empty: allowed)"}
         </button>
         {g.isDefault && <span className="muted small">a new plan with no project goes here</span>}
       </div>
+      {g.project.id === HALL ? <HallApps projects={projects} onCheck={onCheck} /> : !builtIn && <ProjectApps project={g.project} press={appPress} onCheck={onCheck} />}
       <EverythingLine project={g.project.id} />
       <StatBlock stat={stat} days={days} onOpenSession={onOpenSession} list={sessions && stat?.all != null ? sessions(g.project.id, stat.all) : undefined} />
       {g.plans.length === 0 && <p className="muted small">No plans here. Move on a plan moves it here, and its KB records follow it.</p>}

@@ -9,6 +9,14 @@ KB records follow to new project"; out of scope "Only KB content", so every old 
   2026-12-16: "make 5$ as first cost cap, also show me where to config this setting"); the page's Settings group
   "Projects and jobs" writes it through an owner command.
 - plans/<id>.project and records/<id>.project: the project each belongs to.
+- projects/<id>.builtIn: a project the bridge makes by itself at start, beside the default one (the owner, 2026-12-24:
+  "I want another "UI/UX Hall" goes default with the dashboard. So the dashboard will has 3 created project at begin:
+  core (default), report, UI/UX Hall"); it is locked (his pick "A. Locked"): never renamed, never deleted, never the
+  default, so a plan with no project never lands in it.
+- projects/<id>.apps: the project's apps with a UI, the unit of the UI/UX Hall (the owner, 2026-12-24: "the UI/UX Hall
+  working unit is the individual app/project which has UI UX, even the dashboard still count as one"; accepted: he
+  marks the apps): [{name, kind url | file | build, target, walls, taps, checkedAt, note}]; walls is missing until the
+  app's first measure ("not measured").
 
 Reads run on the box that hosts the database (no page cap); another box reads through its data API.
 
@@ -26,7 +34,11 @@ from datetime import datetime, timedelta, timezone
 KAI = "kai"
 SETTINGS = "settings/projects"
 COST_CAP = 5.0
-OPS = ("create", "rename", "set_default", "delete", "move_plan", "set_cost_cap", "move_session")
+OPS = ("create", "rename", "set_default", "delete", "move_plan", "set_cost_cap", "move_session", "add_app", "remove_app")
+HALL = "ui-ux-hall"
+BUILT_IN = {HALL: "UI/UX Hall"}  # id: name; made by ensure(), locked
+APP_KINDS = ("url", "file", "build")  # how an app opens: a web address, a page file, a build (no measure of it yet)
+APPS_MAX = 20
 
 
 def _now() -> str:
@@ -75,8 +87,16 @@ def ensure(store) -> dict:
     if not get(store, KAI):
         store.put_many({f"projects/{KAI}": {"id": KAI, "name": KAI, "createdAt": at, "updatedAt": at}})
         made = 1
+    built = 0
+    for pid, name in BUILT_IN.items():
+        p = get(store, pid)
+        if not p:
+            store.put_many({f"projects/{pid}": {"id": pid, "name": name, "builtIn": True, "createdAt": at, "updatedAt": at}})
+            built += 1
+        elif not p.get("builtIn"):
+            store.update(f"projects/{pid}", {"builtIn": True})
     s = store.get(SETTINGS) or {}
-    if not s.get("defaultProject") or not get(store, s.get("defaultProject")):
+    if not s.get("defaultProject") or not get(store, s.get("defaultProject")) or s.get("defaultProject") in BUILT_IN:
         store.put_many({SETTINGS: {**s, "defaultProject": KAI, "costCap": float(s.get("costCap") or COST_CAP), "updatedAt": at}})
     plans = [p for p in store.find("plans", with_id=True) if not p.get("project")]
     for p in plans:
@@ -84,7 +104,7 @@ def ensure(store) -> dict:
     recs = [r for r in store.find("records", with_id=True) if not r.get("project")]
     for r in recs:
         store.update(f"records/{r['__id']}", {"project": KAI})
-    return {"projectMade": made, "plans": len(plans), "records": len(recs)}
+    return {"projectMade": made, "builtInMade": built, "plans": len(plans), "records": len(recs)}
 
 
 def _name(name: str) -> str:
@@ -120,9 +140,19 @@ def _must(store, pid: str) -> dict:
     return p
 
 
+def is_built_in(store, pid: str) -> bool:
+    return pid in BUILT_IN or bool((get(store, pid) or {}).get("builtIn"))
+
+
+def _unlocked(store, pid: str, what: str) -> None:
+    if is_built_in(store, pid):
+        raise ValueError(f"Project {pid!r} is built in: it is never {what}.")
+
+
 def rename(store, pid: str, name: str) -> None:
     """Edge case 1: a rename keeps the project's id, so its plans and records stay with it."""
     _must(store, pid)
+    _unlocked(store, pid, "renamed")
     name = _name(name)
     if any(p.get("name", "").lower() == name.lower() and p["id"] != pid for p in all_projects(store)):
         raise ValueError(f"A project named {name!r} exists already.")
@@ -131,6 +161,7 @@ def rename(store, pid: str, name: str) -> None:
 
 def set_default(store, pid: str) -> None:
     _must(store, pid)
+    _unlocked(store, pid, "the default")
     store.put_many({SETTINGS: {**(store.get(SETTINGS) or {}), "defaultProject": pid, "updatedAt": _now()}})
 
 
@@ -156,6 +187,7 @@ def delete(store, pid: str) -> None:
     """Edge cases 1 and 3: the default project is never deleted; a project with plans is not either (move them first);
     an empty one is. Records of it with no plan go to the default project."""
     _must(store, pid)
+    _unlocked(store, pid, "deleted")
     if pid == default_project(store):
         raise ValueError(f"Project {pid!r} is the default: set another default first.")
     if plans_of(store, pid):
@@ -221,6 +253,70 @@ def move_session(store, sid: str, to: str) -> None:
         store.delete(f"{PICKS}/{sid}")
 
 
+# -- Apps with a UI: the unit of the UI/UX Hall (the owner, 2026-12-24; review f75a265e: "A. Build as shown, Check
+# included"). The owner marks a project's apps on the Projects page; a check run of the ui-ux checker inside that
+# project writes its measure on the app's row (inbox tool ux_app_result).
+
+def apps_of(store, pid: str) -> list[dict]:
+    return [dict(a) for a in (_must(store, pid).get("apps") or [])]
+
+
+def _app_at(apps: list[dict], name: str) -> int:
+    key = " ".join(str(name or "").split()).lower()
+    return next((i for i, a in enumerate(apps) if str(a.get("name") or "").lower() == key), -1)
+
+
+def add_app(store, pid: str, name: str, kind: str, target: str) -> None:
+    if pid in BUILT_IN:
+        raise ValueError("A built-in project holds no app of its own: add the app to the project that makes it.")
+    apps = apps_of(store, pid)
+    name, kind, target = _name(name), str(kind or "").lower(), str(target or "").strip()
+    if kind not in APP_KINDS:
+        raise ValueError(f"An app opens by one of: {', '.join(APP_KINDS)}.")
+    if not target or len(target) > 500:
+        raise ValueError("An app needs where it opens (at most 500 characters).")
+    if kind == "url" and not re.match(r"https?://", target):
+        raise ValueError("A URL starts with http:// or https://.")
+    if _app_at(apps, name) >= 0:
+        raise ValueError(f"This project has an app named {name!r} already.")
+    if len(apps) >= APPS_MAX:
+        raise ValueError(f"A project holds at most {APPS_MAX} apps.")
+    store.update(f"projects/{pid}", {"apps": [*apps, {"name": name, "kind": kind, "target": target, "addedAt": _now()}], "updatedAt": _now()})
+
+
+def remove_app(store, pid: str, name: str) -> None:
+    apps = apps_of(store, pid)
+    i = _app_at(apps, name)
+    if i < 0:
+        raise ValueError(f"Project {pid!r} has no app named {name!r}.")
+    store.update(f"projects/{pid}", {"apps": apps[:i] + apps[i + 1:], "updatedAt": _now()})
+
+
+def app_result(store, pid: str, name: str, walls, taps=None, note: str = "") -> dict:
+    """A check's measure on the app's row: wall fails (0 = clear), small tap targets, a short note. A Build app takes
+    none: no measure of a build exists yet, so it stays "not measured"."""
+    apps = apps_of(store, pid)
+    i = _app_at(apps, name)
+    if i < 0:
+        raise ValueError(f"Project {pid!r} has no app named {name!r}; its apps: {', '.join(a['name'] for a in apps) or 'none'}.")
+    if apps[i].get("kind") == "build":
+        raise ValueError("A Build app has no measure yet: it stays not measured.")
+    try:
+        w = int(walls)
+        t = None if taps is None or int(taps) < 0 else int(taps)
+    except (TypeError, ValueError):
+        raise ValueError("walls and taps are whole numbers.") from None
+    if w < 0:
+        raise ValueError("walls is 0 or more.")
+    apps[i] = {**apps[i], "walls": w, "checkedAt": _now(), "note": " ".join(str(note or "").split())[:300]}
+    if t is None:
+        apps[i].pop("taps", None)
+    else:
+        apps[i]["taps"] = t
+    store.update(f"projects/{pid}", {"apps": apps, "updatedAt": _now()})
+    return apps[i]
+
+
 def counts(store) -> dict:
     """{project id: {"plans": n, "records": n}} for the page."""
     out = {p["id"]: {"plans": 0, "records": 0} for p in all_projects(store)}
@@ -251,6 +347,13 @@ def owner(store, op: str, project: str = "", name: str = "", plan: str = "", val
     if op == "move_plan":
         n = move_plan(store, plan, project)
         return f"plan {plan} moved to {project} with {n} records"
+    if op == "add_app":
+        v = value if isinstance(value, dict) else {}
+        add_app(store, project, name, v.get("kind"), v.get("target"))
+        return f"app {name} added to project {project}"
+    if op == "remove_app":
+        remove_app(store, project, name)
+        return f"app {name} removed from project {project}"
     if op == "move_session":
         move_session(store, session, project)
         publish_now(store)  # the page shows the move at once, not at the next count

@@ -2646,6 +2646,24 @@ def server(slog=None):
         return f"Saved {rid}."
 
     @mcp.tool()
+    async def ux_app_result(app: str, walls: int, taps: int = -1, note: str = "") -> str:
+        """UI/UX Hall: write a check's measure on an app's row of this run's project (the Projects page, fold "Apps
+        with UI"). app: the app's name as listed there. walls: the count of wall fails from uxlab over every page and
+        both sizes (0 = clear). taps: tap targets under 24 px (leave out when not measured). note: one short line, the
+        worst fail first. Only a run that works inside a project writes, and only on that project's apps."""
+        from . import projects
+        c = inbox.running_command() or {}
+        pid = str(c.get("project") or "") or (projects.of_plan(store, str(c.get("planId"))) if c.get("planId") else "") \
+            or projects.session_project(store, inbox.session_id)
+        if not pid or not projects.get(store, pid):
+            return "Not written: this run works inside no project. A check is started from the app's row on the Projects page."
+        try:
+            row = await asyncio.to_thread(lambda: projects.app_result(store, pid, app, walls, taps, note))
+        except ValueError as e:
+            return f"Not written: {e}"
+        return f"Written on {pid} / {row['name']}: {row['walls']} wall fails" + (f", {row['taps']} small tap targets" if "taps" in row else "") + "."
+
+    @mcp.tool()
     async def record_query(about: str = "", type: str = "", id: str = "", status: str = "", k: int = 10, project: str = "") -> str:
         """Find records: about (words or a question; ranked by meaning and words, Ollama on the PC), type (dec, att,
         les, rule, find), status (att: open, accepted, rejected). id: one record whole, with its versions and links.
