@@ -107,6 +107,10 @@ def test_every_record_of_a_project_and_a_move_takes_them_along(tmp_path):
     db.close()
     with pytest.raises(ValueError):
         s.find("commands", [("@project", ">=", "a")])
+    api = DataApi(s, sleep=lambda x: None)  # the Projects page asks the counts of everything in a project
+    assert api.answer({"op": "count", "project": "alpha"}) == {"count": 9, "by": {"commands": 3, "plans": 1, "planVersions": 2, "records": 1, "sessions": 1, "sessionLinks": 1}}  # c1 by its plan, c2 c3 by their session
+    assert api.answer({"op": "count", "project": "nobody"}) == {"count": 0, "by": {}}
+    assert api.answer({"op": "many", "calls": [{"op": "count", "project": "kai"}]}) == {"results": [{"count": 3, "by": {"inbox": 1, "planVersions": 1, "plans": 1}}]}
 
 
 def test_a_display_row_answers_a_pick_as_the_whole_record_would(tmp_path):

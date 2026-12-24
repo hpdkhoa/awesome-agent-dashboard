@@ -328,6 +328,17 @@ export async function getDocs(q: Query | CollRef): Promise<QuerySnapshot> {
   if (!rows) throw new BridgeDown(offText());
   return querySnap(qq.name, rows);
 }
+// Every record of one project, counted by collection, summed over the boxes that answer (the bridge's project key,
+// lookup.py; the owner, 2026-12-24: "the project key display page is project page"). null: no box could count it.
+export async function projectCounts(project: string): Promise<Record<string, number> | null> {
+  const list = await ups();
+  const got = await Promise.allSettled(list.map((b) => callBox<{ by?: Record<string, number> | null }>(b, { op: "count", project })));
+  const ok = got.flatMap((g) => (g.status === "fulfilled" && g.value.by ? [g.value.by] : []));
+  if (!ok.length) return null;
+  const out: Record<string, number> = {};
+  for (const by of ok) for (const [k, n] of Object.entries(by)) out[k] = (out[k] ?? 0) + n;
+  return out;
+}
 export async function getCountFromServer(c: CollRef) {
   const list = await ups();
   const got = await Promise.allSettled(list.map((b) => callBox<{ count: number }>(b, { op: "count", coll: c.name })));

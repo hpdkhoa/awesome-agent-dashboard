@@ -244,6 +244,15 @@ class LocalStore:
             row = db.execute("SELECT show FROM look_show WHERE path = ?", (path,)).fetchone()
         return True, (json.loads(row[0]) if row else None)
 
+    def project_counts(self, project: str) -> dict[str, int] | None:
+        """{collection: how many of its records belong to the project}, from the project key of the lookup (the view
+        project_records); None: this database holds no lookup for this code. The owner, 2026-12-24: "the project key
+        display page is project page"."""
+        with self._db() as db:
+            if not self._look(db):
+                return None
+            return dict(db.execute("SELECT coll, COUNT(*) FROM project_records WHERE project = ? GROUP BY coll", (project,)).fetchall())
+
     def look_check(self) -> dict:
         with self._db() as db:
             return lookup.check(db)

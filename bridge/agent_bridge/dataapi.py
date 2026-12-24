@@ -13,6 +13,8 @@ sign-in checked there. One JSON body per call:
   {"op": "delete", "path"}                                -> {"ok": true}
   {"op": "batch", "writes": [set | update | delete]}      -> {"ok": true}
   {"op": "count", "coll"}                                 -> {"count": n}
+  {"op": "count", "project"}                              -> {"count": n, "by": {collection: n} | null}
+        every record of a project by its project key (lookup.py, the view project_records); by null: no lookup here
   {"op": "seq", "coll"}                                   -> {"seq": n}
   {"op": "swap", "path", "old", "data"}                   -> {"ok": bool}   writes only when the document is still `old`
   {"op": "bump", "key": "run:...", "least"}               -> {"n": n}       the next run number of a step (results.py)
@@ -272,6 +274,9 @@ class DataApi:
             rows = s.find(_coll(body), filters, order, bool(body.get("desc", True)), limit, after, with_id=True, **({"show": True} if show else {}))
             return {"docs": [{"id": r["__id"], "data": picked({k: v for k, v in r.items() if k != "__id"}, picks)} for r in rows]}
         if op == "count":
+            if "project" in body:  # everything of one project, by collection (the Projects page)
+                by = s.project_counts(str(body.get("project") or "")) if getattr(s, "project_counts", None) else None
+                return {"count": sum((by or {}).values()), "by": by}
             return {"count": s.count(_coll(body))}
         if op == "swap":
             if not isinstance(body.get("data"), dict):

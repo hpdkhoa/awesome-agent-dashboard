@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ProjectSessions, useMoveSession } from "./SessionProject";
 import { Section } from "./Section";
-import { collection, onSnapshot, query } from "./fs";
+import { collection, onSnapshot, projectCounts, query } from "./fs";
 import { db } from "./firebase";
 import { useActive } from "./pageReads";
 import { useCommand, useProjectSettings, type Plan, type Project } from "./data";
@@ -173,6 +173,43 @@ type SessionList = (project: string, total: number) => ReactNode;
 const allOf = (s?: ProjectStat) => (s?.all != null ? ` · ${nf(s.all)} ${s.all === 1 ? "session" : "sessions"}` : "");
 const headStat = (s?: ProjectStat) => (s ? `${s.running ? ` · ${s.running} running` : ""}${s.held ? ` · ${s.held} held` : ""} · ${usd2(s.costUsd)}` : "");
 
+// Everything of one project, by the bridge's project key (lookup.py: a record's own project, else its plan's, else its
+// session's). The owner, 2026-12-24: "the project key display page is project page". One line of the kinds he works
+// with, then every kind folded, as plain lines. Counted when the card opens; nothing is shown while no box can count.
+const KINDS: [string, string, string][] = [["plans", "plan", "plans"], ["planVersions", "plan version", "plan versions"], ["planSteps", "step report", "step reports"],
+  ["inbox", "inbox item", "inbox items"], ["commands", "run", "runs"], ["sessions", "session", "sessions"], ["records", "KB record", "KB records"]];
+function EverythingLine({ project }: { project: string }) {
+  const [by, setBy] = useState<Record<string, number> | null | undefined>(undefined);
+  const active = useActive();
+  useEffect(() => {
+    if (!active) return;
+    let gone = false;
+    projectCounts(project).then((r) => { if (!gone) setBy(r); }, () => { if (!gone) setBy(null); });
+    return () => { gone = true; };
+  }, [project, active]);
+  if (!by) return null;
+  const all = Object.entries(by).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const total = all.reduce((a, [, n]) => a + n, 0);
+  const named = new Set(KINDS.map((k) => k[0]));
+  const other = all.filter(([k]) => !named.has(k));
+  const otherN = other.reduce((a, [, n]) => a + n, 0);
+  const main = KINDS.filter(([k]) => by[k]).map(([k, one, many]) => `${nf(by[k])} ${by[k] === 1 ? one : many}`);
+  return (
+    <>
+      <p className="small pj-stat" data-project-all={total}>
+        Everything here: {nf(total)} {total === 1 ? "record" : "records"}{main.length ? " · " + main.join(" · ") : ""}{otherN ? ` · ${nf(otherN)} other` : ""}
+      </p>
+      {all.length > 0 && (
+        <Section id="projects.kinds" title="Every kind" extra={`${all.length}`} open={false}>
+          <ul className="pj-tree" data-project-kinds={all.length}>
+            {all.map(([k, n]) => <li key={k}><span className="pj-id">{nf(n)}</span><span className="pj-title">{k}</span></li>)}
+          </ul>
+        </Section>
+      )}
+    </>
+  );
+}
+
 // One project's runs: the line of numbers, then its sessions as plain lines (state, when, title, runs, cost)
 // list: every session of the project, 10 a page (it replaces the short list of the newest ones)
 function StatBlock({ stat, days, onOpenSession, list }: { stat: ProjectStat | null | undefined; days: number; onOpenSession?: (id: string) => void; list?: ReactNode }) {
@@ -237,6 +274,7 @@ function ProjectCard({ g, projects, recsLoaded, press, stat, days = 30, onStart,
         </button>
         {g.isDefault && <span className="muted small">a new plan with no project goes here</span>}
       </div>
+      <EverythingLine project={g.project.id} />
       <StatBlock stat={stat} days={days} onOpenSession={onOpenSession} list={sessions && stat?.all != null ? sessions(g.project.id, stat.all) : undefined} />
       {g.plans.length === 0 && <p className="muted small">No plans here. Move on a plan moves it here, and its KB records follow it.</p>}
       {g.plans.length > 0 && <p className="muted small pj-sub">Plans</p>}
