@@ -4,7 +4,7 @@ import { boxes } from "./bridge";
 import { byId as once, fuse, silent, type FromBox } from "./eachBox";
 import { bridgePostEach } from "./FileView";
 import { ownerOf } from "./fs";
-import { collection, getDocs, limit, onSnapshot, orderBy, query, isGone, startAfter, useUpKey, where, type QueryDocumentSnapshot } from "./fs";
+import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, isGone, startAfter, updateDoc, useUpKey, where, type QueryDocumentSnapshot } from "./fs";
 import { db } from "./firebase";
 import { Md } from "./Markdown";
 import { Section } from "./Section";
@@ -17,6 +17,7 @@ import { dd } from "./fmt";
 export type Rec = {
   id: string; type: RecType; n: number; text: string; title: string; words?: string; why?: string; source?: string; area?: string;
   plan?: string; project?: string; step?: string; files?: string[]; status?: string; cited?: number; createdAt: string; updatedAt: string; kind?: string;
+  important?: boolean; importantAt?: string; importantWords?: string; importantBy?: string;
   versions?: { v: number; text: string; words?: string; at: string; by?: string; note?: string }[];
   links?: { supersedes?: string[]; supersededBy?: string[]; duplicateOf?: string; duplicates?: string[]; retryOf?: string; newReason?: string };
 };
@@ -61,6 +62,7 @@ async function loadOlder(type: string, after: QueryDocumentSnapshot): Promise<Re
 export function RecordsSide({ rows, picked, onPick }: { rows: Rec[] | null; picked?: string; onPick: (id: string) => void }) {
   const [type, setType] = useState<RecType | "all">("all");
   const [area, setArea] = useState("all");
+  const [imp, setImp] = useState(false); // only the records the owner marked important
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<{ ids: string[]; how: string } | string | null>(null);
   const [off, setOff] = useState<string[]>([]);
@@ -89,10 +91,10 @@ export function RecordsSide({ rows, picked, onPick }: { rows: Rec[] | null; pick
     setBusy(false);
   }
   const byId = new Map((rows ?? []).map((r) => [r.id, r]));
-  const base = (rows ?? []).filter((r) => (type === "all" || r.type === type) && (area === "all" || (r.area ?? "general") === area));
+  const base = (rows ?? []).filter((r) => (type === "all" || r.type === type) && (area === "all" || (r.area ?? "general") === area) && (!imp || r.important === true));
   const shown = hits && typeof hits !== "string"
     ? hits.ids.map((id) => byId.get(id)).filter((r): r is Rec => !!r && base.includes(r))
-    : [...base].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    : [...base].sort((a, b) => Number(b.important === true) - Number(a.important === true) || b.updatedAt.localeCompare(a.updatedAt)); // important first
   const end = useEndLoad<HTMLLIElement>(() => setN((x) => x + 60), shown.length > n, n);
   return (
     <div className="records-side" data-records-side>
@@ -103,6 +105,9 @@ export function RecordsSide({ rows, picked, onPick }: { rows: Rec[] | null; pick
               {t.id} <span className="muted">{(rows ?? []).filter((r) => t.id === "all" || r.type === t.id).length}</span>
             </button>
           ))}
+          <button className={imp ? "chip on" : "chip"} onClick={() => setImp(!imp)} data-records-important title="Records marked important: every run of their project gets them first">
+            important <span className="muted">{(rows ?? []).filter((r) => r.important === true).length}</span>
+          </button>
         </div>
         <select value={area} onChange={(e) => setArea(e.target.value)} title="Area">
           <option value="all">every area</option>
@@ -124,7 +129,7 @@ export function RecordsSide({ rows, picked, onPick }: { rows: Rec[] | null; pick
           <li key={r.id} className={r.id === picked ? "row on" : "row"} onClick={() => onPick(r.id)} data-record={r.id}>
             <span className="rec-id" style={{ borderColor: color(r.type) }}>{r.id}</span>
             <div className="grow">
-              <div className="title">{r.title.slice(0, 140)}</div>
+              <div className="title">{r.important === true && <ImportantTag />}{r.title.slice(0, 140)}</div>
               <div className="muted small">
                 v{r.versions?.length ?? 1}{r.type === "att" ? ` · ${r.status}` : r.status && r.status !== "active" ? ` · ${r.status}` : ""} · {r.area} · {dd(r.updatedAt)}
                 {r.cited ? ` · cited ${r.cited}x` : ""}
@@ -150,16 +155,28 @@ export function RecordsView({ rows, picked, onPick }: { rows: Rec[] | null; pick
   );
 }
 
+// The important mark (the owner, 2026-12-24: "I want important for this knowledge"; "A. A real mark: shown first in every
+// run and on the Knowledge page"): the bridge gives every run of the record's project its important records first
+// (records.py gate_for_run). The owner's own press sets it or takes it off; an agent needs the owner's words.
+const IMPORTANT = { border: "1px solid var(--wait-fg)", color: "var(--wait-fg)", borderRadius: 4, padding: "0 0.35rem", marginRight: "0.4rem", fontSize: "0.8125rem", fontWeight: 700, whiteSpace: "nowrap" } as const;
+const ImportantTag = () => <span style={IMPORTANT} data-important>important</span>;
+const setImportant = (r: Rec, on: boolean) =>
+  updateDoc(doc(db, "records", r.id), { important: on, importantAt: new Date().toISOString(), importantBy: "owner", importantWords: on ? "marked on the Knowledge page" : "mark taken off on the Knowledge page" });
+
 function RecordCard({ r, rows, onPick }: { r: Rec; rows: Rec[]; onPick: (id: string) => void }) {
   const L = r.links ?? {};
   const link = (id: string) => <button key={id} className="linkish" onClick={() => onPick(id)}>{id}</button>;
   const list = (ids?: string[]) => (ids ?? []).length ? (ids ?? []).map((id, i) => <span key={id}>{i ? ", " : ""}{link(id)}</span>) : <span className="muted">none</span>;
   return (
     <div className="record" data-record-card={r.id}>
-      <h2><span className="rec-id" style={{ borderColor: color(r.type) }}>{r.id}</span> {r.title.slice(0, 160)}</h2>
+      <h2><span className="rec-id" style={{ borderColor: color(r.type) }}>{r.id}</span> {r.important === true && <ImportantTag />}{r.title.slice(0, 160)}</h2>
       <p className="muted small">
         {REC_TYPES.find((t) => t.id === r.type)?.name.replace(/s$/, "")} · v{r.versions?.length ?? 1} · {r.status} · area {r.area}
         {r.kind ? ` · logged as ${r.kind}` : ""} · cited {r.cited ?? 0}x · made {dd(r.createdAt)}
+      </p>
+      <p className="small">
+        <button className="chip" onClick={() => void setImportant(r, r.important !== true)} data-important-toggle>{r.important === true ? "Take the important mark off" : "Mark important"}</button>
+        {" "}<span className="muted">{r.important === true ? `Important since ${dd(r.importantAt ?? r.updatedAt)}: every run of this project gets it first.` : "An important record goes first into every run of its project."}</span>
       </p>
       <Md text={r.text} cwd="" />
       {r.words && <p className="small"><b>The owner's words:</b> {r.words}</p>}
