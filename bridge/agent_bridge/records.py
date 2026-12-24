@@ -50,6 +50,9 @@ PLAN_GIVE = 3  # at most this many of a plan's records with no step go into one 
 #               rest of GIVE is for the message's own matches (the owner, 2026-12-22: "build and push"). Measured that day:
 #               12 plans held more than 6 such records, so their runs got the same six each time (plan b903c5db: 116 of
 #               184 runs got one of two fixed sixes)
+IMPORTANT_GIVE = 20  # at most this many important records open a run's block (the owner approved 12 on 2026-12-24)
+IMPORTANT_HEAD = ("IMPORTANT knowledge of this project (the owner marked it; it always applies; read the whole record with "
+                  "record_query(id=...) before you touch what it names; no cite needed):")
 WORDS_ONLY = "words only (Ollama did not answer)"
 PAGE = 500  # the data API's most per read (dataapi.py MAX_LIMIT)
 
@@ -348,6 +351,20 @@ class Records:
             self._vec(rid, text, fields["words"])
         return n
 
+    def mark(self, rid: str, important: bool, words_: str = "") -> None:
+        """The important mark (the owner, 2026-12-24: "I want important for this knowledge"; "A. A real mark: shown
+        first in every run and on the Knowledge page"): every run of the record's project gets its important records
+        first (gate_for_run). An agent sets the mark only with the owner's words that approve it; the owner's own press
+        on the Knowledge page needs none. Taking the mark off needs the owner's words too."""
+        r = self.get(rid)
+        if not r:
+            raise ValueError(f"no record {rid}")
+        if not words_.strip():
+            raise ValueError(f"the important mark of {rid} changes only with the owner's words for it (words=...)")
+        at = now_iso()
+        self.store.update(f"records/{rid}", {"important": bool(important), "importantAt": at, "importantWords": words_.strip(),
+                                             "importantBy": self.by, "updatedAt": at})
+
     def link(self, rid: str, plan: str = "", step: str = "", files: list[str] | None = None, parent: str = "") -> None:
         """parent: the record this one is a part of (rule:24 to rule:33, the board lines B1 to B10, are parts of
         rule:34); a run then gets at most FAMILY parts of one family and never the parent beside its parts."""
@@ -393,16 +410,21 @@ class Records:
         strong = [r for r in rest if r.get("meaning") is not None and r["meaning"] >= MATCH]
         if got["how"] == WORDS_ONLY:
             strong = [r for r in rest if r.get("wordShare", 0) >= 0.5]
-        give = families(pinned + strong, rows)[:GIVE]
+        # the important records of the project come first, whatever the message is about, and take none of the GIVE
+        # places (the owner, 2026-12-24: "A. A real mark: shown first in every run and on the Knowledge page")
+        marked = sorted((r for r in rows if r.get("important") is True), key=lambda r: (r["type"], r["n"]))[:IMPORTANT_GIVE]
+        top = [f"- {r['id']} [{TYPES[r['type']]}] {r['title'][:200]}" for r in marked]
+        head = IMPORTANT_HEAD + "\n" + "\n".join(top) + "\n" if top else ""
+        give = families([r for r in pinned + strong if r.get("important") is not True], rows)[:GIVE]
         if not give:
-            return {"ids": [], "how": got["how"], "block": ""}
+            return {"ids": [], "how": got["how"], "block": f"<kb-records>\n{head}</kb-records>" if head else ""}
         lines = []
         for r in give:
             extra = f"; outcome {r['status']}" + (f", why: {r['why']}" if r.get("why") else "") if r["type"] == "att" else ""
             ver = f" v{len(r.get('versions') or [1])}" if len(r.get("versions") or []) > 1 else ""
             part = f" (part of {r['parent']})" if r.get("parent") else ""
             lines.append(f"- {r['id']}{ver} [{TYPES[r['type']]}{extra}] {r['title'][:300]}{part}" + (f" (source: {r['source']})" if r.get("source") else ""))
-        block = ("<kb-records>\nKB first: these records match this run (the dashboard's knowledge base). Read them before "
+        block = ("<kb-records>\n" + head + "KB first: these records match this run (the dashboard's knowledge base). Read them before "
                  "you design or build. Never repeat a rejected attempt without a new reason. " + cite +
                  ": how you used it, or why it does not apply. Add what you decide, try or find with "
                  "record_add; look up more with record_query.\n" + "\n".join(lines) + "\n</kb-records>")

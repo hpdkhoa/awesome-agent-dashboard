@@ -336,3 +336,32 @@ def test_a_search_gives_the_same_records_with_the_vectors_in_memory(rec, monkeyp
     kept = [(r["id"], r["meaning"]) for r in rec.search("bridge restarts", k=4)["results"]]
     monkeypatch.setattr(R, "cached_vecs", lambda store: None)  # the old read, every vector from the database
     assert [(r["id"], r["meaning"]) for r in rec.search("bridge restarts", k=4)["results"]] == kept
+
+
+def test_important_records_open_every_run_of_their_project(tmp_path):
+    """The owner, 2026-12-24: "I want important for this knowledge"; "A. A real mark: shown first in every run and on
+    the Knowledge page"."""
+    from agent_bridge.localdb import LocalStore
+    from agent_bridge.records import IMPORTANT_HEAD
+    store = LocalStore(tmp_path / "data.sqlite")
+    rec = Records(store, lambda t, k="document": (_ for _ in ()).throw(OSError("no ollama")), by="t")
+    a = rec.add("rule", "The lookup is kept by triggers inside the database\nlong detail " * 3, words_="keep it", check=False)
+    b = rec.add("dec", "Galaxy black hole glow is purple", words_="purple", check=False)
+    c = rec.add("find", "A page gets at most 500 rows from one search", check=False)
+    plain = rec.gate_for_run("galaxy black hole glow")
+    assert IMPORTANT_HEAD not in plain["block"] and b in plain["ids"]  # no mark: the block is as before
+    with pytest.raises(ValueError):
+        rec.mark(a, True)  # an agent marks only with the owner's words
+    rec.mark(a, True, "A. Approve all 12")
+    rec.mark(c, True, "A. Approve all 12")
+    got = rec.gate_for_run("galaxy black hole glow")
+    lines = got["block"].splitlines()
+    assert lines[0] == "<kb-records>" and lines[1] == IMPORTANT_HEAD
+    assert lines[2].startswith(f"- {c} [finding] A page gets at most 500 rows") and lines[3] == f"- {a} [rule] The lookup is kept by triggers inside the database"
+    assert lines[4].startswith("KB first: these records match") and got["ids"] == [b]  # important ones ask for no cite
+    off = rec.gate_for_run("nothing that matches any record at all zzz")
+    assert off["ids"] == [] and off["block"].splitlines()[1] == IMPORTANT_HEAD and off["block"].endswith("</kb-records>")  # shown with no match too
+    rec.mark(a, True, "again"); rec.mark(a, False, "take it off")
+    assert f"- {a} " not in rec.gate_for_run("galaxy")["block"] and rec.get(a)["importantWords"] == "take it off"
+    other = Records(store, rec.embed, project="another")
+    assert other.gate_for_run("galaxy black hole glow")["block"] == ""  # another project's runs never get them

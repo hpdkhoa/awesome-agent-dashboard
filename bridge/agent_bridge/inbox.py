@@ -2669,12 +2669,22 @@ def server(slog=None):
         return json.dumps({"how": got["how"], "results": rows}, ensure_ascii=False)
 
     @mcp.tool()
-    async def record_edit(id: str, text: str = "", words: str = "", note: str = "", outcome: str = "", why: str = "") -> str:
+    async def record_edit(id: str, text: str = "", words: str = "", note: str = "", outcome: str = "", why: str = "",
+                          important: str = "") -> str:
         """A new version of a record, v(n+1); the old versions stay. A rule or a decision needs the owner's exact words
-        for this version (words). An attempt's outcome: open, accepted or rejected, with why."""
+        for this version (words). An attempt's outcome: open, accepted or rejected, with why.
+        important: "yes" or "no" sets or takes off the important mark (every run of the project gets its important
+        records first); only with the owner's exact words that approve it for this record (words); with it alone no
+        new version is made."""
         try:
             if not await asyncio.to_thread(lambda: scoped().visible(records.get(id))):
                 return f"No record {id} in this project."
+            if important:
+                if important not in ("yes", "no"):
+                    return 'important is "yes" or "no"'
+                await asyncio.to_thread(records.mark, id, important == "yes", words)
+                if not (text or note or outcome):
+                    return f"Saved {id}: important {important}."
             n = await asyncio.to_thread(records.edit, id, text, words, note, outcome, why)
         except ValueError as e:
             return str(e)
