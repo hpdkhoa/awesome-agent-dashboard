@@ -13,6 +13,10 @@ export function ItemFind({ tab, onClose }: { tab: string; onClose: () => void })
   // the row the mark is on: a redraw (Load 10 more, a live change, a new sort) keeps the mark on this row, never on
   // the index it had (the owner, 2026-12-17: "load more is triggered and the cursor move back to the end again")
   const marked = useRef<HTMLElement | null>(null);
+  // the mark the view was last brought to. The view follows the mark only when the mark moves (a key, a search, the
+  // open); a draw that only adds rows (Load 10 more, a live row) leaves the view where the owner scrolled it (the owner,
+  // 2026-12-24: "hold the view and only load more below, never bring the view back to begin of the list")
+  const brought = useRef<{ row: HTMLElement | null; q: string }>({ row: null, q: "" });
   const rows = () => [...(box.current?.parentElement?.querySelectorAll<HTMLElement>(ROW) ?? [])];
   // the owner, 2026-12-15: "search will only search and sort the list, I can move like old time" (pick "Rank + keep
   // all"): no row is hidden; in each list the rows that hold what is typed move up, best first (CSS order), the rest
@@ -51,7 +55,10 @@ export function ItemFind({ tab, onClose }: { tab: string; onClose: () => void })
     // still move back to the end, fix it and push")
     list?.querySelectorAll<HTMLElement>(".more-row, li.muted").forEach((m) => { if (q.trim()) m.style.order = String(s.length + 1); else m.style.removeProperty("order"); });
     s.forEach((r, i) => r.classList.toggle("at", i === at));
-    s[at]?.scrollIntoView({ block: "nearest" });
+    const row = s[at] ?? null;
+    if (row === brought.current.row && q === brought.current.q) return; // the mark did not move: the view stays
+    brought.current = { row, q };
+    row?.scrollIntoView({ block: "nearest" });
     // the mark on the last row shows the end of the list too, so its Load 10 more row comes on screen (MoreRow)
     if (list && s.length && at === s.length - 1) list.querySelector(".more-row")?.scrollIntoView({ block: "nearest" });
   });

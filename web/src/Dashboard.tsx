@@ -102,6 +102,17 @@ function MoreRow<T>({ pager, what }: { pager: Pager<T>; what: string }) {
     seen.observe(el);
     return () => seen.disconnect();
   }, [pager.done]);
+  // The owner (2026-12-24): "do as infinite scroll effect which hold the view and only load more below". The view stays
+  // at the list end after a page, so a page that added only a few rows leaves this row on screen and the observer does
+  // not fire again: the next page is read here, until the row is pushed under the screen or no older row is left. Only
+  // in a list longer than its box (a short list never chains reads) and only after a page that came (never on an error).
+  useEffect(() => {
+    const el = at.current;
+    const pop = el?.closest<HTMLElement>(".items-pop");
+    if (!el || !pop || !pager.pages || pager.loading || pager.done || !el.checkVisibility?.()) return;
+    const r = el.getBoundingClientRect(), b = pop.getBoundingClientRect();
+    if (pop.scrollHeight > pop.clientHeight + 1 && r.top < b.bottom && r.bottom > b.top) pager.more();
+  }, [pager.pages]);
   if (pager.done) return <li className="muted small">{pager.pages ? `no older ${what}` : ""}</li>;
   return (
     <li ref={at} className="more-row">
