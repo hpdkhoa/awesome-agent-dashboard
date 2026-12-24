@@ -1178,7 +1178,11 @@ export function PartsView({ plan, versions, items, runs, runsRead, itemsRead, on
   const harnessSec = <HarnessSection key="harness" plan={plan} v={v} parent={parent} stale={staleMark(stale, "harness")} main={on.harness} />;
   const ledgerSec = <LedgerSection key="ledger" plan={plan} v={v} main={on.ledger} />;
   const leftoverSec = <LeftoverSection key="leftover" plan={plan} v={v} steps={steps} main={on.leftover} />;
-  const decisionsSec = <DecisionsSection key="decisions" plan={plan} versions={versions} asked={asked} onOpenItem={onOpenItem} main={on.decisions} />;
+  // which version a decision was made in is in the whole versions only: while some are still display rows (usePlanVersions
+  // reads those first) the list waits with a loading line, never a list with part of its lines (the owner, 2026-12-24: "fix it")
+  const decisionsSec = versions.some((x) => x.slim)
+    ? <Section key="decisions" id="plan.part.decisions" main={on.decisions} title="9. Decisions" extra="loading the older versions"><p className="muted" aria-busy="true" data-older-reading>Loading the older versions</p></Section>
+    : <DecisionsSection key="decisions" plan={plan} versions={versions} asked={asked} onOpenItem={onOpenItem} main={on.decisions} />;
   // Files (the owner's pick: "join into Files"): Generate and check, the approved Generated files and the board's Materials
   const filesSec = (
     <Section key="files" id="plan.files" main={on.files} title="Files" extra="generate, generated, materials" stale={staleMark(stale, "generated")}>

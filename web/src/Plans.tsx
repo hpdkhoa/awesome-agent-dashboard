@@ -457,7 +457,7 @@ export function PlanView({ plan, items, session, runs = [], runsRead = true, ite
       {versions === null && <PlanReading what={["versions"]} stuck={source.stuck} />}
       {versions && <PartsView plan={plan} versions={versions} items={items} runs={runs} runsRead={runsRead} itemsRead={itemsRead} onOpenItem={onOpenItem}
         tab={tab} generate={<GenerateBox plan={plan} items={items} runs={runs} versions={versions} />} held={<HeldSection items={asked} />}
-        graph={noGraph ? null : <Section id="plan.graph" title="Graph view" extra="versions and choices" open={false}><PlanGraphs key={plan.id} plan={plan} versions={versions} items={items} /></Section>} />}
+        graph={noGraph ? null : <Section id="plan.graph" title="Graph view" extra="versions and choices" open={false}>{versions.some((x) => x.slim) ? <p className="muted" aria-busy="true" data-older-reading>Loading the older versions</p> : <PlanGraphs key={plan.id} plan={plan} versions={versions} items={items} />}</Section>} />}
     </article>
   );
   return (
@@ -504,7 +504,7 @@ export function PlanView({ plan, items, session, runs = [], runsRead = true, ite
       })()}
       {versions === null && <PlanReading what={["versions"]} stuck={source.stuck} />}
       {versions && view === "parts" && <PartsView plan={plan} versions={versions} items={items} runs={runs} runsRead={runsRead} itemsRead={itemsRead} onOpenItem={onOpenItem} />}
-      {versions && view === "graph" && <PlanGraphs key={plan.id} plan={plan} versions={versions} items={items} />}
+      {versions && view === "graph" && (versions.some((x) => x.slim) ? <p className="muted" aria-busy="true" data-older-reading>Loading the older versions</p> : <PlanGraphs key={plan.id} plan={plan} versions={versions} items={items} />)}
       {view === "list" && rounds.map((n) => {
         const v = versions?.find((x) => x.n === n);
         const qs = asked.filter((i) => (i.round ?? 0) === n);
