@@ -27,7 +27,7 @@ import { ROLE_COLOUR, ROLE_LIST, ROLE_NAME, XP_LEVEL, floorRoles, isOpen, level,
 import type { Stage } from "./office3d/stage";
 import { onTod, onWx, setTod, setWx, styleOf, todNow, wxNow, type Tod, type Wx } from "./office3d/styles";
 import type { RoleNow } from "./office3d/floorSim";
-import { FloorRows, type Anchors } from "./OfficeFloorRows";
+import { FloorRows, WarmFloors, type Anchors } from "./OfficeFloorRows";
 import { GalaxyView } from "./OfficeGalaxy";
 import { NowPanel, OrderDock, RUN_AT_WORK, RUN_HELD, RunStrip, StartSheet, useDraft, type Panel } from "./OfficeOrch";
 const VIEW_W = 1280, VIEW_H = 720;
@@ -376,6 +376,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem, onOpenSession }: { plans
           menu={<OfficeMenu items={open} plans={plans} theme="town" onTheme={setTheme}
             stats={xp ? [["Level", `${level(total)} · ${total} XP · streak ${streak(daysOf(plans), now)} d`,
               `Company level ${level(total)}, next level at ${level(total) * XP_LEVEL} XP. Team of the week: ${best && (xp[best.id]?.week ?? 0) > 0 ? `${best.title} (+${xp[best.id].week} XP)` : "no approved work this week"}`]] : [["Level", "reading"]]} />} />
+        {w.at === "building" && tower && <WarmFloors key={"w:" + tower.id} plans={tower.plans} />}
         {w.at === "building" && tower && landed === "street:" + tower.id && (
           <div className="ow-over ow-over-b" key={"b:" + tower.id}>
             <div className="ow-head ow-head-c">

@@ -565,17 +565,47 @@ export function usePlanVersions(planId: string | undefined): PlanVersion[] | nul
   return rows;
 }
 // The steps of a plan's current version only (the building view: one row per floor, its step titles), not every version.
-export function useVersionSteps(planId: string | undefined, n: number | undefined): { id: string; title: string }[] | null {
-  const [got, setGot] = useState<{ key: string; rows: { id: string; title: string }[] } | null>(null);
-  const active = useActive(), key = `${planId}:${n}`;
+// Read by the version's own id (planVersions/<plan>_v<n>, the id the bridge writes): the bridge finds one record by its
+// key, where a search by planId and n read every version of every plan (measured 2026-12-24: 402 versions, 27 MB,
+// 0.21 s a search, 4.2 s for the 22 floors of one house; by id the 22 take 0.08 s). Reads asked at the same moment go
+// as one call (fs.ts getFrom). What was read stays for the page's life, so a house opened again shows its floors at
+// once while the listener reads it again. The owner, 2026-12-24: "current reading floor is too long, check how it is
+// running now and optimize loading phase".
+// One listener per version however many parts of the screen show it (the floor's row, its group count, the Start sheet).
+type VersionSteps = { id: string; title: string }[];
+const stepsRead = new Map<string, VersionSteps>();
+const stepsLive = new Map<string, { fns: Set<(rows: VersionSteps) => void>; off: () => void }>();
+function watchSteps(key: string, planId: string, n: number, fn: (rows: VersionSteps) => void): () => void {
+  let w = stepsLive.get(key);
+  if (!w) {
+    const fns = new Set<(rows: VersionSteps) => void>();
+    const off = onSnapshot(doc(db, "planVersions", `${planId}_v${n}`), (s) => {
+      const v = s.data() as PlanVersion | undefined;
+      const rows = (v?.parts?.steps ?? []).map((x) => ({ id: x.id, title: x.title }));
+      stepsRead.set(key, rows);
+      fns.forEach((f) => f(rows));
+    });
+    stepsLive.set(key, (w = { fns, off }));
+  }
+  const mine = w;
+  mine.fns.add(fn);
+  return () => {
+    mine.fns.delete(fn);
+    if (!mine.fns.size && stepsLive.get(key) === mine) {
+      stepsLive.delete(key);
+      mine.off();
+    }
+  };
+}
+export function useVersionSteps(planId: string | undefined, n: number | undefined): VersionSteps | null {
+  const key = `${planId}:${n}`;
+  const [got, setGot] = useState<{ key: string; rows: VersionSteps } | null>(null);
+  const active = useActive();
   useEffect(() => {
     if (!planId || n === undefined || !active) return;
-    return onSnapshot(query(collection(db, "planVersions"), where("planId", "==", planId), where("n", "==", n)), (s) => {
-      const v = s.docs[0]?.data() as PlanVersion | undefined;
-      setGot({ key, rows: (v?.parts?.steps ?? []).map((x) => ({ id: x.id, title: x.title })) });
-    });
+    return watchSteps(key, planId, n, (rows) => setGot({ key, rows }));
   }, [planId, n, active]);
-  return got && got.key === key ? got.rows : null;
+  return got && got.key === key ? got.rows : stepsRead.get(key) ?? null;
 }
 // A version written with only some parts (the SIM office plans hold only steps, 2026-12-10) gets the missing lists and
 // texts as empty, so no part view reads an undefined list.

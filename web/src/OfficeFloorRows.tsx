@@ -51,6 +51,11 @@ function Probe({ f, steps, on }: { f: HouseFloor; steps: PlanStep[]; on: (id: st
   return null;
 }
 
+/** Starts the read of a house's floors while the camera still flies to it, so the rows are there when it lands (the
+ *  owner, 2026-12-24: "current reading floor is too long ... optimize loading phase"). Draws nothing. */
+export function WarmFloors({ plans }: { plans: Plan[] }) { return <>{plans.map((p) => <Warm key={p.id} p={p} />)}</>; }
+function Warm({ p }: { p: Plan }) { useVersionSteps(p.id, p.current); return null; }
+
 export function FloorRows({ id, floors, steps, anchors, canvasOf, onPick }: { id: string; floors: HouseFloor[]; steps: PlanStep[];
   anchors: Anchors; canvasOf: () => HTMLCanvasElement | null; onPick: (f: HouseFloor) => void }) {
   const box = useRef<HTMLDivElement>(null);

@@ -1,0 +1,77 @@
+// A house's floors are read in one call (the owner, 2026-12-24: "in the office view, current reading floor is too long,
+// check how it is running now and optimize loading phase"). Before: one search per floor, each reading every plan
+// version on the bridge. Now: records asked by id at the same moment go to a box as one "many" call (web/src/fs.ts).
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeBox, fakeBridge } from "./fakeBox";
+
+const state = vi.hoisted(() => ({ boxes: [] as never[] }));
+vi.mock("../web/src/firebase", () => ({ db: {}, auth: {} }));
+vi.mock("../web/src/bridge", () => fakeBridge(state as never));
+const { doc, getDoc, onSnapshot, reloadBoxes } = await import("../web/src/fs");
+
+let pc: FakeBox, linux: FakeBox, run = 0; // a new address each test: the page keeps a box's change number by its address
+const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+const reads = (b: FakeBox) => b.calls.filter((c) => c.op === "get" || c.op === "many" || c.op === "find").map((c) => c.op);
+const version = (plan: string, n: number, steps: number) => ({ id: `${plan}_v${n}`, planId: plan, n, parts: { steps: Array.from({ length: steps }, (_, k) => ({ id: "s" + k, title: "Step " + k })) } });
+
+beforeEach(async () => {
+  pc = new FakeBox("PC", "http://pc" + ++run);
+  linux = new FakeBox("Linux", "http://linux" + run);
+  state.boxes = [pc] as never[];
+  await reloadBoxes();
+});
+
+describe("records asked by id at the same moment", () => {
+  it("22 floors are one call, and every floor gets its own record", async () => {
+    for (let k = 0; k < 22; k++) pc.put(`planVersions/p${k}_v3`, version("p" + k, 3, k));
+    pc.calls = [];
+    const got: Record<string, number> = {};
+    const offs = Array.from({ length: 22 }, (_, k) => onSnapshot(doc(null, "planVersions", `p${k}_v3`), (s) => { got["p" + k] = ((s.data() as any)?.parts.steps ?? []).length; }));
+    await tick();
+    expect(reads(pc)).toEqual(["many"]);
+    expect(Object.keys(got).length).toBe(22);
+    for (let k = 0; k < 22; k++) expect(got["p" + k]).toBe(k);
+    offs.forEach((f) => f());
+  });
+  it("one record alone is a plain get; a record that is not there reads as none", async () => {
+    pc.put("planVersions/a_v1", version("a", 1, 2));
+    pc.calls = [];
+    expect((await getDoc(doc(null, "planVersions", "a_v1"))).exists()).toBe(true);
+    expect(reads(pc)).toEqual(["get"]);
+    const [a, none] = await Promise.all([getDoc(doc(null, "planVersions", "a_v1")), getDoc(doc(null, "planVersions", "zz_v9"))]);
+    expect([a.exists(), none.exists()]).toEqual([true, false]);
+  });
+  it("more than 40 go in calls of at most 40", async () => {
+    for (let k = 0; k < 95; k++) pc.put(`planVersions/q${k}_v1`, version("q" + k, 1, 1));
+    pc.calls = [];
+    const all = await Promise.all(Array.from({ length: 95 }, (_, k) => getDoc(doc(null, "planVersions", `q${k}_v1`))));
+    expect(all.filter((d) => d.exists()).length).toBe(95);
+    expect(reads(pc)).toEqual(["many", "many", "many"]);
+  });
+  it("a listener is told again only when its own record changes", async () => {
+    pc.put("planVersions/a_v1", version("a", 1, 1));
+    pc.put("planVersions/b_v1", version("b", 1, 1));
+    let a = 0, b = 0;
+    const offs = [onSnapshot(doc(null, "planVersions", "a_v1"), () => void a++), onSnapshot(doc(null, "planVersions", "b_v1"), () => void b++)];
+    await tick(60);
+    expect([a, b]).toEqual([1, 1]);
+    pc.put("planVersions/b_v1", version("b", 1, 4));
+    await tick(120);
+    expect([a, b]).toEqual([1, 2]);
+    offs.forEach((f) => f());
+  });
+  it("two boxes: each record comes from the box that holds it", async () => {
+    state.boxes = [pc, linux] as never[];
+    await reloadBoxes();
+    pc.put("planVersions/a_v1", version("a", 1, 1));
+    linux.put("planVersions/b_v1", version("b", 1, 5));
+    const [a, b] = await Promise.all([getDoc(doc(null, "planVersions", "a_v1")), getDoc(doc(null, "planVersions", "b_v1"))]);
+    expect([(a.data() as any).parts.steps.length, (b.data() as any).parts.steps.length]).toEqual([1, 5]);
+  });
+  it("a call that gets no answer once is asked again, and nothing reads as missing", async () => {
+    for (let k = 0; k < 5; k++) pc.put(`planVersions/r${k}_v1`, version("r" + k, 1, 1));
+    pc.failNext = 1;
+    const all = await Promise.all(Array.from({ length: 5 }, (_, k) => getDoc(doc(null, "planVersions", `r${k}_v1`))));
+    expect(all.filter((d) => d.exists()).length).toBe(5);
+  }, 15000);
+});

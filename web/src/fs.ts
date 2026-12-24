@@ -142,7 +142,7 @@ const OFF = "Every bridge is off: nothing was read or saved. Try again when a br
 const NONE = "No bridge is plugged in: plug one in under Bridge health.";
 const offText = () => (sourceNow() === "none" ? NONE : OFF);
 
-const ASKS = new Set(["get", "find", "count", "seq", "changes"]); // safe to ask again; a write never is
+const ASKS = new Set(["get", "find", "count", "seq", "changes", "many"]); // safe to ask again; a write never is (many: gets only)
 const ASK_TRIES = 4;
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // One probe at a time decides whether a box is off, however many calls failed together: after a bridge comes back, every
@@ -251,6 +251,39 @@ async function findAll(q: Query, kept?: Kept): Promise<Row[] | null> {
   const { order, limit: n } = shape(q);
   return mergeRows(parts, order?.field ?? "", order?.desc ?? false, n, q.name);
 }
+// Records asked by id at the same moment go to a box as one call (the bridge's "many": several reads in one round trip).
+// The owner, 2026-12-24: "in the office view, current reading floor is too long, check how it is running now and optimize
+// loading phase": a house asked one call per floor; now its floors' plan versions are one call, each read by its id.
+// One record asked alone is a plain "get", as before.
+type Wait = { path: string; ok: (d: Data | null) => void; no: (e: unknown) => void };
+const waits = new Map<Live, Wait[]>();
+const MANY = 40; // the bridge answers at most 40 reads in one "many"
+function getFrom(b: Live, path: string): Promise<Data | null> {
+  return new Promise((ok, no) => {
+    let q = waits.get(b);
+    if (!q) {
+      waits.set(b, (q = []));
+      queueMicrotask(() => sendGets(b));
+    }
+    q.push({ path, ok, no });
+  });
+}
+function sendGets(b: Live) {
+  const q = waits.get(b) ?? [];
+  waits.delete(b);
+  for (let i = 0; i < q.length; i += MANY) {
+    const part = q.slice(i, i + MANY);
+    if (part.length === 1) {
+      callBox<{ doc: Data | null }>(b, { op: "get", path: part[0].path }).then((r) => part[0].ok(r.doc), part[0].no);
+      continue;
+    }
+    callBox<{ results: { doc: Data | null }[] }>(b, { op: "many", calls: part.map((w) => ({ op: "get", path: w.path })) }).then((r) => {
+      // an answer with fewer results than asked is no answer: never read as "no such record"
+      if (!Array.isArray(r.results) || r.results.length !== part.length) return part.forEach((w) => w.no(new Error("The bridge answered a part of the reads only.")));
+      part.forEach((w, k) => w.ok(r.results[k].doc ?? null));
+    }, (e) => part.forEach((w) => w.no(e)));
+  }
+}
 async function getAll(ref: DocRef): Promise<{ doc: Data | null } | null> {
   const list = await ups();
   if (!list.length) return null;
@@ -260,7 +293,7 @@ async function getAll(ref: DocRef): Promise<{ doc: Data | null } | null> {
   let stuck: Error | null = null;
   for (const b of ordered) {
     try {
-      const d = (await callBox<{ doc: Data | null }>(b, { op: "get", path: ref.path })).doc;
+      const d = await getFrom(b, ref.path);
       answered = true;
       if (d) {
         owners.set(ref.path, b.url);

@@ -1,5 +1,5 @@
 // A bridge's data API in memory (bridge/agent_bridge/dataapi.py), for the page's tests: find, get, set, update, delete,
-// batch, count, seq, changes. off = it does not answer.
+// batch, many (gets), count, seq, changes. off = it does not answer.
 export type Docs = Map<string, Record<string, unknown>>;
 
 const at = (d: Record<string, unknown>, path: string) => path.split(".").reduce<unknown>((c, k) => (c as Record<string, unknown> | undefined)?.[k], d);
@@ -42,6 +42,7 @@ export class FakeBox {
     this.calls.push({ op: b.op });
     if (b.op === "batch") return b.writes.forEach((w: Record<string, unknown>) => this.one(w)), { ok: true };
     if (b.op === "get") return { doc: this.docs.get(b.path) ?? null };
+    if (b.op === "many") return { results: b.calls.slice(0, 40).map((c: Record<string, any>) => ({ doc: this.docs.get(c.path) ?? null })) };
     if (b.op === "count") return { count: [...this.docs.keys()].filter((p) => p.startsWith(b.coll + "/")).length };
     if (b.op === "seq") return { seq: this.log.length };
     if (b.op === "changes") {
