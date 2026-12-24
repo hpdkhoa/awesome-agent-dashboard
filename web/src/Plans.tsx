@@ -98,9 +98,25 @@ function GenerateBox({ plan, items, runs, versions }: { plan: Plan; items: Inbox
   const order = lastOrder(plan, runs);
   const fail = (e: unknown) => setError(String((e as { code?: string })?.code ?? e));
   const [w, setW] = useState<RunWith>({});
+  // the compare text is made from whole versions only: a slim one would give an empty difference. A press while older
+  // versions are still display rows is kept and runs by itself once they are whole (the owner, 2026-12-24: "Generate
+  // wait and run by itself")
+  const slim = !!versions?.some((v) => v.slim);
+  const [waiting, setWaiting] = useState<null | { ks: Kind[]; n: string; fs: Format[]; b: Base }>(null);
   const generate = (ks: Kind[], n: string, fs: Format[], b: Base) => {
-    // the compare text is made from whole versions only: a slim one would give an empty difference
-    if (versions?.some((v) => v.slim)) return Promise.resolve(setError("The older versions are still loading. Press again in a moment."));
+    if (slim) return Promise.resolve(setWaiting({ ks, n, fs, b }));
+    return run(ks, n, fs, b);
+  };
+  const kept = useRef(waiting);
+  kept.current = waiting;
+  useEffect(() => {
+    const q = kept.current;
+    if (!q || slim || !versions) return;
+    kept.current = null; // one send per press, also when the effect runs twice
+    setWaiting(null);
+    void run(q.ks, q.n, q.fs, q.b);
+  }, [waiting, slim]); // eslint-disable-line react-hooks/exhaustive-deps
+  const run = (ks: Kind[], n: string, fs: Format[], b: Base) => {
     const cb = compareBase(b, plan.current, versions);
     const text = generatePrompt(ks, n, generateFolder(plan), { formats: fs, current: plan.current, base: b, baseSays: cb.says, baseDiff: cb.diff });
     return sendGenerate(plan, ks, n, text, w, fs, b).then(() => (setC(null), sent())).catch(fail);
@@ -153,7 +169,7 @@ function GenerateBox({ plan, items, runs, versions }: { plan: Plan; items: Inbox
       <textarea rows={2} value={note} placeholder="What it is for (optional), e.g. the delete flow, phone width" onChange={(e) => setNote(e.target.value)} />
       <div className="chips">
         <RunWithPicker box={plan.machine} value={w} onChange={setW} fresh />{" "}
-        <button className="primary" disabled={going || kinds.length === 0} onClick={() => generate(kinds, note, formats, base)}>{going ? "Sent" : "Generate"}</button>
+        <button className="primary" disabled={going || !!waiting || kinds.length === 0} onClick={() => generate(kinds, note, formats, base)}>{going ? "Sent" : waiting ? "Waiting" : "Generate"}</button>
         <button className="chip" disabled={!order} onClick={() => order && setC(checkGenerate(plan, order, items))}>Check</button>
       </div>
       {c && (
@@ -189,7 +205,7 @@ function GenerateBox({ plan, items, runs, versions }: { plan: Plan; items: Inbox
           })}
           <div className="chips">
             {c.missing.length > 0 ? (
-              <button className="primary" disabled={going} onClick={() => generate(c.missing, c.order.note, c.order.formats, c.order.base)}>{going ? "Sent" : "Make the missing"}</button>
+              <button className="primary" disabled={going || !!waiting} onClick={() => generate(c.missing, c.order.note, c.order.formats, c.order.base)}>{going ? "Sent" : waiting ? "Waiting" : "Make the missing"}</button>
             ) : (
               <button className="chip" disabled={going} onClick={() => sendPlanCheck(plan, resumePrompt).catch(fail)}>{going ? "Sent" : "Resume the plan"}</button>
             )}
@@ -203,6 +219,7 @@ function GenerateBox({ plan, items, runs, versions }: { plan: Plan; items: Inbox
         </>
       )}
       {approved.length > 0 && <p className="muted small">{approved.length} approved file(s): see the plan's Generated section.</p>}
+      {waiting && <p className="muted small" aria-busy="true" data-generate-waiting>Loading the older versions. Generate runs by itself when they are here.</p>}
       {error && <p className="bad small">{error}</p>}
     </Section>
   );

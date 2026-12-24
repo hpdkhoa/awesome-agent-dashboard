@@ -200,7 +200,7 @@ function EverythingLine({ project }: { project: string }) {
         Everything here: {nf(total)} {total === 1 ? "record" : "records"}{main.length ? " · " + main.join(" · ") : ""}{otherN ? ` · ${nf(otherN)} other` : ""}
       </p>
       {all.length > 0 && (
-        <Section id="projects.kinds" title="Every kind" extra={`${all.length}`} open={false}>
+        <Section id={`projects.kinds.${project}`} title="Every kind" extra={`${all.length}`} open={false}>
           <ul className="pj-tree" data-project-kinds={all.length}>
             {all.map(([k, n]) => <li key={k}><span className="pj-id">{nf(n)}</span><span className="pj-title">{k}</span></li>)}
           </ul>
