@@ -214,12 +214,17 @@ class LocalStore:
         if (keyed or show or project) and self._look(db):
             if any(f[1] not in ("EQUAL", "==", "IN", "in") or (f[0], [f[2]] if f[1] in ("EQUAL", "==") else list(f[2])) not in keyed for f in project):
                 raise ValueError('"@project" takes an equal or an in filter with project ids')
-            sql = "SELECT substr(x.path, ?), x.show FROM look_show x WHERE x.coll = ?" if show else "SELECT x.id, x.data FROM docs x WHERE x.coll = ?"
-            args: list = [len(collection) + 2, collection] if show else [collection]
-            for f, vals in keyed:
+            # with a key filter the records are found by their path alone (the key rows name the collection): with
+            # "x.coll = ?" beside it SQLite walked the whole collection first (20 ms against 0.1 ms on the live file)
+            sql = "SELECT substr(x.path, ?), x.show FROM look_show x WHERE " if show else "SELECT x.id, x.data FROM docs x WHERE "
+            args: list = [len(collection) + 2] if show else []
+            if not keyed:
+                sql += "x.coll = ?"
+                args.append(collection)
+            for k, (f, vals) in enumerate(keyed):
                 if not vals:
                     return [], filters
-                sql += f" AND x.path IN (SELECT path FROM look WHERE coll = ? AND field = ? AND value IN ({','.join('?' * len(vals))}))"
+                sql += f"{' AND ' if k else ''}x.path IN (SELECT path FROM look WHERE coll = ? AND field = ? AND value IN ({','.join('?' * len(vals))}))"
                 args += [collection, f, *vals]
             return db.execute(sql, args).fetchall(), [f for f in filters if f[0] != lookup.PROJECT]
         if project or show:
