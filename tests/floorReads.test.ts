@@ -86,3 +86,32 @@ describe("records asked by id at the same moment", () => {
     expect(all.filter((d) => d.exists()).length).toBe(5);
   }, 15000);
 });
+
+// The plan page reads the display rows of every version first, with the whole record of the versions it shows at once
+// (the owner, 2026-12-24: "make it read the display rows first").
+describe("a plan's versions, display rows first", () => {
+  const big = (plan: string, n: number, parent?: number) => ({ ...version(plan, n, 2), parent, note: "note " + n, createdAt: "2026-12-0" + n, text: "t".repeat(3000),
+    parts: { goal: "goal " + n, rules: ["r"], steps: [{ id: "s0", title: "One", body: "b".repeat(500) }, { id: "s1", title: "Two", body: "b" }] } });
+  it("the versions shown at once, the newest and their parents come whole; the others as slim rows", async () => {
+    const { versionsFirst } = await import("../web/src/data");
+    for (let n = 1; n <= 6; n++) pc.put(`planVersions/p_v${n}`, big("p", n, n === 5 ? 2 : n - 1));
+    pc.put("planVersions/q_v1", big("q", 1));
+    pc.calls = [];
+    const rows = await versionsFirst("p", [5]);
+    expect(rows.map((r) => r.n)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(rows.filter((r) => !r.slim).map((r) => r.n)).toEqual([2, 5, 6]); // 5 asked, 2 its parent, 6 the newest (its parent 5)
+    const whole = rows.find((r) => r.n === 5)!, slimRow = rows.find((r) => r.n === 3)!;
+    expect([whole.text.length, whole.parts?.goal]).toEqual([3000, "goal 5"]);
+    expect([slimRow.slim, slimRow.text, slimRow.note, slimRow.parts?.goal, slimRow.parts?.rules]).toEqual([true, "", "note 3", "", []]);
+    expect(slimRow.parts?.steps).toEqual([{ id: "s0", title: "One" }, { id: "s1", title: "Two" }]);
+    expect(reads(pc)).toEqual(["find", "many"]); // one search of rows, one call for the whole ones
+  });
+  it("a bridge that does not know pick answers whole: every version is whole, nothing is slim", async () => {
+    const { versionsFirst } = await import("../web/src/data");
+    for (let n = 1; n <= 3; n++) pc.put(`planVersions/p_v${n}`, big("p", n, n - 1));
+    const answer = pc.answer.bind(pc);
+    pc.answer = ((b: any) => answer(b.op === "find" ? { ...b, pick: undefined } : b)) as never;
+    const rows = await versionsFirst("p", [3]);
+    expect(rows.map((r) => [r.n, r.slim, r.text.length])).toEqual([[1, undefined, 3000], [2, undefined, 3000], [3, undefined, 3000]]);
+  });
+});

@@ -1092,6 +1092,8 @@ export function PartsView({ plan, versions, items, runs, runsRead, itemsRead, on
   if (reading.length) return <PlanReading what={reading} stuck={source.stuck} />;
   if (!v?.parts) return <p className="muted">The plan's first version is still being written.</p>;
   const parent = withParts.find((x) => x.n === (v.parent ?? v.n - 1));
+  // a version whose whole record is not read yet (usePlanVersions reads display rows first) is never shown as empty
+  if (v.slim || (diff && parent?.slim)) return <PlanReading what={[`version v${v.slim ? v.n : parent!.n}`]} stuck={source.stuck} />;
   const before = diff ? parent?.parts : undefined;
   const asked = items.filter((i) => i.planId === plan.id);
   const msgs = runs.filter((r) => r.planId === plan.id || (r.action === "plan" && r.id === plan.source?.commandId));

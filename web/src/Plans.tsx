@@ -99,6 +99,8 @@ function GenerateBox({ plan, items, runs, versions }: { plan: Plan; items: Inbox
   const fail = (e: unknown) => setError(String((e as { code?: string })?.code ?? e));
   const [w, setW] = useState<RunWith>({});
   const generate = (ks: Kind[], n: string, fs: Format[], b: Base) => {
+    // the compare text is made from whole versions only: a slim one would give an empty difference
+    if (versions?.some((v) => v.slim)) return Promise.resolve(setError("The older versions are still loading. Press again in a moment."));
     const cb = compareBase(b, plan.current, versions);
     const text = generatePrompt(ks, n, generateFolder(plan), { formats: fs, current: plan.current, base: b, baseSays: cb.says, baseDiff: cb.diff });
     return sendGenerate(plan, ks, n, text, w, fs, b).then(() => (setC(null), sent())).catch(fail);
@@ -396,7 +398,7 @@ export function PlanView({ plan, items, session, runs = [], runsRead = true, ite
   plan: Plan; items: InboxItem[]; session?: Session; runs?: Run[]; runsRead?: boolean; itemsRead?: boolean; onOpenItem: (id: string) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
-  const versions = usePlanVersions(plan.id);
+  const versions = usePlanVersions(plan.id, [plan.current, plan.chosen]); // display rows first, the whole current version with them
   const source = useSource();
   // Settings tab, Phone: "Plan graph Off" draws no graph on a phone; plans open as the plan or the list there
   const [settings] = useSettings();
@@ -516,7 +518,7 @@ export function PlanView({ plan, items, session, runs = [], runsRead = true, ite
                 {versions && !(chosenLine(plan, versions).has(v.n) && v.n === (plan.chosen ?? plan.current)) && (
                   <div className="actions"><button data-choose={v.n} onClick={() => chooseVersion(plan.id, v.n)}>Choose this branch</button></div>
                 )}
-                <Md text={v.text} cwd={plan.cwd} />
+                {v.slim ? <p className="muted" aria-busy="true" data-version-reading={v.n}>Loading v{v.n}</p> : <Md text={v.text} cwd={plan.cwd} />}
               </Section>
             )}
             {qs.length > 0 && (

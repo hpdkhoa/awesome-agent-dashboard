@@ -258,6 +258,7 @@ export type StepReport = {
 export type Decision = { id: string; title: string; choice: string; text: string };
 export type PlanVersion = {
   id: string; planId: string; n: number; text: string; note: string; createdAt: string; parent?: number; madeBy?: Decision[];
+  slim?: true; // only its display row is read so far (usePlanVersions first): number, note, date, phase, step ids and titles
   parts?: Parts; change?: { kind: PlanKind | "board"; message: string };
   phase?: Phase; phaseMove?: { from: Phase; to: Phase; order: string }; // phases.ts
   harness?: HarnessItem[]; // harness.ts: the list as it is in this version
@@ -552,9 +553,45 @@ function useScoped<T>(name: string, field: string, value: string | undefined): T
 }
 
 // One plan's versions, read only while its page is open. Sorted here, so the query needs no composite index.
-export function usePlanVersions(planId: string | undefined): PlanVersion[] | null {
+// first (the plan page; the owner, 2026-12-24: "make it read the display rows first"): the version numbers the page shows
+// at once. Then the display rows of every version (the bridge's look_show: number, parent, note, date, phase, step ids
+// and titles; measured 6 ms and 130 KB for 63 versions against 12 MB whole) and the whole record of the first ones,
+// of the newest and of their parents are read at once, and the page opens on them; every other version is marked slim
+// until the whole read below arrives and replaces them all. A view that shows the body of a slim version shows
+// "Loading" for it, never an empty version. A bridge that does not know pick answers whole: the same page, no gain.
+const VERSION_ROW = ["id", "planId", "n", "parent", "note", "createdAt", "phase", "parts.steps.id", "parts.steps.title"];
+export async function versionsFirst(planId: string, first: number[]): Promise<PlanVersion[]> {
+  const got = await getDocs(picked(query(collection(db, "planVersions"), where("planId", "==", planId)), VERSION_ROW));
+  const rows = got.docs.map((d) => d.data() as PlanVersion);
+  if (rows.some((r) => typeof r.text === "string")) return rows.map(withFullParts).sort((a, b) => a.n - b.n); // whole already
+  const newest = rows.filter((r) => r.parts).sort((a, b) => b.n - a.n)[0]?.n;
+  const want = new Set<number>();
+  for (const n of [...first, newest]) {
+    const r = rows.find((x) => x.n === n);
+    if (!r) continue;
+    want.add(r.n);
+    const parent = r.parent ?? r.n - 1;
+    if (rows.some((x) => x.n === parent)) want.add(parent);
+  }
+  const whole = new Map<number, PlanVersion>();
+  await Promise.all([...want].map(async (n) => {
+    const s = await getDoc(doc(db, "planVersions", `${planId}_v${n}`));
+    if (s.exists()) whole.set(n, s.data() as PlanVersion);
+  }));
+  if ([...want].some((n) => !whole.has(n))) throw new Error("a version the page needs was not read"); // wait for the whole read
+  return rows.map((r) => withFullParts(whole.get(r.n) ?? { ...r, text: "", slim: true as const })).sort((a, b) => a.n - b.n);
+}
+export function usePlanVersions(planId: string | undefined, first?: (number | undefined)[]): PlanVersion[] | null {
   const [rows, setRows] = useState<PlanVersion[] | null>(null);
+  const [early, setEarly] = useState<{ plan: string; rows: PlanVersion[] } | null>(null);
   const active = useActive();
+  const firstKey = first ? first.filter((n) => n !== undefined).join(",") : null;
+  useEffect(() => {
+    if (!planId || !active || firstKey === null) return;
+    let gone = false;
+    versionsFirst(planId, firstKey.split(",").filter(Boolean).map(Number)).then((r) => { if (!gone) setEarly({ plan: planId, rows: r }); }, () => undefined);
+    return () => { gone = true; };
+  }, [planId, active, firstKey]);
   useEffect(() => {
     if (!planId) return setRows(null);
     if (!active) return;
@@ -562,7 +599,7 @@ export function usePlanVersions(planId: string | undefined): PlanVersion[] | nul
       (setRows(s.docs.map((d) => withFullParts(d.data() as PlanVersion)).sort((a, b) => a.n - b.n))),
     );
   }, [planId, active]);
-  return rows;
+  return rows ?? (early && early.plan === planId ? early.rows : null);
 }
 // The steps of a plan's current version only (the building view: one row per floor, its step titles), not every version.
 // Read by the version's own id (planVersions/<plan>_v<n>, the id the bridge writes): the bridge finds one record by its

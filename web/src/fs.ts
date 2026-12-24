@@ -24,7 +24,7 @@ export type QueryConstraint =
   | { t: "startAfter"; snap: QueryDocumentSnapshot };
 type CollRef = { kind: "coll"; name: string };
 type DocRef = { kind: "doc"; coll: string; id: string; path: string; pick?: string[] };
-type Query = { kind: "query"; name: string; cons: QueryConstraint[] };
+type Query = { kind: "query"; name: string; cons: QueryConstraint[]; pick?: string[] };
 type Data = Record<string, unknown>;
 
 export type QueryDocumentSnapshot = { id: string; data: () => Data; exists: () => true; ref: DocRef };
@@ -42,7 +42,10 @@ export function doc(_db: unknown, a: string, b?: string): DocRef {
 // A record read with only the named fields (the bridge's "pick": a slim answer). A name that crosses a list takes the
 // field from every item: "parts.steps.title". The owner, 2026-12-24: "Fix all" on "The answer still carries whole plan
 // versions (142 KB sent, about 10 KB needed)". A bridge that does not know pick answers the whole record, which reads the same.
-export const picked = (ref: DocRef, fields: string[]): DocRef => ({ ...ref, pick: fields });
+// On a search every found record comes with only the named fields (a one-shot read, getDocs).
+export function picked(ref: DocRef, fields: string[]): DocRef;
+export function picked(ref: Query, fields: string[]): Query;
+export function picked(ref: DocRef | Query, fields: string[]): DocRef | Query { return { ...ref, pick: fields }; }
 export const where = (field: string, op: string, value: unknown): QueryConstraint => ({ t: "where", f: [field, op, value] });
 export const orderBy = (field: string, dir: "asc" | "desc" = "asc"): QueryConstraint => ({ t: "orderBy", field, desc: dir === "desc" });
 export const limit = (n: number): QueryConstraint => ({ t: "limit", n });
@@ -207,6 +210,7 @@ function findBody(q: Query) {
     op: "find", coll: q.name, filters: q.cons.filter((c) => c.t === "where").map((c) => (c as { f: Filter }).f),
     order: order?.field ?? "", desc: order?.desc ?? false, limit: n,
     ...(after && order ? { after: [fieldOf(after.snap.data(), order.field), after.snap.id] } : {}),
+    ...(q.pick ? { pick: q.pick } : {}),
   };
 }
 

@@ -76,7 +76,7 @@ export class FakeBox {
         rows.sort((x, y) => String(at(x.data, b.order)).localeCompare(String(at(y.data, b.order))) * (b.desc ? -1 : 1));
       }
       if (b.after) rows = rows.filter((r) => (b.desc ? String(at(r.data, b.order)) < String(b.after[0]) : String(at(r.data, b.order)) > String(b.after[0])));
-      return { docs: b.limit ? rows.slice(0, b.limit) : rows };
+      return { docs: (b.limit ? rows.slice(0, b.limit) : rows).map((r) => ({ id: r.id, data: slim(r.data, b.pick) })) };
     }
     return this.one(b);
   }
