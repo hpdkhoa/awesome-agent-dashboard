@@ -412,6 +412,10 @@ function Town({ towers, onPick, menu, level: lv = { kind: "town", id: "" }, link
   const doorOf = (id: string) => { const d = scene.current?.door(id), cv = box.current?.querySelector("canvas"); if (!d || !cv) return undefined; const r = cv.getBoundingClientRect(), kx = r.width / VIEW_W, ky = r.height / VIEW_H; return new DOMRect(r.left + d.x * kx, r.top + d.y * ky, d.w * kx, d.h * ky); };
   const pick = (id: string) => { if (!dragged.current) onPick(id, doorOf(id)); };
   const tags = useRef<Record<string, HTMLElement | null>>({});
+  // on a phone a house tag is a state dot (town3d.ts marks it data-dot); a tap on the dot shows the name, a tap on the
+  // name walks in, a tap on the open ground closes it (the owner, 2026-12-25: "C. Dots on the phone, names on tap")
+  const [openTag, setOpenTag] = useState("");
+  useEffect(() => { if (!atTown) setOpenTag(""); }, [atTown]);
   // sessions with no plan: a tag per walker (live), one on the hall; a tap opens the session's card or the hall's list
   const freeTags = useRef<Record<string, HTMLElement | null>>({}), hallTag = useRef<HTMLButtonElement | null>(null);
   const [freeCard, setFreeCard] = useState<{ kind: "walker"; id: string } | { kind: "hall" } | null>(null);
@@ -495,13 +499,15 @@ function Town({ towers, onPick, menu, level: lv = { kind: "town", id: "" }, link
         </div>
       )}
       {/* the turn chips, Whole town, time and weather left the scene (the owner, 2026-12-20: "remove the turn button and the whole town button, move weather and time button to top left hamburger button"); Q / E turn, T time, W weather */}
-      <EngineView run={run} fill label="Town: one house per project" onTap={(x, y) => { if (dragged.current) return; const id = scene.current?.hit(x, y); if (id === "__hall") setFreeCard({ kind: "hall" }); else if (id) pick(id); }}>
+      <EngineView run={run} fill label="Town: one house per project" onTap={(x, y) => { if (dragged.current) return; const id = scene.current?.hit(x, y); if (id === "__hall") setFreeCard({ kind: "hall" }); else if (id) pick(id); else setOpenTag(""); }}>
       {towers.map((t) => {
         const waits = t.floors.reduce((a, f) => a + f.waits, 0), at = t.floors.reduce((a, f) => a + f.working, 0);
         return (
-          <button key={t.id} ref={(e) => { tags.current[t.id] = e; }} className="ow-label ow-tower-tag" data-tower={t.id} onClick={(e) => { e.stopPropagation(); pick(t.id); }}>
+          <button key={t.id} ref={(e) => { tags.current[t.id] = e; }} className="ow-label ow-tower-tag" data-tower={t.id} data-state={waits > 0 ? "wait" : at > 0 ? "work" : "idle"} data-open={openTag === t.id ? "1" : undefined}
+            aria-label={t.name + (waits > 0 ? ", needs you" : at > 0 ? ", at work" : "")}
+            onClick={(e) => { e.stopPropagation(); if (e.currentTarget.dataset.dot === "1" && openTag !== t.id) { if (!dragged.current) setOpenTag(t.id); } else pick(t.id); }}>
             {/* a ! when the house needs the owner (a question or a result to review), no floor count (the owner, 2026-12-20: "The town view will need to have the ! mark when need review or need user attention, no need the floor count in the tags") */}
-            {waits > 0 && <b className="ow-alert" title="Needs you: a question or a result to review">!</b>}<i style={{ background: t.colour }} />{t.name}
+            {waits > 0 && <b className="ow-alert" title="Needs you: a question or a result to review">!</b>}<i style={{ background: t.colour }} /><span>{t.name}</span>
             {at > 0 && <u className="n">{at} at work</u>}{waits > 0 && <u className="w">{waits} wait{waits === 1 ? "s" : ""}</u>}
           </button>
         );

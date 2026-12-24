@@ -194,7 +194,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   let SK = "W"; try { SK = sessionStorage.getItem("aad.office.ship") || "W"; } catch { /* no storage */ }   // W: the short ship, no tower bridge (the owner, 2026-12-24: "B. Short ship, 55.5")
   const SHIP = { x: 0, y: 12, z: 18.5, yaw: 0, cx: 0, cy: 0, hold: null as number | null, r: 11 };
   try { const [sm, sb] = await Promise.all([fetch(base + "ship-" + SK + ".json").then((r) => (r.ok ? r.json() : null)), fetch(base + "ship-" + SK + ".bin").then((r) => (r.ok ? r.arrayBuffer() : null))]);
-    if (sm && sb) { for (const m of sm.meshes) id[m.name] = eng.add_mesh(new Uint8Array(sb, m.v0, m.nv * 24), new Uint32Array(sb, sm.vbytes + m.i0, m.ni)); ship = sm; } } catch { /* no ship in this build */ }
+    if (sm && sb) { for (const m of sm.meshes) { if (m.name === "ship") mesh.ship = m as M3; id[m.name] = eng.add_mesh(new Uint8Array(sb, m.v0, m.nv * 24), new Uint32Array(sb, sm.vbytes + m.i0, m.ni)); } ship = sm; } } catch { /* no ship in this build */ }
   // PREVIEW (the owner, 2026-12-24: "A. Bigger city", "Draw more thing to the map, current one is too empty, and the island
   // need the shape, not this square block"): the island's props (public/town3d/island.bin, cc/dashboard/mothership/island_kit.py)
   if (ship && TOWNN > 0) try { const [im, ib] = await Promise.all([fetch(base + "island.json").then((r) => (r.ok ? r.json() : null)), fetch(base + "island.bin").then((r) => (r.ok ? r.arrayBuffer() : null))]);
@@ -525,6 +525,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       const o = iN * INST; IB[o] = m; for (let j = 0; j < 16; j++) IB[o + 1 + j] = M[j]; IB[o + 17] = tr; IB[o + 18] = tg; IB[o + 19] = tb; IB[o + 20] = low;
       IB[o + 21] = glow; IB[o + 22] = ph; IB[o + 23] = cutAt; iN++; };
   const tagSize = new WeakMap<HTMLElement, number[]>(); let fno = 0;
+  let shipM: number[] | null = null;
   let raf = 0, alive = true;
   const frame = (now: number) => {
     if (!alive) return;
@@ -595,7 +596,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       // the ship's own matrix: turned to its heading, banked into its turn; every moving part rides on it
       const z = SHIP.z + Math.sin(t * 0.35) * 0.3, cy2 = Math.cos(SHIP.yaw), sy2 = Math.sin(SHIP.yaw), roll = SHIP.hold === null ? -0.11 : -0.11, cr = Math.cos(roll), sr = Math.sin(roll);
       const K = SHIPK, SM = [cy2 * K, sy2 * K, 0, 0, -sy2 * cr * K, cy2 * cr * K, sr * K, 0, sy2 * sr * K, -cy2 * sr * K, cr * K, 0, SHIP.x, SHIP.y, z, 1];
-      put(id.ship, SM);
+      put(id.ship, SM); shipM = SM;
       // the void shield: 5 s on, 5 s off. On: the light runs from the bow to the stern in 0.9 s, then holds, with a slow
       // flicker and a ripple that runs down the hull every 1.7 s. Off: it folds back from the stern to the bow in 0.6 s.
       if (shieldIds.length) { const ph = SHIELD.hold ?? (t % (S_ON + S_OFF)), SMs = mulM(SM, trs(-0.6, 0, SHZ)); SHIELD.on = ph < S_ON ? 1 : 0;
@@ -653,17 +654,27 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     fno++; const cw = cv.clientWidth || 1, chh = cv.clientHeight || 1, placed: number[][] = [];
     const order = H.map((h) => { const m = mesh["house:" + h.style]; const top = proj([h.x, h.y, (m?.hi[2] ?? 2) * HK + 0.5]), foot = proj([h.x, h.y, (m?.hi[2] ?? 2) * HK]);
       const busy = h.t.floors.reduce((a, f) => a + f.waits * 10 + f.working, 0), d = Math.hypot(h.x - e[0], h.y - e[1]); return { h, top, foot, key: -busy * 100 + d }; }).sort((a, b) => a.key - b.key);
+    // on a phone (the canvas stands upright) the town is far and its houses share a small patch, so the name tags piled up
+    // over the ship and under the corner; there each house shows a state dot and its name comes on a tap (the owner,
+    // 2026-12-25: "C. Dots on the phone, names on tap"). The dots are placed first; the one opened name goes last, above them.
+    const dots = cw < chh;
+    if (dots) order.sort((a, b) => +(tags[a.h.t.id]?.dataset.open === "1") - +(tags[b.h.t.id]?.dataset.open === "1"));
     for (const o of order) {
       const el = tags[o.h.t.id]; if (!el) continue; const p = o.top;
+      if (dots !== (el.dataset.dot === "1")) { if (dots) el.dataset.dot = "1"; else { delete el.dataset.dot; el.style.removeProperty("--lx"); } tagSize.delete(el); }
       if (focus.kind !== "town") { el.style.visibility = "hidden"; continue; }
       if (!p || p[0] < -50 || p[0] > VW + 50 || p[1] < -50 || p[1] > VH + 50) { el.style.visibility = "hidden"; continue; }
-      // tag sizes are read from the page twice a second, not every frame (each read forces a layout)
-      let sz = tagSize.get(el); if (!sz || fno - sz[2] > 30) { sz = [el.offsetWidth, el.offsetHeight, fno]; tagSize.set(el, sz); }
+      // tag sizes are read from the page twice a second, not every frame (each read forces a layout); at once when a dot opens
+      const open = dots && el.dataset.open === "1" ? 1 : 0;
+      let sz = tagSize.get(el); if (!sz || fno - sz[2] > 30 || sz[3] !== open) { sz = [el.offsetWidth, el.offsetHeight, fno, open]; tagSize.set(el, sz); }
       const w = sz[0] / cw * VW, hh = sz[1] / chh * VH; let y = p[1];
-      for (let k = 0; k < 12 + H.length; k++) { const r = [p[0] - w / 2 - 3, y - hh - 2, p[0] + w / 2 + 3, y + 2]; const hit = placed.find((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]); if (!hit) break; y = hit[1] - 2; }
-      placed.push([p[0] - w / 2 - 3, y - hh - 2, p[0] + w / 2 + 3, y + 2]);
-      el.style.visibility = ""; el.style.left = (p[0] / 12.8) + "%"; el.style.top = (y / 7.2) + "%";
+      // an opened name stays whole inside the screen's sides; its leader still ends on its house
+      const x = open ? Math.max(w / 2 + 8, Math.min(VW - w / 2 - 8, p[0])) : p[0], mx = dots && !open ? 0 : 3, my = dots && !open ? 0 : 2;
+      for (let k = 0; k < 12 + H.length; k++) { const r = [x - w / 2 - mx, y - hh - my, x + w / 2 + mx, y + my]; const hit = placed.find((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]); if (!hit) break; y = hit[1] - 2; }
+      placed.push([x - w / 2 - mx, y - hh - my, x + w / 2 + mx, y + my]);
+      el.style.visibility = ""; el.style.left = (x / 12.8) + "%"; el.style.top = (y / 7.2) + "%";
       const lift = p[1] - y; el.style.setProperty("--lead", lift > 1 ? (lift / VH * chh) + "px" : "0px");
+      if (dots) el.style.setProperty("--lx", ((p[0] - x) / VW * cw) + "px");
     }
     // the walkers' tags and the hall's, in the town only; placed after the houses', never on one of them
     const ftags: { el: HTMLElement | null; p: number[] | null }[] = walkAt.map((w) => ({ el: freeTags[w.id], p: proj([w.x, w.y, w.z]) }));
@@ -674,10 +685,12 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       if (focus.kind !== "town" || !p || p[0] < -50 || p[0] > VW + 50 || p[1] < -50 || p[1] > VH + 50) { el.style.visibility = "hidden"; continue; }
       let sz = tagSize.get(el); if (!sz || fno - sz[2] > 30) { sz = [el.offsetWidth, el.offsetHeight, fno]; tagSize.set(el, sz); }
       const w = sz[0] / cw * VW, hh = sz[1] / chh * VH; let y = p[1];
-      for (let k = 0; k < 12 + H.length; k++) { const r = [p[0] - w / 2 - 3, y - hh - 2, p[0] + w / 2 + 3, y + 2]; const hit = placed.find((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]); if (!hit) break; y = hit[1] - 2; }
-      placed.push([p[0] - w / 2 - 3, y - hh - 2, p[0] + w / 2 + 3, y + 2]);
-      el.style.visibility = ""; el.style.left = (p[0] / 12.8) + "%"; el.style.top = (y / 7.2) + "%";
+      const x = dots ? Math.max(w / 2 + 8, Math.min(VW - w / 2 - 8, p[0])) : p[0];
+      for (let k = 0; k < 12 + H.length; k++) { const r = [x - w / 2 - 3, y - hh - 2, x + w / 2 + 3, y + 2]; const hit = placed.find((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]); if (!hit) break; y = hit[1] - 2; }
+      placed.push([x - w / 2 - 3, y - hh - 2, x + w / 2 + 3, y + 2]);
+      el.style.visibility = ""; el.style.left = (x / 12.8) + "%"; el.style.top = (y / 7.2) + "%";
       const lift = p[1] - y; el.style.setProperty("--lead", lift > 1 ? (lift / VH * chh) + "px" : "0px");
+      if (dots) el.style.setProperty("--lx", ((p[0] - x) / VW * cw) + "px"); else if (el.style.getPropertyValue("--lx")) el.style.removeProperty("--lx");
     }
     // the robots' role tags on the floor, above each head
     // workers walk free now (2026-12-19), so two can stand close: a tag that meets another is lifted above it, with a
@@ -904,6 +917,10 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     /** PREVIEW: the camera on the mothership (turn, tilt, distance), free of the town's limits; hold the ship at a point of its circle (null = fly) */
     shipView: (yaw: number, pitch: number, dist: number, off = 0) => { Object.assign(view, { tx: SHIP.x + Math.cos(SHIP.yaw) * off, ty: SHIP.y + Math.sin(SHIP.yaw) * off, tz: SHIP.z, yaw, pitch, dist }); view.to = yaw; syncGoal(); },
     shipHold: (a: number | null) => { SHIP.hold = a; }, shieldHold: (p: number | null) => { SHIELD.hold = p; }, shieldNow: () => ({ on: SHIELD.on, bands: shieldIds.length, look: SLOOK, fx: !!fxAdd }), shipNow: () => ({ ...SHIP }), hasShip: () => !!ship,
+    /** the ship's box on screen in view units (the Office checks: no label lies on the ship) */
+    shipBox: () => { const m = mesh.ship; if (!ship || !shipM || !m) return null; const xs: number[] = [], ys: number[] = [];
+      for (let k = 0; k < 8; k++) { const q = xf(shipM, [k & 1 ? m.hi[0] : m.lo[0], k & 2 ? m.hi[1] : m.lo[1], k & 4 ? m.hi[2] : m.lo[2], 1]), p = proj([q[0], q[1], q[2]]); if (!p) return null; xs.push(p[0]); ys.push(p[1]); }
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; },
     stop: () => { alive = false; cancelAnimationFrame(raf); },
   };
 }
