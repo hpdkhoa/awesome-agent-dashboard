@@ -3,7 +3,8 @@
 // it"; the pick "A. Stays "no project", you move it by hand", note "with the option C where no project is default";
 // on the preview: "A. Build all 3 screens"). The session list shows each session's project as a chip; a session with
 // none carries "no project" and a move list. The Projects page lists every session of a project, 10 a page, the ones
-// at work first. The bridge keeps the link (projects.py: sessionPicks, sessionLinks); the page only reads and asks.
+// at work first, with Move on every session no plan decides for, also one started with a project picked (the owner,
+// 2026-12-25: "Why I cannot move this run to another project", "fix and push it"). The bridge keeps the link (projects.py: sessionPicks, sessionLinks); the page only reads and asks.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Popup } from "./Popup";
 import { isPlainTab } from "./keyNav";
@@ -48,8 +49,10 @@ function menuKeys(e: KeyboardEvent<HTMLElement>) {
 
 // The move list: every project but the one the session is in, then "No project" for a session that has one.
 // label: what the button says; chip: drawn as the "no project" chip of a session row. extra: one more row at the end.
-export function MoveSession({ projects, current, onMove, label, chip = false, extra }: { projects: readonly Project[]; current: string; onMove: (project: string) => void;
-  label: string; chip?: boolean; extra?: { label: string; onClick: () => void } }) {
+// toNone: the row "No project" is offered (only a move made by hand can be taken back: a session started with a
+// project picked keeps that project on the bridge when its hand move is dropped).
+export function MoveSession({ projects, current, onMove, label, chip = false, toNone = true, extra }: { projects: readonly Project[]; current: string; onMove: (project: string) => void;
+  label: string; chip?: boolean; toNone?: boolean; extra?: { label: string; onClick: () => void } }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null), btn = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLElement | null>(null);
@@ -97,7 +100,7 @@ export function MoveSession({ projects, current, onMove, label, chip = false, ex
           onKeyDown={menuKeys}>
           <span className="muted small sp-head">Move this session to</span>
           {projects.filter((p) => p.id !== current).map((p) => <button key={p.id} role="menuitem" data-to={p.id} onClick={pick(() => onMove(p.id))}>{p.name}</button>)}
-          {current !== "" && <button role="menuitem" data-to="" onClick={pick(() => onMove(""))}>No project</button>}
+          {current !== "" && toNone && <button role="menuitem" data-to="" onClick={pick(() => onMove(""))}>No project</button>}
           {extra && <button role="menuitem" className="sp-extra" onClick={pick(extra.onClick)}>{extra.label}</button>}
         </Popup>
       )}
@@ -150,7 +153,7 @@ export function ProjectSessions({ project, total, projects, onOpenSession, onMov
               ? <button className="link pj-title" title="Open this session on the Sessions tab" onClick={() => onOpenSession(s.id)}>{s.title || "(no title yet)"}</button>
               : <span className="pj-title">{s.title || "(no title yet)"}</span>}
             <span className="muted">· {s.runs} {s.runs === 1 ? "run" : "runs"}{s.runs ? ` · ${usd2(s.costUsd)}` : ""}</span>
-            {s.movable && (project === "" || s.byHand) && <MoveSession projects={projects} current={project} label="Move" onMove={(to) => onMove(s.id, to, s.title)} />}
+            {s.movable && <MoveSession projects={projects} current={project} toNone={s.byHand} label="Move" onMove={(to) => onMove(s.id, to, s.title)} />}
           </li>
         ))}
       </ul>
