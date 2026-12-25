@@ -88,9 +88,11 @@ const dedupe = <T extends { id: string }>(rows: T[]) => rows.filter((r, i) => ro
 // showed on screen, load 10 more". In the item popup the row loads the next 10 by itself when it comes on screen (a
 // scroll, Ctrl + Down or the Down mark reaching the last row). It is a real button too (Tab then Enter, or a press).
 // The owner (2026-12-24): "do as infinite scroll effect which hold the view and only load more below": outside the popup
-// (the phone lists, the Runs tab) the row loads by itself too when a scroll brings it on screen (endLoad.ts).
-function MoreRow<T>({ pager, what }: { pager: Pager<T>; what: string }) {
-  const at = useEndLoad<HTMLLIElement>(pager.more, !pager.done, pager.pages, (el) => !!el.closest(".items-pop"));
+// (the phone lists) the row loads by itself too when a scroll brings it on screen (endLoad.ts).
+// The owner (2026-12-25): "In run view, the event auto load more must be disable, just keep the button and user can clip
+// the button to manual load": auto off (the Runs tab) leaves the button only, a press or Enter loads the next 10.
+function MoreRow<T>({ pager, what, auto = true }: { pager: Pager<T>; what: string; auto?: boolean }) {
+  const at = useEndLoad<HTMLLIElement>(pager.more, auto && !pager.done, pager.pages, (el) => !!el.closest(".items-pop"));
   if (pager.done) return <li className="muted small">{pager.pages ? `no older ${what}` : ""}</li>;
   return (
     <li ref={at} className="more-row">
@@ -675,7 +677,7 @@ export function Dashboard() {
             <JobList jobs={inView(view, jobs ?? []).filter((j) => !runBox || j.machine === runBox || j.targetBox === runBox)} />
             <BigJobList jobs={bigJobs && bigJobs.filter((j) => !runBox || j.machine === runBox)} />
             {moreRuns.rows.length > 0 && <RunList runs={inView(view, moreRuns.rows).filter((r) => onBox(r) && !(liveRuns ?? []).some((x) => x.id === r.id))} title={runBox ? `Older runs on ${runBox}` : "Older runs"} />}
-            <ul className="list"><MoreRow pager={moreRuns} what="runs" /></ul>
+            <ul className="list"><MoreRow pager={moreRuns} what="runs" auto={false} /></ul>
             <SearchBox machines={machines ?? []} runs={runs ?? []} />
             <ModeSwitch />
             <PlaySessions />
