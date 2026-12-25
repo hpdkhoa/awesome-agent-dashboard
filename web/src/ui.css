@@ -678,7 +678,7 @@ aside.side.items-pop { border-right: 1px solid var(--line); }
 .personal-tag { display: inline-block; margin-right: 0.375rem; padding: 0 0.4375rem; border: 1px solid var(--live); border-radius: 999px; color: var(--live); font-size: 0.8125rem; font-weight: normal; }
 
 /* s8 (the owner, 2026-12-14: "when hold tab I want all section folded"): the number badges a held Tab shows, and the hint */
-.sec-head[data-key]::before, header.top[data-key]::before {
+.sec-head[data-key]::before, .wait-head button[data-key]::before, header.top[data-key]::before {
   content: attr(data-key); display: inline-flex; align-items: center; justify-content: center; flex: none;
   min-width: 1.5em; height: 1.5em; margin-right: 0.5rem; border-radius: 999px;
   background: #ffd400; color: #111; font-weight: 700; vertical-align: middle;

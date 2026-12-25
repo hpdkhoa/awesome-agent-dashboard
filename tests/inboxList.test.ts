@@ -59,6 +59,10 @@ describe("waiting cards", () => {
     expect(one.match(/aria-expanded="true"/g)?.length).toBe(1);
     expect(one.indexOf("BODY")).toBeGreaterThan(one.indexOf("t 2"));
   });
+  it("marks each card for Hold Tab, and one item alone not: its own sections get the numbers", () => {
+    expect(html([item("1", "open"), item("2", "open")], 0).match(/class="wait-card"/g)?.length).toBe(2);
+    expect(html([item("1", "open")], 0)).not.toContain("wait-card\"");
+  });
   it("shows one item alone, or one batch, open with no head to fold", () => {
     expect(html([item("1", "open"), item("2", "delivered")], 0)).toMatch(/^(?!.*aria-expanded).*BODY/);
     expect(html([item("1", "open", { batchId: "b", batchIndex: 0 }), item("2", "open", { batchId: "b", batchIndex: 1 })], 1)).toMatch(/^(?!.*aria-expanded).*BODY/);
