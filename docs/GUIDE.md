@@ -278,6 +278,7 @@ What you type or press inside a code:
 
 - A section with sections inside shows them in the next popup. `Enter` goes into the section itself. `Backspace` goes
   back one popup.
+- In the Inbox, each waiting item is a card with its own number when two or more wait. The number opens that card.
 - A list of plan steps opens on the page of the first step that is not done. Type `s` and the step number (`s58`) to
   find a step, then `Enter`.
 
