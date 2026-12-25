@@ -32,11 +32,16 @@ def turn(text, origin=None):
          "total_cost_usd": 0.01}
     if origin: r["origin"] = origin
     out(r)
+    if os.environ.get("LIFE"):  # the real claude writes this after a turn's result (run d7382cec, 2026-12-25)
+        out({"type": "command_lifecycle", "command_uuid": "u", "state": "completed", "session_id": sid})
 def job():
     time.sleep(float(os.environ.get("BG", "1.5")))
-    out({"type": "system", "subtype": "task_notification", "summary": "job done"})
+    if not os.environ.get("LIFE"):
+        out({"type": "system", "subtype": "task_notification", "summary": "job done"})
     with lock: jobs[0] -= 1
     out({"type": "system", "subtype": "background_tasks_changed", "tasks": [{}] * jobs[0]})
+    if os.environ.get("LIFE"):  # an own turn that begins with lifecycle lines and init, no notice (run 8e61450a)
+        out({"type": "command_lifecycle", "command_uuid": "v", "state": "started", "session_id": sid})
     turn("notice", "task")
 threads = []
 if "--fork-session" in sys.argv and os.environ.get("REPLAY"):
@@ -118,6 +123,32 @@ def test_a_message_goes_into_the_live_process_while_its_background_job_runs(tmp_
           and sid not in runs.live)
     auto = next(c for c in [d for p, d in store.docs.items() if p.startswith("commands/")] if c.get("auto") == "background")
     assert auto["sessionId"] == sid and texts.run(auto["id"])["text"].startswith("did: notice")
+
+
+def test_a_lifecycle_line_after_a_result_opens_no_row_and_the_next_message_goes_in(tmp_path, monkeypatch):
+    """Run d7382cec (2026-12-25): a late command_lifecycle line opened a row no result ended; the owner's answer waited
+    behind it 61 minutes (the owner: "Check why the run is stuck?", "fix both")."""
+    monkeypatch.setenv("LIFE", "1")
+    store, runs, work = setup(tmp_path, monkeypatch, bg="3")
+    cmd(store, "c1", action="start", folder=str(work), prompt="bg start")
+    runs.step()
+    sid = store.get("commands/c1")["sessionId"]
+    until(runs, lambda: store.get("commands/c1")["status"] == "done")
+    rows = lambda: [d for p, d in store.docs.items() if p.startswith("commands/")]
+    for _ in range(5):  # the lifecycle line had time to pass: no row of its own
+        runs.step()
+        time.sleep(0.1)
+    assert not [c for c in rows() if c.get("auto")] and runs.live[sid].idle()
+    cmd(store, "m2", action="message", sessionId=sid, cwd=str(work), prompt="two")
+    until(runs, lambda: store.get("commands/m2")["status"] == "done", 2.5)  # goes in, before the 3 s job ends
+    assert store.get("commands/m2")["liveIn"] == "c1"
+    # the job's own turn (lifecycle, init, reply, result) gets one row, which ends; then the process ends
+    until(runs, lambda: any(c.get("auto") == "background" and c["status"] == "done" for c in rows()) and sid not in runs.live)
+    autos = [c for c in rows() if c.get("auto")]
+    assert len(autos) == 1 and Texts(None, tmp_path / "out").run(autos[0]["id"])["text"].startswith("did: notice")
+    first = json.loads((tmp_path / "out" / f"{autos[0]['id']}.out").read_text().splitlines()[0])
+    assert first["subtype"] == "init"
+    assert not [c for c in rows() if c["status"] in ("running", "new", "waiting")]
 
 
 def test_a_turn_with_no_background_job_closes_input_and_the_process_ends(tmp_path, monkeypatch):

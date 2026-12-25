@@ -16,7 +16,8 @@ One process, many run rows:
 - a "result" line ends that row's turn: the row finishes (done or failed) while the process stays (live idle);
 - a waiting message for the session with the same model, effort, mode and kind is written into the live process: a
   new row, no second process, so the conversation never splits;
-- a turn the process starts by itself (a background job's notice) gets its own row (auto "background");
+- a turn the process starts by itself (a background job's notice) gets its own row (auto "background"); the row opens
+  on the job notice, the turn's init line or a line of the turn itself, never on a command_lifecycle line;
 - stdin closes once the process is idle with no background job for IDLE_CLOSE seconds, so the process ends.
 A bridge restart loses stdin: the adopted process can't take messages; they wait for it as before.
 """
@@ -187,8 +188,11 @@ class Live:
                 # parent's pending job notice first, run 15d8f509 2026-12-03): that turn is the process's own, the
                 # row's message waits behind it and takes the next turn
                 self.held, self.cur = self.cur, None
-            if self.cur is None and kind != "system" or self.cur is None and sub == "task_notification":
-                # a turn the process starts by itself: its own row
+            if self.cur is None and (sub in ("task_notification", "init") if kind == "system" else kind != "command_lifecycle"):
+                # a turn the process starts by itself: its own row. A command_lifecycle line is no turn start: one
+                # that comes late, after the turn's result, opened a row no result ever ended, and the session's next
+                # message waited behind it for ever (run d7382cec, 2026-12-25: the owner, "Check why the run is
+                # stuck?", "fix both"). The turn's own init line opens the row instead.
                 self.cur = uuid.uuid4().hex[:20]
                 self.begun = False
                 self.autos.append((self.cur, str(d.get("summary") or "a background job ended")[:300]))
