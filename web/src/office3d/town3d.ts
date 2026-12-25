@@ -165,6 +165,29 @@ function slabMesh(round: boolean, rgb: number[], rough: number) {
   return { v: new Uint8Array(v), i: new Uint32Array(idx) };
 }
 
+/** UI/UX Hall watchtower: a mesh from points [x, y, z, nx, ny, nz, r, g, b, emit] in the engine's vertex layout, both sides */
+function uxRaw(vs: number[][], idx: number[], rough: number) {
+  const v = new ArrayBuffer(vs.length * 24), dv = new DataView(v);
+  vs.forEach((q, k) => { const o = k * 24; for (let j = 0; j < 3; j++) dv.setFloat32(o + j * 4, q[j], true);
+    [q[3], q[4], q[5], 0].forEach((c, j) => dv.setInt8(o + 12 + j, Math.round(c * 127)));
+    [q[6], q[7], q[8]].forEach((c, j) => dv.setUint8(o + 16 + j, Math.round(c * 255))); dv.setUint8(o + 19, Math.round(Math.min(8, q[9]) / 8 * 255));
+    [Math.round(rough * 255), 0, 0, 0].forEach((c, j) => dv.setUint8(o + 20 + j, c)); });
+  const n = idx.length; for (let k = 0; k < n; k += 3) idx.push(idx[k], idx[k + 2], idx[k + 1]);
+  return { v: new Uint8Array(v), i: new Uint32Array(idx) };
+}
+/** UI/UX Hall: the beam, a shaft of light along +x from x = 0 (radius r0) to x = 1 (radius r1), bright at the lamp
+ * and fading to the far end; drawn by the engine's see-through pass, seen mostly at its rim */
+function uxBeam(r0: number, r1: number, e0: number, e1: number, rough: number) { const vs: number[][] = [], idx: number[] = [], n = 28, R = 10;
+  for (let q = 0; q <= R; q++) { const u = q / R, r = r0 + (r1 - r0) * u, em = e0 + (e1 - e0) * Math.sqrt(u);
+    for (let i = 0; i < n; i++) { const a = i * 2 * Math.PI / n; vs.push([u, r * Math.cos(a), r * Math.sin(a), 0, Math.cos(a), Math.sin(a), 1, 1, 1, em]); } }
+  for (let q = 0; q < R; q++) for (let i = 0; i < n; i++) { const a = q * n + i, b = q * n + (i + 1) % n; idx.push(a, b, b + n, a, b + n, a + n); }
+  return uxRaw(vs, idx, rough); }
+/** UI/UX Hall: the mark on the ground round a house: a ring of light (inner r 0.9, outer 1) and a faint pool inside */
+function uxRing() { const vs: number[][] = [], idx: number[] = [], n = 72;
+  for (let i = 0; i < n; i++) { const a = i * 2 * Math.PI / n, c = Math.cos(a), sn = Math.sin(a); vs.push([0.93 * c, 0.93 * sn, 0, 0, 0, 1, 1, 1, 1, 0.5], [c, sn, 0, 0, 0, 1, 1, 1, 1, 0.5], [0.2 * c, 0.2 * sn, 0, 0, 0, 1, 1, 1, 1, 0.0], [0.93 * c, 0.93 * sn, 0, 0, 0, 1, 1, 1, 1, 0.07]); }
+  for (let i = 0; i < n; i++) { const a = i * 4, b = ((i + 1) % n) * 4; idx.push(a, a + 1, b + 1, a, b + 1, b, a + 2, a + 3, b + 3, a + 2, b + 3, b + 2); }
+  return uxRaw(vs, idx, 1); }
+
 export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<string, HTMLElement | null>) {
   // PREVIEW (the owner, 2026-12-24: "the shape can expand and building bigger also unlock the circle pattern in the center of
   // city, let it free style too"): aad.office.free = "1" loads the town with no ring of houses (city-free.*, streets and
@@ -294,6 +317,25 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const L = grownTown(G, Math.max(grownN, ship ? TOWNN : 0), R.outer, R.half), D = L.d, HALF = L.half, FK = HALF / R.half, Z = man.zones ?? {};
   const zx = (z: string) => (Z[z]?.[0] ?? 0) * D, zy = (z: string) => (Z[z]?.[1] ?? 0) * D;
   const hall: Hall | undefined = man.hall ? { ...man.hall, x: man.hall.x + zx("out:east"), door: [man.hall.door[0] + zx("out:east"), man.hall.door[1]], gate: [man.hall.gate[0] + zx("out:east"), man.hall.gate[1]] } : undefined;
+  // the UI/UX Hall watchtower (the owner, 2026-12-24: "same idea with the report, I want another "UI/UX Hall" goes default
+  // with the dashboard", picks "B. Watchtower with a scanning beam", "A. Gothic beacon", "A. In the sea, off the west
+  // coast"; 2026-12-25: "the UI/UX tower and hall is not here, apply it"): public/town3d/tower-A.bin (scripts/town/uxhall/
+  // tower_kit.py, export_tower.py) on a rock islet off the island's west coast; its lamp head turns and its beam goes from
+  // house to house, stopping only on a house whose project has an app with a UI (the project's apps, set by ux()). The
+  // beam and the mark take the state's colour: red wall fails, green clear, grey not measured.
+  // Knobs for the checks (sessionStorage): aad.office.uxk = the tower's scale, aad.office.uxg = the beam's strength,
+  // aad.office.uxapps = the apps forced as JSON {project id: {app, fails}}, aad.office.uxat, uxang, uxoff = its place.
+  type UxApp = { app: string; fails: number | null };
+  let tower: { lamp: number[]; top: number; ray: number } | null = null, UXA: Record<string, UxApp> = {}, UXF = false, UTK = "A", UXK = 1, UXG = 1;
+  try { UTK = sessionStorage.getItem("aad.office.uxtower") || "A"; UXK = Number(sessionStorage.getItem("aad.office.uxk")) || 1; UXG = Number(sessionStorage.getItem("aad.office.uxg")) || 1; const f = sessionStorage.getItem("aad.office.uxapps"); if (f) { UXA = JSON.parse(f); UXF = true; } } catch { /* no storage */ }
+  try { const [tm, tb] = await Promise.all([fetch(base + "tower-" + UTK + ".json").then((r) => (r.ok ? r.json() : null)), fetch(base + "tower-" + UTK + ".bin").then((r) => (r.ok ? r.arrayBuffer() : null))]);
+    if (tm && tb) { for (const m of tm.meshes) id[m.name] = eng.add_mesh(new Uint8Array(tb, m.v0, m.nv * 24), new Uint32Array(tb, tm.vbytes + m.i0, m.ni)); tower = tm; } } catch { /* no tower in this build */ }
+  const uxFx = (eng as unknown as { add_mesh_fx?: (v: Uint8Array, i: Uint32Array) => number }).add_mesh_fx?.bind(eng);
+  const uxMk = (m: { v: Uint8Array; i: Uint32Array }) => (tower && uxFx ? uxFx(m.v, m.i) : undefined);
+  const uxShaft = uxMk(uxBeam(0.1, 1, 1.0, 0.22, 0.06)), uxCore = uxMk(uxBeam(0.05, 0.3, 1.6, 0.3, 0.2)), uxMark = uxMk(uxRing());
+  const TW = { x: -17.3 + zx("out:river"), y: 8 + zy("out:river"), hold: null as number | null, on: "", state: "", yaw: 0, dirty: true, tag: null as HTMLElement | null, mark: null as HTMLElement | null };
+  const UXM = new Array<number>(16).fill(0);
+  const uxStops = () => H.filter((h) => UXA[h.t.id]).sort((a, b) => Math.atan2(a.y - TW.y, a.x - TW.x) - Math.atan2(b.y - TW.y, b.x - TW.x));
   // PREVIEW island: the coast as a radius for each of 360 directions. A wavy base (bays and headlands), pushed out
   // where the land must hold something (the fair, the park, the sports field, the playground, the hall, every street
   // end, the ends of the roads out), smoothed; the west side stays a straight shore beside the river and harbour.
@@ -310,6 +352,8 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const coastAt = (a: number) => { const f = ((a / (2 * Math.PI)) % 1 + 1) % 1 * CN, i = Math.floor(f), u = f - i; return coast[i % CN] * (1 - u) + coast[(i + 1) % CN] * u; };
   const inland = (x: number, y: number, m = 0) => Math.hypot(x, y) < coastAt(Math.atan2(y, x)) - m;
   const ISLR = ISL ? Math.max(...coast) : HALF;
+  let UXAT = "coast", UXANG = 180, UXOFF = 5; try { UXAT = sessionStorage.getItem("aad.office.uxat") || "coast"; UXANG = Number(sessionStorage.getItem("aad.office.uxang") ?? 180); UXOFF = Number(sessionStorage.getItem("aad.office.uxoff") ?? 5); } catch { /* no storage */ }
+  if (ISL && UXAT === "coast") { const a = UXANG * Math.PI / 180, r = coastAt(a) + UXOFF; TW.x = Math.cos(a) * r; TW.y = Math.sin(a) * r; }   // UI/UX Hall: off the coast
   // the land (grass to the coast), the beach that slopes into the sea, a band of pale shallow water round it
   let islGrass: number | undefined, islSand: number | undefined, islShal: number | undefined;
   if (ISL) { const G0 = [0.612, 0.8, 0.471], SA = [0.91, 0.84, 0.66], gv: number[][] = [[0, 0, 0, 0, 0, 1, ...G0, 0]], gi: number[] = [], sv: number[][] = [], si: number[] = [], wv: number[][] = [], wi: number[] = [];
@@ -607,6 +651,27 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     H.forEach((h, k) => {
       if (focus.id === h.t.id && focus.kind === "cut" && cut) { botAt = drawCut(h, t, e); return; }
       const at = h.t.floors.reduce((a, f) => a + f.working, 0); put(id["house:" + h.style], trs(h.x, h.y, 0, 0, 0, HK), at ? 1 : 0, k * 1.3); });
+    if (tower) {   // UI/UX Hall: the tower, its turning lamp head, the beam and the mark on the house it stops on
+      put(id.tower, trs(TW.x, TW.y, 0, 0, 0, UXK));
+      const lz = tower.lamp[2] * UXK, stops = uxStops();
+      const aim: V3 = [TW.x + 14, TW.y, 0.4]; let dwell = 0; TW.on = ""; TW.state = "";
+      if (stops.length) { const SEG = 4.4, MOVE = 1.6, c = TW.hold ?? t / SEG, k = ((Math.floor(c) % stops.length) + stops.length) % stops.length, u = TW.hold === null ? (c - Math.floor(c)) * SEG : SEG;
+        const cur = stops[k], prev = stops[(k + stops.length - 1) % stops.length], w = Math.min(1, u / MOVE), e2 = w * w * (3 - 2 * w), hz = (h: typeof cur) => (mesh["house:" + h.style]?.hi[2] ?? 2) * HK * 0.55;
+        aim[0] = prev.x + (cur.x - prev.x) * e2; aim[1] = prev.y + (cur.y - prev.y) * e2; aim[2] = hz(prev) + (hz(cur) - hz(prev)) * e2;
+        if (w >= 1) { dwell = Math.min(1, (u - MOVE) / 0.35); TW.on = cur.t.id; const f = UXA[cur.t.id].fails; TW.state = f === null ? "none" : f > 0 ? "fail" : "clear"; } }
+      else { const a = t * 0.25; aim[0] = TW.x + 14 * Math.cos(a); aim[1] = TW.y + 14 * Math.sin(a); }
+      const yaw = Math.atan2(aim[1] - TW.y, aim[0] - TW.x); TW.yaw = yaw;
+      put(id["tower:head"], trs(TW.x, TW.y, lz, yaw, 0, UXK));
+      const sx = TW.x + Math.cos(yaw) * tower.ray * UXK, sy = TW.y + Math.sin(yaw) * tower.ray * UXK, dx = aim[0] - sx, dy = aim[1] - sy, dz = aim[2] - lz, len = Math.hypot(dx, dy, dz), hl = Math.hypot(dx, dy) || 1;
+      // the shaft's own frame: x along the beam (its whole length), y level across it, z across it and up; radius 1.15 at the house
+      const R1 = 1.15, ax = dx / len, ay = dy / len, az = dz / len, bx = -dy / hl, by = dx / hl, cx = ay * 0 - az * by, cy = az * bx - ax * 0, cz = ax * by - ay * bx;
+      UXM[0] = dx; UXM[1] = dy; UXM[2] = dz; UXM[3] = 0; UXM[4] = bx * R1; UXM[5] = by * R1; UXM[6] = 0; UXM[7] = 0; UXM[8] = cx * R1; UXM[9] = cy * R1; UXM[10] = cz * R1; UXM[11] = 0; UXM[12] = sx; UXM[13] = sy; UXM[14] = lz; UXM[15] = 1;
+      const col = TW.state === "fail" ? [1, 0.2, 0.14] : TW.state === "clear" ? [0.3, 1, 0.45] : TW.state === "none" ? [0.62, 0.66, 0.72] : [1, 0.93, 0.74], white = [1, 0.93, 0.74];
+      const g = UXG * (night ? 0.055 : 0.042) * (0.94 + 0.06 * Math.sin(t * 5.0)), m3 = (k: number) => white[k] + (col[k] - white[k]) * dwell;
+      put(uxShaft, UXM, 0, 0, m3(0) * g, m3(1) * g, m3(2) * g); put(uxCore, UXM, 0, 0, m3(0) * g, m3(1) * g, m3(2) * g);
+      if (TW.on && dwell > 0) { const h = stops.find((q) => q.t.id === TW.on)!, mm = mesh["house:" + h.style], rr = Math.max(1.9, Math.hypot(mm?.hi[0] ?? 1.3, mm?.hi[1] ?? 1.3) * HK + 0.25), pulse = TW.state === "fail" ? 0.75 + 0.25 * Math.sin(t * 6) : 1, gg = UXG * (night ? 0.12 : 0.11) * dwell * pulse;
+        put(uxMark, trsS(h.x, h.y, 0.07, 0, rr, rr, 1), 0, 0, col[0] * gg, col[1] * gg, col[2] * gg); }
+    }
     const fx = man.ferris[0] + zx("out:fun"), fy = man.ferris[1] + zy("out:fun"), fz = man.ferris[2], fa = t * 0.12;
     put(id.ferris, trs(fx, fy, fz, 0, fa));
     for (const c of man.cabins) { const dx = c.x - man.ferris[0], dz = c.z - fz, x = dx * Math.cos(fa) + dz * Math.sin(fa), z = -dx * Math.sin(fa) + dz * Math.cos(fa); put(id["cabin:" + c.col], trs(fx + x, c.y + zy("out:fun"), fz + z)); }
@@ -812,6 +877,28 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       el.style.visibility = ""; el.style.left = (x / 12.8) + "%"; el.style.top = (y / 7.2) + "%";
       const lift = y > p[1] ? 0 : p[1] - y; el.style.setProperty("--lead", lift > 1 ? (lift / VH * chh) + "px" : "0px");
       el.style.setProperty("--lx", ((p[0] - x) / VW * cw) + "px");
+    }
+    if (tower) {   // UI/UX Hall: "UI/UX Hall" above the tower; the state of the app above the house the beam is on
+      if (!TW.tag && hallTag?.parentElement) { const mk = (cls: string) => { const el = document.createElement("div"); el.className = "ow-label ow-tower-tag " + cls; el.style.visibility = "hidden"; el.style.pointerEvents = "none"; hallTag!.parentElement!.appendChild(el); return el; };
+        TW.tag = mk("ow-ux-tag"); TW.mark = mk("ow-ux-mark"); }
+      if (TW.tag && TW.dirty) { TW.dirty = false; tagSize.delete(TW.tag); const all = Object.values(UXA), nf = all.filter((a) => (a.fails ?? 0) > 0).length, nc = all.filter((a) => a.fails === 0).length, nn = all.filter((a) => a.fails === null).length;
+        TW.tag.innerHTML = '<i class="ow-hall-dot" style="background:#ffd27a"></i>UI/UX Hall<u class="h">' + (!all.length ? "no apps yet" : cw < 600 ? (nf ? nf + " fail" : nc + " clear") : (nf ? nf + " fail · " : "") + nc + " clear · " + nn + " not measured") + "</u>"; }
+      const h = TW.on ? H.find((q) => q.t.id === TW.on) : undefined;
+      if (TW.mark) { const a = h ? UXA[h.t.id] : undefined, key = h ? h.t.id + TW.state : "";
+        if (TW.mark.dataset.k !== key) { TW.mark.dataset.k = key; if (a) { const c = TW.state === "fail" ? "#ff6b5e" : TW.state === "clear" ? "#6fe08a" : "#b8bfc9";
+          TW.mark.innerHTML = '<i class="ow-hall-dot" style="background:' + c + '"></i>' + a.app + '<u class="h" style="color:' + c + '">' + (a.fails === null ? "not measured" : a.fails > 0 ? a.fails + " wall fails" : "0 wall fails") + "</u>"; tagSize.delete(TW.mark); } } }
+      const mine: [HTMLElement | null, number[] | null][] = [[TW.mark, h ? proj([h.x, h.y, (mesh["house:" + h.style]?.hi[2] ?? 2) * HK + 1.3]) : null], [TW.tag, proj([TW.x, TW.y, tower.top * UXK + 0.3])]];
+      const top = (cw < 600 ? 150 : 96) / chh * VH, free = (r: number[]) => !placed.some((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]);
+      for (const [el, p] of mine) { if (!el) continue;
+        if (focus.kind !== "town" || !p || p[0] < -50 || p[0] > VW + 50 || p[1] < -260 || p[1] > VH + 50) { el.style.visibility = "hidden"; continue; }
+        let sz = tagSize.get(el); if (!sz || fno - sz[2] > 30) { sz = [el.offsetWidth, el.offsetHeight, fno]; tagSize.set(el, sz); }
+        const w = sz[0] / cw * VW, hh = sz[1] / chh * VH, x = Math.min(VW - w / 2 - 8, Math.max(w / 2 + 8, p[0])), box = (y: number) => [x - w / 2 - 3, y - hh - 2, x + w / 2 + 3, y + 2];
+        let y = Math.max(hh + top, p[1]), ok = false;
+        for (let k = 0; k < 40 && y - hh >= top; k++) { if (free(box(y))) { ok = true; break; } y -= hh * 0.5; }   // up from its place
+        if (!ok) { y = Math.max(hh + top, p[1]); for (let k = 0; k < 40 && y < VH - 90; k++) { if (free(box(y))) { ok = true; break; } y += hh * 0.5; } }   // else down
+        if (!ok) { el.style.visibility = "hidden"; continue; }
+        placed.push(box(y)); el.style.visibility = ""; el.style.left = (x / 12.8) + "%"; el.style.top = (y / 7.2) + "%";
+        const lift = p[1] - y; el.style.setProperty("--lead", lift > 1 && Math.abs(x - p[0]) < 2 ? (lift / VH * chh) + "px" : "0px"); }
     }
     // the robots' role tags on the floor, above each head
     // workers walk free now (2026-12-19), so two can stand close: a tag that meets another is lifted above it, with a
@@ -1074,6 +1161,12 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     shipBox: () => { const m = mesh.ship; if (!ship || !shipM || !m) return null; const xs: number[] = [], ys: number[] = [];
       for (let k = 0; k < 8; k++) { const q = xf(shipM, [k & 1 ? m.hi[0] : m.lo[0], k & 2 ? m.hi[1] : m.lo[1], k & 4 ? m.hi[2] : m.lo[2], 1]), p = proj([q[0], q[1], q[2]]); if (!p) return null; xs.push(p[0]); ys.push(p[1]); }
       return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; },
+    /** the UI/UX Hall tower: the apps of each project (project id -> its app and wall fails; null = not measured) */
+    ux: (apps: Record<string, { app: string; fails: number | null }>) => { if (UXF) return; UXA = apps; TW.dirty = true; },
+    /** for the checks: hold the beam on stop k (null = it scans); the camera free on a point; what the tower shows now */
+    uxHold: (k: number | null) => { TW.hold = k; },
+    uxCam: (x: number, y: number, z: number, yaw: number, pitch: number, dist: number) => { Object.assign(view, { tx: x, ty: y, tz: z, yaw, pitch, dist }); view.to = yaw; syncGoal(); },
+    uxNow: () => ({ tower: !!tower, kind: UTK, k: UXK, x: TW.x, y: TW.y, top: tower ? tower.top * UXK : 0, lamp: tower ? tower.lamp[2] * UXK : 0, fx: !!uxFx, on: TW.on, state: TW.state, yaw: TW.yaw, apps: Object.keys(UXA).length, stops: uxStops().map((h) => h.t.id), tallest: Math.max(...H.map((h) => mesh["house:" + h.style]?.hi[2] ?? 0)) * HK, half: HALF, islr: ISLR, at: UXAT, tags: [TW.tag, TW.mark].map((e) => (e ? e.style.visibility + "|" + e.innerText : null)) }),
     stop: () => { alive = false; cancelAnimationFrame(raf); },
   };
 }

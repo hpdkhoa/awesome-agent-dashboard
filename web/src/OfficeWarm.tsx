@@ -439,6 +439,16 @@ function Town({ towers, onPick, onShip, onAsk, menu, level: lv = { kind: "town",
   const freeRef = useRef(free); freeRef.current = free;
   const freeKey = free.map((x) => x.id + (x.live ? 1 : 0)).join(",");
   useEffect(() => { scene.current?.free(free, freeTags.current, hallTag.current); }, [freeKey]);
+  // the UI/UX Hall tower's beam stops on the house of every project that has an app with a UI (the owner, 2026-12-24: "the
+  // UI/UX Hall working unit is the individual app/project which has UI UX"): the project's first app by name (+ how many
+  // more), its wall fails added up over the measured apps; no measure yet = null (shown grey, "not measured")
+  const uxProjects = useProjects();
+  const uxApps = useMemo(() => { const m: Record<string, { app: string; fails: number | null }> = {};
+    for (const p of uxProjects ?? []) { const a = p.apps ?? []; if (!a.length) continue; const got = a.filter((x) => x.walls !== undefined);
+      m[p.id] = { app: a[0].name + (a.length > 1 ? " +" + (a.length - 1) : ""), fails: got.length ? got.reduce((n, x) => n + (x.walls ?? 0), 0) : null }; }
+    return m; }, [uxProjects]);
+  const uxRef = useRef(uxApps); uxRef.current = uxApps; const uxKey = JSON.stringify(uxApps);
+  useEffect(() => { scene.current?.ux(uxApps); }, [uxKey]);
   const scene = useRef<Awaited<ReturnType<typeof import("./office3d/town3d").runTown3d>> | null>(null);
   const shape = towers.map((t) => t.id).join(",");
   const [side, setSide] = useState("North");
@@ -455,6 +465,7 @@ function Town({ towers, onPick, onShip, onAsk, menu, level: lv = { kind: "town",
     if (lvRef.current.kind !== "town") scene.current.focus(lvRef.current.kind, lvRef.current.id, lvRef.current.n, lvRef.current.N);
     scene.current.roles(botsRef.current?.roles ?? [], botTags.current);
     scene.current.free(freeRef.current, freeTags.current, hallTag.current);
+    scene.current.ux(uxRef.current);
     scene.current.shipTags(shipTag.current, leaderTag.current);
     (window as unknown as { __town?: unknown }).__town = scene.current; // read by the Office checks, as the galaxy's __galaxy
     scene.current.land((k, id) => link?.current.setLanded?.(k + ":" + id));
