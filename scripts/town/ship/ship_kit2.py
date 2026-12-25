@@ -488,7 +488,11 @@ def warship(S, P):
                 hloft(S["gold"], [(d, [((-xa if s > 0 else xa), za - th), ((-xb if s > 0 else xb), za - th), ((-xb if s > 0 else xb), za + th), ((-xa if s > 0 else xa), za + th)][::(1 if s > 0 else -1)]) for (d, xa, xb, za, th) in ((0.6, h - 5.6, h - 0.2, 1.8, 0.16), (2.6, h - 6.6, h - 2.4, 2.2, 0.1), (4.6, h - 7.4, h - 5.4, 2.9, 0.04))])
     # ---- the spine: an arcaded tier, great turrets (their own mesh), the cathedral, side towers, small guns, masts ----
     sx0, sx1 = -h + 15.5, h - 10.5
-    bx(S["hull2"], sx0, sx1, -1.9, 1.9, 1.0, 1.72)
+    # the tier's top is 4 mm over 1.72, the height everything on it stands at (the cathedral's stone base, battlements, side
+    # towers, small guns). At 1.72 itself the top and all those under sides lay in one plane, just under the hall view's cut
+    # (1.73), and flickered in white and dark stripes as the camera moved (the owner, 2026-12-25: "the object lightning when
+    # zoom inside the hall is still has shuttle when moving the camera, fix this").
+    bx(S["hull2"], sx0, sx1, -1.9, 1.9, 1.0, 1.724)
     for s in (-1, 1): arcade(S, sx0 + 0.15, sx1 - 0.15, s * 1.9, 1.0, 0.72, s, 0.42, "hull2")
     crenel(S, sx0, sx1, -1.9, 1.9, 1.72, 0.3, 0.09, "hull3")
     for i, x in enumerate((sx1 - 1.6, sx1 - 4.6, sx1 - 7.6)): info["turrets"].append([x, 0, 1.74, 1.25, 0, i * 1.9])
