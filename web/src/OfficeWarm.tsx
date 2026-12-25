@@ -29,7 +29,7 @@ import { onTod, onWx, setTod, setWx, styleOf, todNow, wxNow, type Tod, type Wx }
 import type { RoleNow } from "./office3d/floorSim";
 import { FloorRows, WarmFloors, type Anchors } from "./OfficeFloorRows";
 import { GalaxyView } from "./OfficeGalaxy";
-import { AskSheet, NowPanel, OrderDock, RUN_AT_WORK, RUN_HELD, RunStrip, StartSheet, useDraft, type Panel } from "./OfficeOrch";
+import { AskSheet, UxAskSheet, NowPanel, OrderDock, RUN_AT_WORK, RUN_HELD, RunStrip, StartSheet, useDraft, type Panel } from "./OfficeOrch";
 const VIEW_W = 1280, VIEW_H = 720;
 const ZOOM_MS = 750;
 /** the least height the Office takes: a pane shorter than this (Present on a phone, 380 px) scrolls the rest */
@@ -319,7 +319,9 @@ export function OfficeWarm({ plans: _shown, onOpenItem, onOpenSession }: { plans
     document.addEventListener("keydown", key); return () => document.removeEventListener("keydown", key);
   }, []);
   // the Report leader's ask box lives in the mothership's hall only: leaving the hall closes it
-  useEffect(() => { if (w.at !== "ship") setPanel((p) => (p?.kind === "ask" ? null : p)); }, [w.at]);
+  useEffect(() => { if (w.at !== "ship") setPanel((p) => (p?.kind === "ask" ? null : p)); if (w.at !== "ux") setPanel((p) => (p?.kind === "uxask" ? null : p)); }, [w.at]);
+  // check builds only: sessionStorage aad.office.uxprojects = the projects forced as JSON (the ask box's rows)
+  const uxAskReal = useProjects(), uxAskProjects = useMemo(() => { try { const f = sessionStorage.getItem("aad.office.uxprojects"); if (f) return JSON.parse(f) as typeof uxAskReal; } catch { /* no storage */ } return uxAskReal; }, [uxAskReal]);
   const sessionNames = useMemo(() => new Map((sessions ?? []).map((x) => [x.id, x.title])), [sessions]);
   const liveRuns = useMemo(() => (live ?? []).filter((r) => r.action !== "stop" && r.action !== "job_stop"), [live]);
   // live = at work now; paused and waiting runs go to their own "held" list (the owner, 2026-12-20)
@@ -343,6 +345,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem, onOpenSession }: { plans
         onClose={() => setPanel(null)} onFloor={(project, id) => { setPanel(null); go({ at: "floor", project, plan: id, view: "office" }); }} onOpenSession={onOpenSession} />}
       {panel?.kind === "start" && <StartSheet key={(panel.plan ? "p" : "s") + (tower?.id ?? "")} plan={panel.plan} tower={tower} onClose={() => setPanel(null)} />}
       {panel?.kind === "ask" && w.at === "ship" && <AskSheet items={results ?? []} onClose={() => setPanel(null)} onOpenItem={onOpenItem} onOpenSession={onOpenSession} />}
+      {panel?.kind === "uxask" && w.at === "ux" && <UxAskSheet projects={uxAskProjects ?? []} items={results ?? []} onClose={() => setPanel(null)} onOpenItem={onOpenItem} onOpenSession={onOpenSession} />}
       {waitsOpen && <div className="oo-panel oo-now oo-waits">{open.length ? <WaitsPanel items={open} plans={plans} onClose={() => setWaitsOpen(false)} />
         : <h3>Nothing waits for you <button className="oo-b oo-st" onClick={() => setWaitsOpen(false)}>Hide</button></h3>}</div>}
       <button className={"oo-b oo-st oo-hud" + (hud ? "" : " off")} aria-pressed={!hud} title={hud ? "Hide the HUD: only the town shows (H)" : "Show the HUD (H)"}
@@ -377,7 +380,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem, onOpenSession }: { plans
       <div className="ow" data-office={w.at} data-project={tower?.id} data-plan={plan?.id}>
         {/* the corner: ≡ and the place's title only, like the galaxy (the owner, 2026-12-18: "the building town need the top left
             corner reduce work, and fullscreen town view like galaxy theme"); the level, the theme and what waits sit in the ≡ menu */}
-        <Town towers={towers} level={lv} link={link} onPick={(id) => go({ at: "building", project: id })} onShip={() => go({ at: "ship" })} onUx={() => go({ at: "ux" })} free={free} onOpenSession={onOpenSession}
+        <Town towers={towers} level={lv} link={link} onPick={(id) => go({ at: "building", project: id })} onShip={() => go({ at: "ship" })} onUx={() => go({ at: "ux" })} onUxAsk={() => { setWaitsOpen(false); setPanel(panel?.kind === "uxask" ? null : { kind: "uxask" }); }} free={free} onOpenSession={onOpenSession}
           onAsk={() => { setWaitsOpen(false); setPanel(panel?.kind === "ask" ? null : { kind: "ask" }); }}
           menu={<OfficeMenu items={open} plans={plans} theme="town" onTheme={setTheme}
             stats={xp ? [["Level", `${level(total)} · ${total} XP · streak ${streak(daysOf(plans), now)} d`,
@@ -423,7 +426,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem, onOpenSession }: { plans
   );
 }
 
-function Town({ towers, onPick, onShip, onUx, onAsk, menu, level: lv = { kind: "town", id: "" }, link, free = [], onOpenSession }: { towers: Tower[]; onPick: (id: string, door?: DOMRect) => void; onShip?: () => void; onUx?: () => void; onAsk?: () => void;
+function Town({ towers, onPick, onShip, onUx, onUxAsk, onAsk, menu, level: lv = { kind: "town", id: "" }, link, free = [], onOpenSession }: { towers: Tower[]; onPick: (id: string, door?: DOMRect) => void; onShip?: () => void; onUx?: () => void; onUxAsk?: () => void; onAsk?: () => void;
   menu?: React.ReactNode; level?: Level; link?: React.MutableRefObject<WorldLink>; free?: FreeSess[]; onOpenSession?: (id: string) => void }) {
   const lvRef = useRef(lv); lvRef.current = lv;
   const atTown = lv.kind === "town";
@@ -437,6 +440,7 @@ function Town({ towers, onPick, onShip, onUx, onAsk, menu, level: lv = { kind: "
   // the door on screen (the owner, 2026-12-16: "zoom inside the door of the building to get into the list of floors")
   const doorOf = (id: string) => { const d = scene.current?.door(id), cv = box.current?.querySelector("canvas"); if (!d || !cv) return undefined; const r = cv.getBoundingClientRect(), kx = r.width / VIEW_W, ky = r.height / VIEW_H; return new DOMRect(r.left + d.x * kx, r.top + d.y * ky, d.w * kx, d.h * ky); };
   const pick = (id: string) => { if (!dragged.current) onPick(id, doorOf(id)); };
+  const pickRef = useRef(pick); pickRef.current = pick; const towersRef = useRef(towers); towersRef.current = towers;
   const tags = useRef<Record<string, HTMLElement | null>>({});
   // on a phone a house tag is a state dot (town3d.ts marks it data-dot); a tap on the dot shows the name, a tap on the
   // name walks in, a tap on the open ground closes it (the owner, 2026-12-25: "C. Dots on the phone, names on tap")
@@ -465,7 +469,7 @@ function Town({ towers, onPick, onShip, onUx, onAsk, menu, level: lv = { kind: "
   const uxList = useMemo(() => (uxProjects ?? []).flatMap((p) => (p.apps ?? []).map((a) => ({ pid: p.id, app: a.name, walls: a.walls ?? null, by: a.by, taps: a.taps ?? null }))), [uxProjects]);
   const uxListRef = useRef(uxList); uxListRef.current = uxList; const uxListKey = JSON.stringify(uxList);
   useEffect(() => { scene.current?.uxHall(uxList); }, [uxListKey]);
-  const onUxRef = useRef(onUx); onUxRef.current = onUx;
+  const onUxRef = useRef(onUx); onUxRef.current = onUx; const onUxAskRef = useRef(onUxAsk); onUxAskRef.current = onUxAsk;
   const scene = useRef<Awaited<ReturnType<typeof import("./office3d/town3d").runTown3d>> | null>(null);
   const shape = towers.map((t) => t.id).join(",");
   const [side, setSide] = useState("North");
@@ -484,7 +488,8 @@ function Town({ towers, onPick, onShip, onUx, onAsk, menu, level: lv = { kind: "
     scene.current.free(freeRef.current, freeTags.current, hallTag.current);
     scene.current.ux(uxRef.current);
     scene.current.uxHall(uxListRef.current);
-    scene.current.uxTap(() => { if (!dragged.current) onUxRef.current?.(); });
+    // the leader's tag opens her ask box; an app's name walks to its project's house when the town has one
+    scene.current.uxTap(() => { if (!dragged.current) onUxRef.current?.(); }, () => { if (!dragged.current) onUxAskRef.current?.(); }, (pid) => { if (!dragged.current && towersRef.current.some((x) => x.id === pid)) pickRef.current(pid); });
     scene.current.shipTags(shipTag.current, leaderTag.current);
     (window as unknown as { __town?: unknown }).__town = scene.current; // read by the Office checks, as the galaxy's __galaxy
     scene.current.land((k, id) => link?.current.setLanded?.(k + ":" + id));

@@ -224,6 +224,8 @@
 .oo-ask .oo-ph { font-size: max(13px, 0.85em); }
 /* on a phone the question and its two buttons come first, what it runs on after them: Ask is in sight with no scroll */
 @media (max-width: 699px) { .oo-ask { display: flex; flex-direction: column; } .oo-ask > * { flex: none; order: 1; } .oo-ask > :is(h3, .oo-ta, .oo-bad, .oo-end) { order: 0; } }
+/* the UI/UX leader's box on a phone: the apps and their Check buttons come first, what it runs on after them */
+@media (max-width: 699px) { .oo-uxask > .oo-end { order: 1; } .oo-uxask > :is(.oo-uxsub, [data-uxapp]) { order: 0; } }
 /* the gate hall of the UI/UX Hall (2026-12-25): its tags are made by town3d.ts in one layer over the scene; a stand's
    name in a column beside the hall is joined to its lamp by a line in the state's colour */
 .ow-uxh { position: absolute; inset: 0; pointer-events: none; }

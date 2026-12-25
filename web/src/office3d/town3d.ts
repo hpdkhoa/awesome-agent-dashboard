@@ -348,7 +348,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   type UxHallApp = { pid: string; app: string; walls: number | null; by?: Record<string, number>; taps?: number | null };
   type UxMan = { vbytes: number; meshes: { name: string; v0: number; nv: number; i0: number; ni: number }[]; r: number; out: number; wh: number; pk: number; door: number; sect: number; drum: number; gate_r: number; stand_r: number;
     gates: [string, number][]; stands: [string, number][]; leader: number[]; tile: number[]; lamps: number[][] };
-  let uxMan: UxMan | null = null, uxFile: Promise<void> | null = null, UXL: UxHallApp[] = [], UXLF = false, uxTapCb: (() => void) | null = null;
+  let uxMan: UxMan | null = null, uxFile: Promise<void> | null = null, UXL: UxHallApp[] = [], UXLF = false, uxTapCb: (() => void) | null = null, uxAskCb: (() => void) | null = null, uxAppCb: ((pid: string) => void) | null = null;
   try { const f = sessionStorage.getItem("aad.office.uxhall"); if (f) { UXL = JSON.parse(f); UXLF = true; } } catch { /* no storage */ }
   const UXHK = 0.6, UXHZ = 0.98, UXCUT = 0.63, UXYAW = Math.PI / 2;   // the hall's scale, its floor's height, the tower's cut (just above the rock's grass), the door to the town
   const loadUxHall = () => uxFile ??= Promise.all([fetch(base + "uxhall.json").then((r) => r.json()), fetch(base + "uxhall.bin").then((r) => r.arrayBuffer())])
@@ -992,24 +992,28 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
         const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", "0 0 " + VW + " " + VH); svg.setAttribute("preserveAspectRatio", "none"); root.appendChild(svg);
         const mk = (kind: string) => { const el = document.createElement("div"); el.className = "ow-label ow-tower-tag ow-uxh-tag"; el.dataset.ux = kind; el.style.visibility = "hidden"; root.appendChild(el); return el; };
         for (const k of Object.keys(UXN)) { UXT.rule[k] = mk(k); }
-        UXT.lead = mk("leader"); UXT.court = mk("court"); par.appendChild(root); UXT.root = root; uxDirty = true; }
+        UXT.lead = mk("leader"); UXT.court = mk("court");
+        // the leader's tag opens her ask box (the owner, 2026-12-25: "I want 'check <app>' from her, like the Report leader's Ask")
+        UXT.lead.style.cursor = "pointer"; UXT.lead.addEventListener("click", (ev) => { ev.stopPropagation(); uxAskCb?.(); }); par.appendChild(root); UXT.root = root; uxDirty = true; }
       const show = focus.kind === "ux" && uxLive && !!uxMan;
       if (UXT.root && (UXT.root.style.display !== "none") !== show) UXT.root.style.display = show ? "" : "none";
       if (show && UXT.root && uxMan) { const um = uxMan, root = UXT.root, rad = Math.PI / 180, phone = cw < 700;
         if (uxDirty || root.dataset.ph !== String(phone)) { uxDirty = false; root.dataset.ph = String(phone);
           while (UXT.app.length < UXL.length) { const el = document.createElement("div"); el.className = "ow-label ow-tower-tag ow-uxh-tag"; el.dataset.ux = "app"; el.style.visibility = "hidden"; root.appendChild(el); UXT.app.push(el);
-            el.addEventListener("click", (ev) => { ev.stopPropagation(); if (!el.dataset.dot) return; const was = el.dataset.open === "1"; for (const a of UXT.app) { delete a.dataset.open; tagSize.delete(a); } if (!was) el.dataset.open = "1"; }); }
+            el.addEventListener("click", (ev) => { ev.stopPropagation(); // a tap on an app's name walks to its project's house, as a name does in the ship's hall (the owner, 2026-12-25: "go: it walks to the app's house, as in the ship hall"); on a phone the first tap opens the dot's name
+              const ap = UXL[UXT.app.indexOf(el)]; if (el.dataset.dot && el.dataset.open !== "1") { for (const a of UXT.app) { delete a.dataset.open; tagSize.delete(a); } el.dataset.open = "1"; return; } if (ap) uxAppCb?.(ap.pid); }); }
           const DOT = { fail: "#d93025", clear: "#1d8f4e", none: "#8d96a3" }, BG = { fail: "#b3261e", clear: "#1d7a44", none: "#5b6370" };
           const dot = (c: string) => '<i class="ow-hall-dot" style="background:' + c + '"></i>', chip = (s: UxSt, txt: string) => '<u class="h" style="background:' + BG[s] + '">' + txt + "</u>";
           const esc = (s: string) => s.replace(/[&<>]/g, (ch) => (ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : "&gt;"));
           for (const k of Object.keys(UXN)) { const r = uxS.rule[k], el = UXT.rule[k], gate = k[0] === "W";
             el.innerHTML = dot(DOT[r.st]) + (phone ? k : k + " " + UXN[k]) + (r.st === "fail" ? chip("fail", gate ? r.n + (r.n === 1 ? " fail" : " fails") : r.n + " small") : r.st === "clear" ? chip("clear", "clear") : gate ? chip("none", "no measure") : "");
             el.title = k + " " + UXN[k] + ": " + (r.st === "fail" ? r.n + (gate ? " wall fails over " : " small tap targets over ") + r.apps + (r.apps === 1 ? " app" : " apps") : r.st === "clear" ? "no app fails it" : "no measure yet"); tagSize.delete(el); }
-          if (UXT.lead) { UXT.lead.innerHTML = dot("#2f8f8a") + "UI/UX · Leader" + '<u class="h">' + (UXL.length ? UXL.length + (UXL.length === 1 ? " app" : " apps") : "no apps yet") + "</u>"; UXT.lead.title = "The UI/UX Hall's leader, the checker: she keeps the rules board. Mark a project's apps on the Projects page, fold \"Apps with UI\", and press Check there."; tagSize.delete(UXT.lead); }
+          if (UXT.lead) { UXT.lead.innerHTML = dot("#2f8f8a") + "UI/UX · Leader" + '<u class="h">' + (UXL.length ? UXL.length + (UXL.length === 1 ? " app" : " apps") : "no apps yet") + '</u><b class="ow-ask">Ask</b>'; UXT.lead.title = "The UI/UX Hall's leader, the checker: tap to ask her for a check of an app"; tagSize.delete(UXT.lead); }
           if (UXT.court) { const n = uxS.at.filter((x) => x === "clear").length; UXT.court.innerHTML = dot(DOT.clear) + "Clear court" + chip("clear", n + (n === 1 ? " app" : " apps")); UXT.court.title = "Apps with 0 wall fails stand here"; tagSize.delete(UXT.court); }
           UXT.app.forEach((el, i) => { const ap = UXL[i]; if (!ap) { el.style.visibility = "hidden"; return; } const s: UxSt = ap.walls === null ? "none" : ap.walls > 0 ? "fail" : "clear";
             // on a phone an app is a state dot and its name comes on a tap (the owner, 2026-12-25, for the town's houses: "C. Dots on the phone, names on tap")
             if (phone) { el.dataset.dot = "1"; el.dataset.state = s === "fail" ? "wait" : s === "clear" ? "clear" : "idle"; } else { delete el.dataset.dot; delete el.dataset.open; delete el.dataset.state; }
+            el.style.cursor = "pointer"; el.title = ap.app + ": tap to go to its project's house";
             el.innerHTML = dot(DOT[s]) + "<span>" + esc(ap.app) + "</span>" + chip(s, ap.walls === null ? "not measured" : ap.walls > 0 ? ap.walls + (ap.walls === 1 ? " wall fail" : " wall fails") : "clear"); tagSize.delete(el); }); }
         // the dock's top is read from the page twice a second (on a phone it is three rows tall): no name stands on it
         if (UXT.dock < 0 || fno % 30 === 0) { const d = document.querySelector(".oo-dock") as HTMLElement | null; UXT.dock = d && d.offsetParent ? Math.max(0, cv.getBoundingClientRect().bottom - d.getBoundingClientRect().top) + 8 : 24;
@@ -1348,7 +1352,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     /** the gate hall's apps (every app of every project: its project, name, wall fails or null, the count per wall when
      *  the check gave it, small tap targets); a tap on the tower's tag; the hall now (the Office checks) */
     uxHall: (list: UxHallApp[]) => { if (UXLF) return; UXL = list; uxS = uxState(); uxDirty = true; lampKey = ""; },
-    uxTap: (cb: (() => void) | null) => { uxTapCb = cb; },
+    uxTap: (cb: (() => void) | null, ask: (() => void) | null = null, app: ((pid: string) => void) | null = null) => { uxTapCb = cb; uxAskCb = ask; uxAppCb = app; },
     uxHallNow: () => ({ file: !!uxMan, live: uxLive, apps: UXL.length, standing: uxHead.filter(Boolean).length, leader: !!uxLead, over: uxOver, rule: Object.fromEntries(Object.entries(uxS.rule).map(([k, v]) => [k, v.st + ":" + v.n])), at: uxS.at,
       cols: UXT.cols, shown: UXT.shown, hidden: UXT.hidden, cross: UXT.cross, k: UXHK, r: (uxMan?.out ?? 0) * UXHK, floor: UXHZ }),
     uxNow: () => ({ tower: !!tower, kind: UTK, k: UXK, x: TW.x, y: TW.y, top: tower ? tower.top * UXK : 0, lamp: tower ? tower.lamp[2] * UXK : 0, fx: !!uxFx, on: TW.on, state: TW.state, yaw: TW.yaw, apps: Object.keys(UXA).length, stops: uxStops().map((h) => h.t.id), tallest: Math.max(...H.map((h) => mesh["house:" + h.style]?.hi[2] ?? 0)) * HK, half: HALF, islr: ISLR, at: UXAT, tags: [TW.tag, TW.mark].map((e) => (e ? e.style.visibility + "|" + e.innerText : null)) }),

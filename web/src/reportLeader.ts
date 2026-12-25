@@ -32,4 +32,8 @@ ${ask}`;
 export type Asked = { id: string; q: string; at: string };
 const KEY = "aad.office.asks";
 export const askedList = (): Asked[] => { try { const v = JSON.parse(localStorage.getItem(KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x) => x && typeof x.id === "string" && typeof x.q === "string") : []; } catch { return []; } };
+// the checks asked from the UI/UX leader in this browser (her ask box in the gate hall), the same way
+const UXKEY = "aad.office.uxasks";
+export const uxAskedList = (): Asked[] => { try { const v = JSON.parse(localStorage.getItem(UXKEY) ?? "[]"); return Array.isArray(v) ? v.filter((x) => x && typeof x.id === "string" && typeof x.q === "string") : []; } catch { return []; } };
+export const uxAskedAdd = (a: Asked): Asked[] => { const v = [a, ...uxAskedList().filter((x) => x.id !== a.id)].slice(0, 20); try { localStorage.setItem(UXKEY, JSON.stringify(v)); } catch { /* no storage */ } return v; };
 export const askedAdd = (a: Asked): Asked[] => { const v = [a, ...askedList().filter((x) => x.id !== a.id)].slice(0, 20); try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* no storage */ } return v; };

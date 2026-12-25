@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Popup } from "./Popup";
 import { runAllSteps, runSelected, runStep, startRun, stopChain, stopRun, useHarness, usePlanChain, usePlanPicks, usePlanRuns, usePlanSteps,
-  usePlanVersions, useRunById, useRunPrefs, useVersionSteps, type InboxItem, type Plan, type PlanStep, type Run } from "./data";
+  usePlanVersions, useRunById, useRunPrefs, useVersionSteps, type InboxItem, type Plan, type PlanStep, type Project, type Run, type UiApp } from "./data";
 import { PlanSetupHints, RunTargetPicker, folderShort, useRunTarget } from "./runTarget";
 import { planPrompt } from "./Runs";
 import { onSendKey, sendKeyHint } from "./sendKey";
@@ -18,7 +18,8 @@ import { pickOf } from "./PlanParts";
 import { phaseName, phaseOf } from "./phases";
 import { announce } from "./announce";
 import type { Tower } from "./office3d/model";
-import { STATUS_ASK, askedAdd, askedList, leaderPrompt, type Asked } from "./reportLeader";
+import { STATUS_ASK, askedAdd, askedList, leaderPrompt, uxAskedAdd, uxAskedList, type Asked } from "./reportLeader";
+import { appState, checkPrompt } from "./ProjectApps";
 import "./office-orch.css";
 
 const LIVE = new Set(["new", "waiting", "running", "paused", "stopping"]);
@@ -47,7 +48,7 @@ const runTitle = (r: Run, plans: Plan[], names: Map<string, string>) => {
   return (r.sessionId && names.get(r.sessionId)) || (r.ownerText || r.prompt || "Session").split(/\s+/).slice(0, 8).join(" ");
 };
 
-export type Panel = { kind: "now"; show: "live" | "held" | "failed" | "all" } | { kind: "start"; plan: boolean } | { kind: "ask" } | null;
+export type Panel = { kind: "now"; show: "live" | "held" | "failed" | "all" } | { kind: "start"; plan: boolean } | { kind: "ask" } | { kind: "uxask" } | null;
 
 /** The order dock: + Session, + Plan, the live counts, Now; "–" folds it to one chip of counts. */
 export function OrderDock({ live, held, waits, failed, panel, setPanel, onWaits }: { live: number; held: number; waits: number; failed: number; panel: Panel;
@@ -238,6 +239,52 @@ export function AskSheet({ items, onClose, onOpenItem, onOpenSession }: { items:
       <div className="oo-field oo-end"><em>One run reads the projects' records, read-only; the report comes as a card</em>
         <span className="oo-acts"><button className="oo-b oo-go2" disabled={busy} title={STATUS_ASK} onClick={() => go(STATUS_ASK)}>Status report</button>
           <button className="oo-b oo-go" disabled={busy} onClick={() => go()}>{busy ? "Asking" : "Ask ⏎"}</button></span></div>
+      {asked.length > 0 && <p className="oo-sub">Asked · {asked.length}</p>}
+      {asked.slice(0, 5).map((a) => <AskRow key={a.id} a={a} items={items} onOpenItem={onOpenItem} onOpenSession={onOpenSession} />)}
+    </Popup>
+  );
+}
+/** The ask box of the UI/UX leader, in the gate hall of the UI/UX Hall tower (the owner, 2026-12-25: "I want 'check <app>'
+ * from her, like the Report leader's Ask"). Every app with a UI is a row with its state and a Check button; one press
+ * starts one run of the ui-ux checker inside the app's project (the same run as Check on the Projects page), which
+ * writes its measure on the app's row. The checks asked from this browser stand under the list, each with its state. */
+export function UxAskSheet({ projects, items, onClose, onOpenItem, onOpenSession }: { projects: Project[]; items: InboxItem[]; onClose: () => void; onOpenItem?: (id: string) => void; onOpenSession?: (id: string) => void }) {
+  const { t, setRaw, bridges } = useRunTarget("", true);
+  const [change, setChange] = useState(false), [busy, setBusy] = useState(""), [error, setError] = useState(""), [folder, setFolder] = useState("");
+  const [asked, setAsked] = useState<Asked[]>(uxAskedList);
+  const folders = t.bridge?.folders ?? [];
+  const path = folders.some((f) => f.path === folder) ? folder : folders[0]?.path || "";
+  const rows = projects.flatMap((p) => (p.apps ?? []).map((a) => ({ p, a })));
+  const go = async (p: Project, a: UiApp) => {
+    if (t.why) return setError(t.why);
+    if (!path) return setError(`No work folder on ${t.box}. Add one in its bridge settings.`);
+    setBusy(p.id + ":" + a.name); setError("");
+    try {
+      const q = `check ${a.name}`, id = await startRun(t.box, path, checkPrompt(p, a), { model: t.model, effort: t.effort }, true, false, { project: p.id, ownerText: q });
+      setAsked(uxAskedAdd({ id, q: `${q} · ${p.name}`, at: new Date().toISOString() })); announce(`Asked the UI/UX leader to check ${a.name}`);
+    } catch (e) { setError(err(e)); }
+    setBusy("");
+  };
+  return (
+    <Popup className="oo-panel oo-start oo-ask oo-uxask" label="Ask the UI/UX leader" focus={false} onClose={onClose}>
+      <h3>Ask the UI/UX leader <button className="oo-b oo-st" onClick={onClose}>Hide</button></h3>
+      <div className="oo-field"><label>Runs on</label><span className="oo-pill">{[t.box, t.provider === "claude" ? "Claude" : t.provider, t.model, t.effort].filter(Boolean).join(" · ") || "no bridge online"}</span>
+        <button className="oo-b oo-st oo-small" aria-expanded={change} onClick={() => setChange(!change)}>{change ? "Done" : "Change"}</button></div>
+      {change && <div className="oo-change"><RunTargetPicker t={t} bridges={bridges} set={(r) => (setRaw(r), setError(""))} claudeOnly="the checker is a Claude session" compact />
+        <select value={path} onChange={(e) => setFolder(e.target.value)} aria-label="work folder">
+          {!folders.length && <option value="">no work folder on {t.box || "this bridge"}</option>}
+          {folders.map((f) => <option key={f.path} value={f.path}>{folderShort(f)}</option>)}
+        </select></div>}
+      <p className="oo-sub oo-uxsub">Apps with UI · {rows.length}</p>
+      {!rows.length && <p className="oo-sub oo-uxsub">No apps yet. Mark a project's apps on the Projects page, fold "Apps with UI".</p>}
+      {rows.map(({ p, a }) => { const [txt, cls] = appState(a); return (
+        <div className="oo-row" key={p.id + ":" + a.name} data-uxapp={a.name}>
+          <div><span className={"oo-ph " + (cls === "ux-fail" ? "failed" : cls === "ux-clear" ? "live" : "held")}>{txt}</span><b>{a.name}</b><br /><em>{p.name}</em></div>
+          <div className="oo-acts">{a.kind === "build" ? <em>a build has no measure yet</em>
+            : <button className="oo-b oo-go" disabled={!!busy} title={`Start one check of ${a.name} inside ${p.name}`} onClick={() => go(p, a)}>{busy === p.id + ":" + a.name ? "Asking" : "Check"}</button>}</div>
+        </div>); })}
+      {error && <p className="oo-bad">{error}</p>}
+      <div className="oo-field oo-end"><em>One run checks the app inside its project; the measure lands on the app's row</em></div>
       {asked.length > 0 && <p className="oo-sub">Asked · {asked.length}</p>}
       {asked.slice(0, 5).map((a) => <AskRow key={a.id} a={a} items={items} onOpenItem={onOpenItem} onOpenSession={onOpenSession} />)}
     </Popup>
