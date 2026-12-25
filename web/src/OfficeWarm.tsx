@@ -46,12 +46,13 @@ const viewOf = (sc: HTMLElement | null) => (sc ? sc.getBoundingClientRect() : { 
 const scrollBy = (sc: HTMLElement | null, dy: number) => { if (!dy) return; if (sc) sc.scrollTop += dy; else window.scrollBy(0, dy); };
 import "./office-warm.css";
 
-type Where = { at: "town" } | { at: "building"; project: string } | { at: "floor"; project: string; plan: string; view: "list" | "office" };
+// "ship": the hall inside the Report mothership (the owner, 2026-12-25: "The hall inside the ship, the Report tag, tap and fly-in on the ship" / "do it")
+type Where = { at: "town" } | { at: "ship" } | { at: "building"; project: string } | { at: "floor"; project: string; plan: string; view: "list" | "office" };
 /** The live town under every level (the owner, 2026-12-18: "zoom in will match the style and no glitch for user to see"):
  * the floor hands its robots to it through this link. */
 type Bots = { roles: RoleNow[]; onRole: (r: Role) => void } | null;
 type WorldLink = { setBots?: (b: Bots) => void; setLanded?: (at: string) => void; anchors?: Anchors; canvas?: () => HTMLCanvasElement | null };
-type Level = { kind: "town" | "street" | "cut"; id: string; n?: number; N?: number };
+type Level = { kind: "town" | "street" | "cut" | "ship"; id: string; n?: number; N?: number };
 const KEY = "aad.office.where";
 // the Office theme (the owner, 2026-12-17: "create this theme into my office to use as galaxy theme"): town or galaxy
 const THEME = "aad.office.theme";
@@ -160,7 +161,7 @@ export function OfficeMenu({ items, plans, stats, theme, onTheme, sky = true }: 
 }
 
 function Path({ w, towers, plans, go }: { w: Where; towers: Tower[]; plans: Plan[]; go: (w: Where) => void }) {
-  const t = w.at !== "town" ? towers.find((x) => x.id === w.project) : undefined;
+  const t = w.at !== "town" && w.at !== "ship" ? towers.find((x) => x.id === w.project) : undefined;
   const p = w.at === "floor" ? plans.find((x) => x.id === w.plan) : undefined;
   return (
     <nav className="ow-path" aria-label="Where you are">
@@ -186,7 +187,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem, onOpenSession }: { plans
   // animation like current"): one camera move, never a fade to blank and a new start. In: the level you are on stays and
   // grows around the tapped tower or floor while the inside grows out of that same spot to fill the view. Out: the inside
   // shrinks back into the spot it came from while the outside comes back around it. Both levels are on screen the whole move.
-  const depthOf = (x: Where) => (x.at === "town" ? 0 : x.at === "building" ? 1 : 2);
+  const depthOf = (x: Where) => (x.at === "town" ? 0 : x.at === "building" || x.at === "ship" ? 1 : 2);
   const inWorld = (x: Where) => !(x.at === "town" && theme === "galaxy");
   const link = useRef<WorldLink>({});
   // where the camera has landed ("street:<project>"): the building's front and floor list show only then
@@ -272,7 +273,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem, onOpenSession }: { plans
     return () => { ro.disconnect(); window.removeEventListener("resize", fit); };
   }, [!!projects && !!all]);
   const zoom = (node: React.ReactNode) => {
-    const key = depth + ":" + (w.at !== "town" ? w.project : "") + ":" + (w.at === "floor" ? w.plan : "");
+    const key = depth + ":" + (w.at !== "town" && w.at !== "ship" ? w.project : w.at) + ":" + (w.at === "floor" ? w.plan : "");
     if (!trans) last.current = { key, node };
     return (
       <div ref={wrapRef} className="ow-zoomwrap" data-zoom={trans?.dir ?? "none"} style={fitH ? { height: fitH } : undefined} onClickCapture={(e) => {
@@ -327,7 +328,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem, onOpenSession }: { plans
   if (!projects || !all) return <p className="muted">Loading the town</p>;
   // a short read gap (the plan list refreshing) never moves you: the place waits, with a way back
   const gap = (what: string) => <div className="ow"><Path w={{ at: "town" }} towers={towers} plans={plans} go={go} /><p className="muted">Reading {what}</p><button className="ow-back" onClick={() => go({ at: "town" })}>‹ Back</button></div>;
-  if (w.at !== "town" && !towers.some((t) => t.id === w.project)) return gap("the project");
+  if (w.at !== "town" && w.at !== "ship" && !towers.some((t) => t.id === w.project)) return gap("the project");
   const sumXp = (ps: Plan[]) => ps.reduce((a, p) => a + (xp?.[p.id]?.xp ?? 0), 0);
   const daysOf = (ps: Plan[]) => ps.flatMap((p) => xp?.[p.id]?.days ?? []);
   // the orchestration parts, the same in the town and the galaxy (the owner, 2026-12-20: "yes the dock in galaxy theme")
@@ -357,12 +358,12 @@ export function OfficeWarm({ plans: _shown, onOpenItem, onOpenSession }: { plans
   // town, building and floor are one live 3D town (the owner, 2026-12-18): the camera flies between them; the building's
   // approved front stands over the street ("B. Approved front, live town behind"), the floor is the house cut open
   // ("B. Near walls low"), so nothing on screen swaps
-  const tower = w.at !== "town" ? towers.find((t) => t.id === w.project)! : undefined;
+  const tower = w.at !== "town" && w.at !== "ship" ? towers.find((t) => t.id === w.project)! : undefined;
   const plan = w.at === "floor" ? plans.find((p) => p.id === w.plan) : undefined;
   if (w.at === "floor" && !plan) return gap("the plan");
   // the floor opens at its own storey: floor n of N, as the floor rows number it (1 = ground, the newest plan on top)
   const fi = tower && plan ? tower.plans.findIndex((p) => p.id === plan.id) : -1;
-  const lv: Level = w.at === "town" ? { kind: "town", id: "" } : w.at === "building" ? { kind: "street", id: w.project }
+  const lv: Level = w.at === "town" ? { kind: "town", id: "" } : w.at === "ship" ? { kind: "ship", id: "" } : w.at === "building" ? { kind: "street", id: w.project }
     : { kind: "cut", id: w.project, ...(tower && fi >= 0 ? { n: tower.plans.length - fi, N: tower.plans.length } : {}) };
   const total = sumXp(plans);
   const best = xp ? [...plans].sort((a, b) => (xp[b.id]?.week ?? 0) - (xp[a.id]?.week ?? 0))[0] : undefined;
@@ -372,7 +373,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem, onOpenSession }: { plans
       <div className="ow" data-office={w.at} data-project={tower?.id} data-plan={plan?.id}>
         {/* the corner: ≡ and the place's title only, like the galaxy (the owner, 2026-12-18: "the building town need the top left
             corner reduce work, and fullscreen town view like galaxy theme"); the level, the theme and what waits sit in the ≡ menu */}
-        <Town towers={towers} level={lv} link={link} onPick={(id) => go({ at: "building", project: id })} free={free} onOpenSession={onOpenSession}
+        <Town towers={towers} level={lv} link={link} onPick={(id) => go({ at: "building", project: id })} onShip={() => go({ at: "ship" })} free={free} onOpenSession={onOpenSession}
           menu={<OfficeMenu items={open} plans={plans} theme="town" onTheme={setTheme}
             stats={xp ? [["Level", `${level(total)} · ${total} XP · streak ${streak(daysOf(plans), now)} d`,
               `Company level ${level(total)}, next level at ${level(total) * XP_LEVEL} XP. Team of the week: ${best && (xp[best.id]?.week ?? 0) > 0 ? `${best.title} (+${xp[best.id].week} XP)` : "no approved work this week"}`]] : [["Level", "reading"]]} />} />
@@ -389,6 +390,16 @@ export function OfficeWarm({ plans: _shown, onOpenItem, onOpenSession }: { plans
               onPick={(f) => go({ at: "floor", project: tower.id, plan: f.plan.id, view: "office" })} />
           </div>
         )}
+        {/* the hall inside the mothership: the corner only (≡, Back, the place), once the camera has landed */}
+        {w.at === "ship" && landed === "ship:" && (
+          <div className="ow-over ow-over-b ow-over-s" key="ship">
+            <div className="ow-head ow-head-c">
+              <OfficeMenu items={open} plans={plans} stats={[["Projects", String(towers.length)]]} />
+              <button className="ow-cm-t" title="Back to the town from the mothership" onClick={() => go({ at: "town" })}><span aria-hidden="true">‹{" "}</span>Back</button>
+              <span className="ow-cm-t ow-tc-t" title="The hall of the Report mothership: one avatar per project, the Report leader on the dais. Tap a project's name to go to its house.">Report · hall</span>
+            </div>
+          </div>
+        )}
         {w.at === "floor" && plan && <Floor key={"f:" + plan.id} plan={plan} w={w} go={go} xp={xp?.[plan.id]} now={now} onOpenItem={onOpenItem} link={link} />}
       </div>
       {w.at === "floor" && plan && w.view === "office" && <RunStrip key={"s:" + plan.id} plan={plan} />}
@@ -397,7 +408,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem, onOpenSession }: { plans
   );
 }
 
-function Town({ towers, onPick, menu, level: lv = { kind: "town", id: "" }, link, free = [], onOpenSession }: { towers: Tower[]; onPick: (id: string, door?: DOMRect) => void;
+function Town({ towers, onPick, onShip, menu, level: lv = { kind: "town", id: "" }, link, free = [], onOpenSession }: { towers: Tower[]; onPick: (id: string, door?: DOMRect) => void; onShip?: () => void;
   menu?: React.ReactNode; level?: Level; link?: React.MutableRefObject<WorldLink>; free?: FreeSess[]; onOpenSession?: (id: string) => void }) {
   const lvRef = useRef(lv); lvRef.current = lv;
   const atTown = lv.kind === "town";
@@ -419,6 +430,8 @@ function Town({ towers, onPick, menu, level: lv = { kind: "town", id: "" }, link
   // sessions with no plan: a tag per walker (live), one on the hall; a tap opens the session's card or the hall's list
   const freeTags = useRef<Record<string, HTMLElement | null>>({}), hallTag = useRef<HTMLButtonElement | null>(null);
   const [freeCard, setFreeCard] = useState<{ kind: "walker"; id: string } | { kind: "hall" } | null>(null);
+  // the mothership: its "Report" tag in the town (a tap on it or on the ship flies into its hall), the leader's tag in the hall
+  const shipTag = useRef<HTMLButtonElement | null>(null), leaderTag = useRef<HTMLSpanElement | null>(null);
   const freeRef = useRef(free); freeRef.current = free;
   const freeKey = free.map((x) => x.id + (x.live ? 1 : 0)).join(",");
   useEffect(() => { scene.current?.free(free, freeTags.current, hallTag.current); }, [freeKey]);
@@ -438,6 +451,7 @@ function Town({ towers, onPick, menu, level: lv = { kind: "town", id: "" }, link
     if (lvRef.current.kind !== "town") scene.current.focus(lvRef.current.kind, lvRef.current.id, lvRef.current.n, lvRef.current.N);
     scene.current.roles(botsRef.current?.roles ?? [], botTags.current);
     scene.current.free(freeRef.current, freeTags.current, hallTag.current);
+    scene.current.shipTags(shipTag.current, leaderTag.current);
     (window as unknown as { __town?: unknown }).__town = scene.current; // read by the Office checks, as the galaxy's __galaxy
     scene.current.land((k, id) => link?.current.setLanded?.(k + ":" + id));
     if (link) { link.current.anchors = (id, n, mx) => scene.current?.anchors(id, n, mx) ?? null; link.current.canvas = () => box.current?.querySelector("canvas") ?? null; }
@@ -499,7 +513,7 @@ function Town({ towers, onPick, menu, level: lv = { kind: "town", id: "" }, link
         </div>
       )}
       {/* the turn chips, Whole town, time and weather left the scene (the owner, 2026-12-20: "remove the turn button and the whole town button, move weather and time button to top left hamburger button"); Q / E turn, T time, W weather */}
-      <EngineView run={run} fill label="Town: one house per project" onTap={(x, y) => { if (dragged.current) return; const id = scene.current?.hit(x, y); if (id === "__hall") setFreeCard({ kind: "hall" }); else if (id) pick(id); else setOpenTag(""); }}>
+      <EngineView run={run} fill label="Town: one house per project" onTap={(x, y) => { if (dragged.current) return; const id = scene.current?.hit(x, y); if (id === "__hall") setFreeCard({ kind: "hall" }); else if (id === "__ship") onShip?.(); else if (id) pick(id); else setOpenTag(""); }}>
       {towers.map((t) => {
         const waits = t.floors.reduce((a, f) => a + f.waits, 0), at = t.floors.reduce((a, f) => a + f.working, 0);
         return (
@@ -522,6 +536,13 @@ function Town({ towers, onPick, menu, level: lv = { kind: "town", id: "" }, link
         title="Sessions with no plan that ended in the last 24 hours">
         <i className="ow-hall-dot" />Free work hall{free.filter((x) => !x.live).length > 0 && <u className="h">{free.filter((x) => !x.live).length} ended</u>}
       </button>}
+      <button ref={shipTag} className="ow-label ow-tower-tag ow-free-tag" data-ship="tag" style={{ visibility: "hidden" }} onClick={(e) => { e.stopPropagation(); if (!dragged.current) onShip?.(); }}
+        title="The Report mothership: tap to fly into its hall">
+        <i className="ow-ship-dot" />Report
+      </button>
+      <span ref={leaderTag} className="ow-label ow-tower-tag ow-free-tag ow-leader-tag" data-ship="leader" style={{ visibility: "hidden" }} title="The Report leader">
+        <i className="ow-ship-dot" />Report · Leader
+      </span>
       {bots && bots.roles.map((r) => (
         <button key={r.role} ref={(e) => { botTags.current[r.role] = e; }} className="ow-label ow-robot-tag" data-robot={r.role} style={{ visibility: "hidden" }}
           onClick={(e) => { e.stopPropagation(); bots.onRole(r.role); }} title={`${ROLE_NAME[r.role]}: open its runs`}>

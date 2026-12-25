@@ -192,7 +192,19 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const knob = (k: string, d: number) => { try { const v = Number(sessionStorage.getItem(k)); return v > 0 ? v : d; } catch { return d; } };
   const SHIPK = knob("aad.office.shipk", 1), TOWNN = Math.round(knob("aad.office.townn", FREEK ? 40 : 0));
   let SK = "W"; try { SK = sessionStorage.getItem("aad.office.ship") || "W"; } catch { /* no storage */ }   // W: the short ship, no tower bridge (the owner, 2026-12-24: "B. Short ship, 55.5")
-  const SHIP = { x: 0, y: 12, z: 18.5, yaw: 0, cx: 0, cy: 0, hold: null as number | null, r: 11 };
+  const SHIP = { x: 0, y: 12, z: 18.5, yaw: 0, cx: 0, cy: 0, hold: null as number | null, r: 11, a: 0, off: 0, lv: 0, zn: 18.5 };
+  // the hall inside the ship (the owner, 2026-12-24: "Need a new hall for the mothership which is very big. Each agent avatar
+  // is the project name inside this hall, the leader will be the main interact agent"; 2026-12-25: "The hall inside the
+  // ship, the Report tag, tap and fly-in on the ship" / "do it"): public/town3d/shiphall.bin + .json (scripts/town/ship/
+  // hall_kit.py, export_hall.py), loaded the first time the camera flies into the ship. The ship stops and lies level, it is
+  // cut open at its deck (all above goes, as in a house), and the hall stands where its cathedral stood.
+  type HallMan = { hx: number; hy: number; wh: number; pk: number; at: number[]; cut: number; plinth: number; top: number; leader: number[]; table: number[]; lamps: number[][]; people: string[];
+    slots: { x: number; y: number; face: number; win: number[]; cloth: number[]; side: string }[]; meshes: M3[]; vbytes: number };
+  let hallMan: HallMan | null = null, hallFile: Promise<void> | null = null;
+  const loadShipHall = () => hallFile ??= Promise.all([fetch(base + "shiphall.json").then((r) => r.json()), fetch(base + "shiphall.bin").then((r) => r.arrayBuffer())])
+    .then(([hm, hb]: [HallMan, ArrayBuffer]) => { for (const m of hm.meshes) id["shiphall|" + m.name] = eng.add_mesh(new Uint8Array(hb, m.v0, m.nv * 24), new Uint32Array(hb, hm.vbytes + m.i0, m.ni)); hallMan = hm; lampKey = ""; })
+    .catch(() => { hallFile = null; });
+  const HALL_AT = [-1.85, 0, 1.75], HALL_HX = 6.4, HALL_HY = 2.5;   // the hall's middle in ship space and its half sizes, until its file is read
   try { const [sm, sb] = await Promise.all([fetch(base + "ship-" + SK + ".json").then((r) => (r.ok ? r.json() : null)), fetch(base + "ship-" + SK + ".bin").then((r) => (r.ok ? r.arrayBuffer() : null))]);
     if (sm && sb) { for (const m of sm.meshes) { if (m.name === "ship") mesh.ship = m as M3; id[m.name] = eng.add_mesh(new Uint8Array(sb, m.v0, m.nv * 24), new Uint32Array(sb, sm.vbytes + m.i0, m.ni)); } ship = sm; } } catch { /* no ship in this build */ }
   // PREVIEW (the owner, 2026-12-24: "A. Bigger city", "Draw more thing to the map, current one is too empty, and the island
@@ -324,7 +336,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   // and the house's floor cut open ("B. Near walls low"); a move between them is one camera flight
   type Cam = { tx: number; ty: number; tz: number; yaw: number; pitch: number; dist: number };
   // the open floor: n of N (1 = ground); the top floor (n = N, or none given) is the prebuilt roof-off cut
-  let focus: { kind: "town" | "street" | "cut"; id: string; n?: number; N?: number } = { kind: "town", id: "" };
+  let focus: { kind: "town" | "street" | "cut" | "ship"; id: string; n?: number; N?: number } = { kind: "town", id: "" };
   // line: the eye goes on one straight line at one heading, no turn (the owner, 2026-12-18: "I want the camera view zoom
   // directly into the building then the floor list will show up as the details, not rotate then zoom")
   let fly: { from: Cam; to: Cam; t0: number; ms: number; line: boolean } | null = null, flyU = 1, townCam: Cam | null = null;
@@ -375,6 +387,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const wide = () => { const c = st.canvas, a = c.clientWidth && c.clientHeight ? c.clientWidth / c.clientHeight : VW / VH; return Math.min(2.4, Math.max(1, VW / VH / a)); };
   const clampCam = (c: { tx: number; ty: number; pitch: number; dist: number }) => {
     if (focus.kind === "cut") { c.pitch = Math.max(0.35, Math.min(1.5, c.pitch)); c.dist = Math.max(1.2, Math.min(12 * wide(), c.dist)); return; }
+    if (focus.kind === "ship") { c.pitch = Math.max(0.3, Math.min(1.5, c.pitch)); c.dist = Math.max(3, Math.min(70, c.dist)); return; }
     if (focus.kind === "street") return;
     c.pitch = Math.max(0.14, Math.min(1.53, c.pitch)); c.dist = Math.max(7, Math.min(Math.max(115, 64 * FK) * wide(), c.dist));
     const lim = HALF; c.tx = Math.max(-lim, Math.min(lim, c.tx)); c.ty = Math.max(-lim, Math.min(lim, c.ty)); };
@@ -393,6 +406,9 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     const ch = cut && focus.kind === "cut" ? H.find((h) => h.t.id === focus.id) : undefined;
     if (ch && cut) { const { zf, k, rx, ry } = openOf(ch);
       for (const [dx, dy] of [[-0.6, -0.45], [-0.6, 0.45], [0.15, 0], [0.95, 0]]) out.unshift(ch.x + rx + dx * k, ch.y + ry + dy * k, zf + 0.55 * k, 1.3 * k, 1, 0.86, 0.66, 0.9); }
+    // the ship's hall, lit by its own lamps while the camera is inside (the ship is held still then)
+    if (focus.kind === "ship" && hallMan) { const c = Math.cos(SHIP.yaw), sn = Math.sin(SHIP.yaw), A = hallMan.at;
+      for (const l of hallMan.lamps) { const lx = A[0] + l[0], ly = A[1] + l[1]; out.unshift(SHIP.x + c * lx - sn * ly, SHIP.y + sn * lx + c * ly, SHIP.z + A[2] + l[2], l[3], l[4], l[5], l[6], l[7]); } }
     return out.slice(0, 64 * 8);
   };
   // the camera block for the engine (mesh.wgsl U), one buffer for the whole run: 56 floats of camera and sun, 64 lamps,
@@ -428,6 +444,13 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   // loaded the first time one walks), an ended one walks into the Free work hall (the owner, 2026-12-19)
   const walk = hall ? (FREE ? makeWalk([], hall, chainsOf(L.segs), WALK.inner) : makeWalk(avenuesOf(man.houses), hall, chainsOf(L.segs))) : null, WK = 0.9, LOOKS = ["PO", "Leader", "Dev", "DBA", "QA"];
   let freeTags: Record<string, HTMLElement | null> = {}, hallTag: HTMLElement | null = null, freeLive = 0;
+  let shipTag: HTMLElement | null = null, leaderTag: HTMLElement | null = null;
+  // the hall now (for the tags and the checks): where each project's avatar's head is, the leader's, which walls stand whole
+  let hallAt: Record<string, V3> = {}, leaderAt: V3 | null = null, leaderFt: V3 | null = null, hallWalls = "", hallOver = 0;
+  // the avatars' feet, and the hall on screen (its top edge, its bottom edge, its middle, in view units): the names stand
+  // in rows outside the hall, the far side's above it and the near side's below it, each with a leader to its avatar
+  let hallFt: Record<string, V3> = {}, hallScr: { top: number; bot: number; mid: number; left: number; right: number; midx: number } | null = null;
+  const smooth = (v: number) => { const c = Math.max(0, Math.min(1, v)); return c * c * (3 - 2 * c); };
   // instances: one growing buffer, written in place each frame
   let IB = new Float32Array(INST * 1024), iN = 0;
   const drops = Array.from({ length: 700 }, (_, i) => ({ x: fr(Math.sin(i * 12.9898) * 43758.5) * 2 - 1, y: fr(Math.sin(i * 78.233) * 24634.6) * 2 - 1, z: fr(Math.sin(i * 3.7) * 9173.1), s: 0.7 + fr(Math.sin(i * 1.3) * 5531.7) * 0.6 }));
@@ -554,7 +577,11 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     // 2 mm, so from high up the roads fought the grass and flickered (the owner, 2026-12-18: "the town view got shuttering
     // and broken frame when the view goes higher and when view from top then all the street is broken"). Nothing sits
     // between the eye and that top, and half the height keeps the near plane clear of the frame's corners.
-    VP = mul(persp(FOV, view.aspect, Math.max(0.3, (e[2] - (ship ? 38 : 15)) * 0.5), FAR), look(e, [view.tx, view.ty, view.tz]));
+    // the sky dome stands round the camera; on an upright screen the camera backs off so far that the ship on the far side
+    // of its circle stood outside a dome of 300 and was not seen at all (found 2026-12-25): the dome and the far plane
+    // now reach past the ship's circle at any distance
+    const SKYR = ship ? Math.max(300, view.dist * Math.cos(view.pitch) + 20 * BK + 45) : 300;
+    VP = mul(persp(FOV, view.aspect, Math.max(0.3, (e[2] - (ship ? 38 : 15)) * 0.5), Math.max(FAR, SKYR * 1.25 + e[2])), look(e, [view.tx, view.ty, view.tz]));
     const night = view.tod === "night" ? 1 : 0;
     lampGrid();
     CAM.set(VP, 0); CAM.set(shadowVP, 16); CAM.set(e, 32); CAM[35] = t; CAM.set(SUN, 36); CAM[39] = night;
@@ -587,16 +614,55 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
           else if (d.k === 2) { const a = d.ph + t * d.w; put(id["isl:boat"], trs(Math.cos(a) * d.r, Math.sin(a) * d.r, -0.2 + 0.04 * Math.sin(t * 1.3 + d.ph), a + (d.w > 0 ? Math.PI / 2 : -Math.PI / 2), 0.05 * Math.sin(t * 1.1 + d.ph), 1.6)); }
           else { const a = d.ph + t * d.w; put(id[Math.floor(d.ph * 10) % 2 ? "isl:balloon:0" : "isl:balloon:1"], trs(Math.cos(a) * d.r, Math.sin(a) * d.r, d.z + 0.35 * Math.sin(t * 0.4 + d.ph), a, 0, 1.15)); } } }
       else put(sandId, trsS(0, 0, -0.34, 0, HALF + 1.1, HALF + 1.1, 0.3));
-      put(seaId, trsS(e[0], e[1], -0.16, 0, 395, 395, 1)); put(skyId, trsS(e[0], e[1], -3, 0, 300, 300, 300));
+      put(seaId, trsS(e[0], e[1], -0.16, 0, 395, 395, 1)); put(skyId, trsS(e[0], e[1], -3, 0, SKYR, SKYR, SKYR));
       for (const c of CLOUDS) { const a = c.a + t * 0.004, x = Math.cos(a) * c.r, y = Math.sin(a) * c.r;
         for (let j = 0; j < 5; j++) { const o = (j - 2) * c.s * 0.62, w = c.s * (1 - 0.14 * Math.abs(j - 2)) * (j % 2 ? 0.8 : 1); put(puffId, trsS(x + o * Math.cos(c.k), y + o * Math.sin(c.k), c.z + (j % 2 ? 0.5 : 0) * c.s * 0.3, c.k, w, w * 0.8, w * 0.42)); } }
       // the circle's middle glides to the far side of the town from the camera; the ship flies the circle, nose first
-      SHIP.cx += (-7 * BK * Math.cos(view.yaw) - SHIP.cx) * 0.012; SHIP.cy += (-7 * BK * Math.sin(view.yaw) - SHIP.cy) * 0.012;
-      const a = SHIP.hold ?? t * 0.07, cz = Math.cos(a), sz = Math.sin(a); SHIP.x = SHIP.cx + SHIP.r * cz; SHIP.y = SHIP.cy + SHIP.r * sz; SHIP.yaw = a + Math.PI / 2;
+      // in the hall view the ship stops where it is and comes level (lv 0 to 1); its circle's middle stays put
+      const inShip = focus.kind === "ship"; SHIP.lv += ((inShip ? 1 : 0) - SHIP.lv) * (1 - Math.exp(-dt / 220)); if (SHIP.lv > 0.999) SHIP.lv = 1; if (SHIP.lv < 0.001) SHIP.lv = 0;
+      if (!inShip) { SHIP.cx += (-7 * BK * Math.cos(view.yaw) - SHIP.cx) * 0.012; SHIP.cy += (-7 * BK * Math.sin(view.yaw) - SHIP.cy) * 0.012; }
+      const a = SHIP.hold ?? t * 0.07 + SHIP.off, cz = Math.cos(a), sz = Math.sin(a); SHIP.a = a; SHIP.x = SHIP.cx + SHIP.r * cz; SHIP.y = SHIP.cy + SHIP.r * sz; SHIP.yaw = a + Math.PI / 2;
       // the ship's own matrix: turned to its heading, banked into its turn; every moving part rides on it
-      const z = SHIP.z + Math.sin(t * 0.35) * 0.3, cy2 = Math.cos(SHIP.yaw), sy2 = Math.sin(SHIP.yaw), roll = SHIP.hold === null ? -0.11 : -0.11, cr = Math.cos(roll), sr = Math.sin(roll);
+      const z = SHIP.z + Math.sin(t * 0.35) * 0.3 * (1 - SHIP.lv), cy2 = Math.cos(SHIP.yaw), sy2 = Math.sin(SHIP.yaw), roll = -0.11 * (1 - SHIP.lv), cr = Math.cos(roll), sr = Math.sin(roll);
       const K = SHIPK, SM = [cy2 * K, sy2 * K, 0, 0, -sy2 * cr * K, cy2 * cr * K, sr * K, 0, sy2 * sr * K, -cy2 * sr * K, cr * K, 0, SHIP.x, SHIP.y, z, 1];
-      put(id.ship, SM); shipM = SM;
+      SHIP.zn = z;
+      // the cut: a level plane comes down from above the spires to the deck while the camera flies in (all above it goes,
+      // the hull shows its inner side); then the hall rises from its floor; then its people stand in it
+      const HMn = hallMan, A = HMn?.at ?? HALL_AT, cutZ = HMn?.cut ?? 1.73, topZ = (mesh.ship?.hi[2] ?? 20) + 0.5;
+      const open = inShip ? (fly ? smooth((flyU - 0.06) / 0.5) : 1) : 0, rise = inShip && HMn && SHIP.lv > 0.98 ? (fly ? smooth((flyU - 0.58) / 0.34) : 1) : 0;
+      const cutW = open > 0 ? z + K * (topZ + (cutZ - topZ) * open) : 0;
+      put(id.ship, SM, 0, 0, 1, 1, 1, cutW); shipM = SM;
+      hallAt = {}; hallFt = {}; hallScr = null; leaderAt = null; leaderFt = null; hallWalls = ""; hallOver = 0;
+      if (rise > 0 && HMn) {
+        const hid = (n: string) => id["shiphall|" + n], HM = [...mulM(SM, trs(A[0], A[1], A[2]))], at3 = (lx: number, ly: number, lz: number): V3 => { const q = xf(HM, [lx, ly, lz, 1]); return [q[0], q[1], q[2]]; };
+        const hcut = rise < 1 ? z + K * (A[2] - HMn.plinth - 0.05 + rise * (HMn.top + HMn.plinth + 1.3)) : 0;
+        put(hid("hall"), HM, 0, 0, 1, 1, 1, hcut);
+        // the walls that face away from the camera stand whole; the ones nearest it stay low (the same rule as a house's)
+        const C = at3(0, 0, 0), ex = e[0] - C[0], ey = e[1] - C[1], lx = cy2 * ex + sy2 * ey, ly = -sy2 * ex + cy2 * ey, el = Math.hypot(lx, ly) || 1; const full: Record<string, boolean> = {};
+        for (const [sd, nx, ny] of [["N", 0, 1], ["S", 0, -1], ["E", 1, 0], ["W", -1, 0]] as const) { full[sd] = (nx * lx + ny * ly) / el <= 0.3; if (full[sd]) { put(hid("hall:wall:" + sd), HM, 0, 0, 1, 1, 1, hcut); hallWalls += sd; } }
+        // a bay per project, in the town's order from the dais down: its window, floor pad and banner in its colour, its
+        // house on the map table; bays past the projects keep a dim warm window
+        const tb = HMn.table, pk = HMn.pk * K, live = rise >= 1 && flyU > 0.9;
+        HMn.slots.forEach((sl, i) => { const h = H[i], c = h ? hex(h.t.colour) : [0.3, 0.24, 0.16], g = h ? 1 : 0.45;
+          if (full[sl.side]) { put(hid("hall:pane"), mulM(HM, trs(sl.win[0], sl.win[1], 0, sl.win[2])), 0, 0, c[0] * g, c[1] * g, c[2] * g, hcut); if (h) put(hid("hall:cloth"), mulM(HM, trs(sl.cloth[0], sl.cloth[1], 0, sl.cloth[2])), 0, 0, c[0], c[1], c[2], hcut); }
+          if (!h) return;
+          put(hid("hall:pad"), mulM(HM, trs(sl.x, sl.y, 0)), 0, 0, c[0], c[1], c[2], hcut);
+          const ba = -Math.PI / 2 + i * 2 * Math.PI / Math.max(8, Math.min(H.length, HMn.slots.length)), bh = 0.07 + 0.02 * Math.min(12, h.t.floors.length);
+          put(hid("hall:blk"), mulM(HM, trsS(tb[0] + 0.42 * Math.cos(ba), tb[1] + 0.42 * Math.sin(ba), tb[2], ba, 0.075, 0.075, bh)), 0, 0, c[0], c[1], c[2], hcut);
+          if (!live) return;
+          // the project's avatar: the Leader of its own house (the person the owner knows from its floors), on its pad
+          const w = at3(sl.x, sl.y, 0); person("shiphall|", HMn.people.includes(h.style) ? h.style : "core", w[0], w[1], w[2], pk, sl.face + SHIP.yaw, poseOf("roam", t, 0, i));
+          hallAt[h.t.id] = [w[0], w[1], w[2] + pk * (RIG.height + 0.07)]; hallFt[h.t.id] = w; });
+        { const cs = (zz: number) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => proj(at3(sx * (HMn.hx + 0.3), sy * (HMn.hy + 0.3), zz)) ?? [NaN, NaN]), tp = cs(HMn.wh + 0.6), bt = cs(-HMn.plinth), md = proj(at3(0, 0, 0)), all = [...tp, ...bt];
+          if (md && !all.some((q) => Number.isNaN(q[0]))) hallScr = { top: Math.min(...tp.map((q) => q[1])), bot: Math.max(...bt.map((q) => q[1])), mid: md[1], left: Math.min(...all.map((q) => q[0])), right: Math.max(...all.map((q) => q[0])), midx: md[0] }; }
+        hallOver = Math.max(0, H.length - HMn.slots.length);
+        for (let q = 0; q < 2; q++) put(hid("hall:ring"), mulM(HM, trs(tb[0], tb[1], tb[2] + 0.17, t * (q ? -0.7 : 0.9), q ? 1.1 : 0.5, 1.15)), 0, 0, 1, 1, 1, hcut);
+        if (live) { const L = HMn.leader, w = at3(L[0], L[1], L[2]), br = 0.03 * Math.sin(t * 1.3);
+          // the Report leader on the dais, reading from his scroll
+          person("shiphall|", "admiral", w[0], w[1], w[2], pk, L[3] + SHIP.yaw, { dz: 0, th: [0, 0], sh: [0, 0], ua: [0.04, -0.55 + br], fa: [-0.18, -1.5 + br] });
+          leaderAt = [w[0], w[1], w[2] + pk * (RIG.height + 0.1)]; leaderFt = w; }
+      }
+      const shieldK = 1 - open, deckOnly = open > 0.5;
       // the void shield: 5 s on, 5 s off. On: the light runs from the bow to the stern in 0.9 s, then holds, with a slow
       // flicker and a ripple that runs down the hull every 1.7 s. Off: it folds back from the stern to the bow in 0.6 s.
       if (shieldIds.length) { const ph = SHIELD.hold ?? (t % (S_ON + S_OFF)), SMs = mulM(SM, trs(-0.6, 0, SHZ)); SHIELD.on = ph < S_ON ? 1 : 0;
@@ -607,11 +673,12 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
             if (ph < S_ON + S_OUT) g = sm((fq - u) / S_SOFT) * steady + (f < 1.3 ? 0.9 * Math.exp(-Math.pow((u - fq + S_SOFT / 2) * 5, 2)) * sm(f * 6) : 0); }
           else if (ph < S_ON) { const f = ph / S_IN; g = u < f ? steady + 2.2 * Math.exp(-Math.pow((u - f) * 10, 2)) : 0; }
           else if (ph < S_ON + S_OUT) { const f = 1 - (ph - S_ON) / S_OUT; g = u < f ? 0.62 + 2.6 * Math.exp(-Math.pow((u - f) * 10, 2)) : 0; }
-          if (view.tod !== "night") g *= SDAY; if (g > 0.004) put(shieldIds[b], SMs, 0, 0, g, g, g); } }
+          if (view.tod !== "night") g *= SDAY; g *= shieldK; if (g > 0.004) put(shieldIds[b], SMs, 0, 0, g, g, g); } }
       // the great turrets sweep slowly, each in its own time; the radar turns; the running lights pulse, the white ones flash
-      for (const q of ship.turrets) put(id["ship:turret"], mulM(SM, trs(q[0], q[1], q[2], q[4] * Math.PI / 180 + 0.5 * Math.sin(t * 0.22 + q[5]), 0, q[3])));
-      for (const q of ship.radars) put(id["ship:radar"], mulM(SM, trs(q[0], q[1], q[2], t * 1.3, 0, q[3])));
-      for (const q of ship.lights) { const on = q[3] === 2 ? (fr(t * 0.9) < 0.1 || (fr(t * 0.9) > 0.2 && fr(t * 0.9) < 0.3) ? 1 : 0) : 0.7 + 0.3 * Math.sin(t * 2.2 + q[3] * 3);
+      // in the hall view only what stands on the deck stays (the turrets before the hall), nothing that stood on what is cut off
+      for (const q of ship.turrets) if (!deckOnly || q[2] <= cutZ + 0.05) put(id["ship:turret"], mulM(SM, trs(q[0], q[1], q[2], q[4] * Math.PI / 180 + 0.5 * Math.sin(t * 0.22 + q[5]), 0, q[3])));
+      for (const q of ship.radars) if (!deckOnly) put(id["ship:radar"], mulM(SM, trs(q[0], q[1], q[2], t * 1.3, 0, q[3])));
+      for (const q of ship.lights) { if (deckOnly && q[2] > cutZ) continue; const on = q[3] === 2 ? (fr(t * 0.9) < 0.1 || (fr(t * 0.9) > 0.2 && fr(t * 0.9) < 0.3) ? 1 : 0) : 0.7 + 0.3 * Math.sin(t * 2.2 + q[3] * 3);
         if (on > 0) put(lampIds[q[3]], mulM(SM, trs(q[0], q[1], q[2], 0, 0, 0.14 * on))); }
       // the engines: three flames inside one another per bell (blue, pale, white), four shock diamonds that run down the
       // flame, a flicker on length and width, a slow surge of thrust every 16 s
@@ -652,45 +719,71 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     // name tags above each house; a tag never sits on another (the owner's label rule, 2026-12-16: "invent the new way for
     // the lanel display"): nearer and busier houses keep their place, the others step up above them, with a thin leader
     fno++; const cw = cv.clientWidth || 1, chh = cv.clientHeight || 1, placed: number[][] = [];
-    const order = H.map((h) => { const m = mesh["house:" + h.style]; const top = proj([h.x, h.y, (m?.hi[2] ?? 2) * HK + 0.5]), foot = proj([h.x, h.y, (m?.hi[2] ?? 2) * HK]);
+    const inHall = focus.kind === "ship";
+    const order = H.map((h) => { const m = mesh["house:" + h.style]; const top = inHall ? (hallAt[h.t.id] ? proj(hallAt[h.t.id]) : null) : proj([h.x, h.y, (m?.hi[2] ?? 2) * HK + 0.5]), foot = proj([h.x, h.y, (m?.hi[2] ?? 2) * HK]);
       const busy = h.t.floors.reduce((a, f) => a + f.waits * 10 + f.working, 0), d = Math.hypot(h.x - e[0], h.y - e[1]); return { h, top, foot, key: -busy * 100 + d }; }).sort((a, b) => a.key - b.key);
     // on a phone (the canvas stands upright) the town is far and its houses share a small patch, so the name tags piled up
     // over the ship and under the corner; there each house shows a state dot and its name comes on a tap (the owner,
     // 2026-12-25: "C. Dots on the phone, names on tap"). The dots are placed first; the one opened name goes last, above them.
     const dots = cw < chh;
     if (dots) order.sort((a, b) => +(tags[a.h.t.id]?.dataset.open === "1") - +(tags[b.h.t.id]?.dataset.open === "1"));
+    if (inHall && !dots) placed.push([0, 0, 620 / cw * VW, 72 / chh * VH], [0, VH - 86 / chh * VH, VW, VH]);   // the hall's corner chips and the dock: no name on them
     for (const o of order) {
       const el = tags[o.h.t.id]; if (!el) continue; const p = o.top;
       if (dots !== (el.dataset.dot === "1")) { if (dots) el.dataset.dot = "1"; else { delete el.dataset.dot; el.style.removeProperty("--lx"); } tagSize.delete(el); }
-      if (focus.kind !== "town") { el.style.visibility = "hidden"; continue; }
+      if (focus.kind !== "town" && !inHall) { el.style.visibility = "hidden"; continue; }
       if (!p || p[0] < -50 || p[0] > VW + 50 || p[1] < -50 || p[1] > VH + 50) { el.style.visibility = "hidden"; continue; }
       // tag sizes are read from the page twice a second, not every frame (each read forces a layout); at once when a dot opens
       const open = dots && el.dataset.open === "1" ? 1 : 0;
       let sz = tagSize.get(el); if (!sz || fno - sz[2] > 30 || sz[3] !== open) { sz = [el.offsetWidth, el.offsetHeight, fno, open]; tagSize.set(el, sz); }
       const w = sz[0] / cw * VW, hh = sz[1] / chh * VH; let y = p[1];
-      // an opened name stays whole inside the screen's sides; its leader still ends on its house
-      const x = open ? Math.max(w / 2 + 8, Math.min(VW - w / 2 - 8, p[0])) : p[0], mx = dots && !open ? 0 : 3, my = dots && !open ? 0 : 2;
-      for (let k = 0; k < 12 + H.length; k++) { const r = [x - w / 2 - mx, y - hh - my, x + w / 2 + mx, y + my]; const hit = placed.find((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]); if (!hit) break; y = hit[1] - 2; }
+      // in the hall (not as dots) a name stands outside the hall, never on the people, with a leader to its avatar: in rows
+      // (the far side's above the hall, the near side's below it) when the hall lies across the screen, in two columns
+      // (left and right of it) when it runs into the screen; a name that would leave the screen goes back over its head
+      const rows = inHall && !dots && hallScr ? hallScr : null, cols = !!rows && rows.right - rows.left < (rows.bot - rows.top) * 0.9;
+      const fit = (x0: number, y0: number, down: boolean) => { let yy = y0;
+        for (let k = 0; k < 12 + H.length; k++) { const r = [x0 - w / 2 - mx, yy - hh - my, x0 + w / 2 + mx, yy + my]; const hit = placed.find((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]); if (!hit) break; yy = down ? hit[3] + hh + 4 : hit[1] - 2; }
+        return yy; };
+      const mx = dots && !open ? 0 : 3, my = dots && !open ? 0 : 2, inX = (v: number) => Math.max(w / 2 + 8, Math.min(VW - w / 2 - 8, v));
+      let x = open ? inX(p[0]) : p[0], side = "", below = false, ft: number[] | null = null;
+      if (rows && cols) { const lf = p[0] < rows.midx; side = lf ? "l" : "r"; x = inX(lf ? rows.left - 14 - w / 2 : rows.right + 14 + w / 2); y = fit(x, p[1] + hh / 2, false); }
+      else if (rows) { below = p[1] > rows.mid; ft = below ? proj(hallFt[o.h.t.id]) : null; x = inX(p[0]); y = fit(x, below ? Math.max(ft ? ft[1] : p[1], rows.bot) + hh + 8 : Math.min(p[1], rows.top) - 6, below); }
+      else y = fit(x, y, false);
+      const out = () => y - hh < 2 || y > VH - 2 || placed.some((q) => x - w / 2 < q[2] && q[0] < x + w / 2 && y - hh < q[3] && q[1] < y);
+      if (rows && below && out()) { below = false; y = fit(x, Math.min(p[1], rows.top) - 6, false); }
+      if (rows && (out() || (side === "l" && x + w / 2 > p[0]) || (side === "r" && x - w / 2 < p[0]))) { side = ""; below = false; x = inX(p[0]); y = fit(x, p[1], false); }
       placed.push([x - w / 2 - mx, y - hh - my, x + w / 2 + mx, y + my]);
       el.style.visibility = ""; el.style.left = (x / 12.8) + "%"; el.style.top = (y / 7.2) + "%";
-      const lift = p[1] - y; el.style.setProperty("--lead", lift > 1 ? (lift / VH * chh) + "px" : "0px");
-      if (dots) el.style.setProperty("--lx", ((p[0] - x) / VW * cw) + "px");
+      if (below !== (el.dataset.below === "1")) { if (below) el.dataset.below = "1"; else delete el.dataset.below; }
+      if (side !== (el.dataset.side ?? "")) { if (side) el.dataset.side = side; else delete el.dataset.side; }
+      const lift = side ? (side === "l" ? p[0] - (x + w / 2) : x - w / 2 - p[0]) / VW * cw : (below ? y - hh - (ft ? ft[1] : p[1]) : p[1] - y) / VH * chh; el.style.setProperty("--lead", lift > 1 ? lift + "px" : "0px");
+      if ((dots || rows) && !side) el.style.setProperty("--lx", ((p[0] - x) / VW * cw) + "px"); else if (el.style.getPropertyValue("--lx")) el.style.removeProperty("--lx");
     }
     // the walkers' tags and the hall's, in the town only; placed after the houses', never on one of them
     const ftags: { el: HTMLElement | null; p: number[] | null }[] = walkAt.map((w) => ({ el: freeTags[w.id], p: proj([w.x, w.y, w.z]) }));
     for (const [sid, el] of Object.entries(freeTags)) if (el && !walkAt.some((w) => w.id === sid)) el.style.visibility = "hidden";
     if (hall) ftags.unshift({ el: hallTag, p: proj([hall.x, hall.y, (mesh.hall?.hi[2] ?? 1) + 0.35]) });
-    for (const { el, p } of ftags) {
+    // the ship's own tag, "Report", above its cathedral (the hall is under it); in the hall the leader's tag over his head
+    // The ship's tag is the way into the hall, so it never leaves the canvas: with the ship past an edge it waits at that edge
+    // (under the corner chips at the top), as long as the ship is before the camera
+    const stags: { el: HTMLElement | null; p: number[] | null; on: boolean; pin?: boolean; under?: boolean }[] = ftags.map((x) => ({ ...x, on: focus.kind === "town" }));
+    if (ship && shipM) { const q = xf(shipM, [HALL_AT[0], 0, 7.4, 1]); stags.unshift({ el: shipTag, p: proj([q[0], q[1], q[2]]), on: focus.kind === "town", pin: true }); }
+    stags.push({ el: leaderTag, p: leaderAt ? proj(dots && leaderFt ? leaderFt : leaderAt) : null, on: inHall, under: dots && !!leaderFt });
+    for (const { el, p: p0, on, pin, under } of stags) {
       if (!el) continue;
-      if (focus.kind !== "town" || !p || p[0] < -50 || p[0] > VW + 50 || p[1] < -50 || p[1] > VH + 50) { el.style.visibility = "hidden"; continue; }
+      if (!on || !p0 || (!pin && (p0[0] < -50 || p0[0] > VW + 50 || p0[1] < -50 || p0[1] > VH + 50))) { el.style.visibility = "hidden"; continue; }
+      const p = pin ? [Math.max(0, Math.min(VW, p0[0])), Math.max((el.offsetHeight + 66) / chh * VH, Math.min(VH - 8, p0[1]))] : p0;
       let sz = tagSize.get(el); if (!sz || fno - sz[2] > 30) { sz = [el.offsetWidth, el.offsetHeight, fno]; tagSize.set(el, sz); }
       const w = sz[0] / cw * VW, hh = sz[1] / chh * VH; let y = p[1];
-      const x = dots ? Math.max(w / 2 + 8, Math.min(VW - w / 2 - 8, p[0])) : p[0];
-      for (let k = 0; k < 12 + H.length; k++) { const r = [x - w / 2 - 3, y - hh - 2, x + w / 2 + 3, y + 2]; const hit = placed.find((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]); if (!hit) break; y = hit[1] - 2; }
+      // whole inside the screen's sides on every screen, the leader still on its thing (the owner, 2026-12-25: "Fix Same keep-inside rule as on the phone")
+      const x = Math.max(w / 2 + 8, Math.min(VW - w / 2 - 8, p[0]));
+      // under: the tag stands under its thing (the Report leader among the dots on a phone) and steps down past what is there
+      const fitS = (y0: number, down: boolean) => { let yy = y0; for (let k = 0; k < 12 + H.length; k++) { const r = [x - w / 2 - 3, yy - hh - 2, x + w / 2 + 3, yy + 2]; const hit = placed.find((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]); if (!hit) break; yy = down ? hit[3] + hh + 4 : hit[1] - 2; } return yy; };
+      y = under ? fitS(p[1] + hh + 6, true) : fitS(p[1], false); if (under && y > VH - 4) y = fitS(p[1], false);
       placed.push([x - w / 2 - 3, y - hh - 2, x + w / 2 + 3, y + 2]);
       el.style.visibility = ""; el.style.left = (x / 12.8) + "%"; el.style.top = (y / 7.2) + "%";
-      const lift = p[1] - y; el.style.setProperty("--lead", lift > 1 ? (lift / VH * chh) + "px" : "0px");
-      if (dots) el.style.setProperty("--lx", ((p[0] - x) / VW * cw) + "px"); else if (el.style.getPropertyValue("--lx")) el.style.removeProperty("--lx");
+      const lift = y > p[1] ? 0 : p[1] - y; el.style.setProperty("--lead", lift > 1 ? (lift / VH * chh) + "px" : "0px");
+      el.style.setProperty("--lx", ((p[0] - x) / VW * cw) + "px");
     }
     // the robots' role tags on the floor, above each head
     // workers walk free now (2026-12-19), so two can stand close: a tag that meets another is lifted above it, with a
@@ -843,12 +936,29 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     // the office is small then zoom bigger to display the office with full size")
     return { tx: h.x + (O.top ? (rm?.[1] ?? 0) * HK : 0), ty: h.y + (O.top ? (rm?.[2] ?? 0) * HK : 0), tz: zf + 0.05, yaw, pitch: 0.8, dist: (0.8 + 4.4 * office) * wide() };
   };
+  /** the camera over the ship's hall: aimed at its floor, as far as the hall needs to show whole. On a wide screen the
+   *  heading stays the one you look from (no turn); on an upright one (a phone) the view turns to the nearer end of the
+   *  hall, so its length runs up the screen and the people keep their size */
+  const shipCam = (yaw: number): Cam => {
+    const A = hallMan?.at ?? HALL_AT, hx = (hallMan?.hx ?? HALL_HX) + 0.5, hy = (hallMan?.hy ?? HALL_HY) + 0.5, c = Math.cos(SHIP.yaw), sn = Math.sin(SHIP.yaw);
+    const cv = st.canvas, asp = cv.clientWidth && cv.clientHeight ? cv.clientWidth / cv.clientHeight : VW / VH, th = Math.tan(FOV / 2), pitch = 0.82;
+    if (asp < 1) { const d0 = ((SHIP.yaw - yaw + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; yaw = Math.abs(d0) <= Math.PI / 2 ? SHIP.yaw : SHIP.yaw + Math.PI; }
+    // the hall's half size across the screen and into it, at this heading
+    const rx = -Math.sin(yaw), ry = Math.cos(yaw), across = Math.abs(rx * c + ry * sn) * hx + Math.abs(-rx * sn + ry * c) * hy, into = Math.abs(ry * c - rx * sn) * hx + Math.abs(ry * sn + rx * c) * hy;
+    // room round the hall: the walls and the plinth, the nearer parts drawn bigger, the names' rows above and below
+    const dist = Math.max(across / (th * asp * 0.72), (into * Math.sin(pitch) + 2.2) / (th * (asp < 1 ? 0.6 : 0.56)));
+    return { tx: SHIP.x + (c * A[0] - sn * A[1]) * SHIPK, ty: SHIP.y + (sn * A[0] + c * A[1]) * SHIPK, tz: SHIP.z + (A[2] + (asp < 1 ? 0.5 : 1.2)) * SHIPK, yaw, pitch, dist: dist * SHIPK };
+  };
   const go = (to: { tx: number; ty: number; tz: number; pitch: number; dist: number }) => { Object.assign(view, to); clampView(); syncGoal(); };
   return {
     /** go to a level: the town, the street before a house (its front is on the page), or the house's floor cut open */
-    focus: (kind: "town" | "street" | "cut", tid = "", n?: number, N?: number) => {
+    focus: (kind: "town" | "street" | "cut" | "ship", tid = "", n?: number, N?: number) => {
       const h = H.find((x) => x.t.id === tid);
       if (focus.kind === "town" && kind !== "town") townCam = camNow();
+      // out of the ship: it flies on from where it stopped
+      if (focus.kind === "ship" && kind !== "ship") { SHIP.off = (SHIP.hold ?? SHIP.a) - performance.now() / 1000 * 0.07; SHIP.hold = null; }
+      // into the ship: it stops where it is; the camera flies to its hall (the file is read on the way)
+      if (kind === "ship") { if (!ship) return; if (focus.kind !== "ship") SHIP.hold = SHIP.a; focus = { kind: "ship", id: "" }; lampKey = ""; void loadShipHall(); flyTo(shipCam(fly ? fly.to.yaw : view.yaw), 1500); return; }
       focus = { kind, id: tid, n, N }; lampKey = "";
       if (kind === "town" || !h) { const back = focus.kind === "street"; focus = { kind: "town", id: "" }; flyTo(townCam ?? { ...HOME, yaw: view.yaw, dist: HOME.dist * wide() }, 900, back); return; }
       // straight in at the heading you look from now: no turn to another side first
@@ -887,6 +997,12 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       const { o, d } = ray(vx, vy); let best: string | null = null, bt = 1e9;
       // the Free work hall answers as "__hall" (its own box, the lot's half size round it)
       const boxes: [string, number[], number[]][] = hall && mesh.hall ? [["__hall", [hall.x - hall.lot, hall.y - hall.lot, 0], [hall.x + hall.lot, hall.y + hall.lot, mesh.hall.hi[2] + 0.4]]] : [];
+      // the mothership answers as "__ship": the ray turned into the ship's own space, against its hull and upper works
+      if (ship && mesh.ship) { const c = Math.cos(SHIP.yaw), sn = Math.sin(SHIP.yaw), tl = (v: number[], w: number): V3 => { const dx = v[0] - SHIP.x * w, dy = v[1] - SHIP.y * w; return [(c * dx + sn * dy) / SHIPK, (-sn * dx + c * dy) / SHIPK, (v[2] - SHIP.zn * w) / SHIPK]; };
+        const lo = [mesh.ship.lo[0], -5, -3.2], hi = [mesh.ship.hi[0], 5, 8], o2 = tl(o, 1), d2 = tl(d, 0); let t0 = 0, t1 = 1e9, ok = true;
+        for (let a = 0; a < 3 && ok; a++) { if (Math.abs(d2[a]) < 1e-6) { if (o2[a] < lo[a] || o2[a] > hi[a]) ok = false; continue; }
+          let u = (lo[a] - o2[a]) / d2[a], w = (hi[a] - o2[a]) / d2[a]; if (u > w) [u, w] = [w, u]; t0 = Math.max(t0, u); t1 = Math.min(t1, w); if (t0 > t1) ok = false; }
+        if (ok && t0 < bt) { bt = t0; best = "__ship"; } }
       for (const [bid, lo, hi] of boxes) { let t0 = 0, t1 = 1e9, ok = true;
         for (let a = 0; a < 3 && ok; a++) { if (Math.abs(d[a]) < 1e-6) { if (o[a] < lo[a] || o[a] > hi[a]) ok = false; continue; }
           let u = (lo[a] - o[a]) / d[a], w = (hi[a] - o[a]) / d[a]; if (u > w) [u, w] = [w, u]; t0 = Math.max(t0, u); t1 = Math.min(t1, w); if (t0 > t1) ok = false; }
@@ -911,11 +1027,15 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     pan: (dx: number, dy: number) => { if (focus.kind !== "town" || fly) return; const a = ground(VW / 2, VH / 2), b = ground(VW / 2 - dx, VH / 2 - dy); if (a && b) { goal.tx += b[0] - a[0]; goal.ty += b[1] - a[1]; clampGoal(); } },
     /** drag: turn and tilt round the target (the owner: "drag to change the angle view like the galaxy style") */
     orbit: (dx: number, dy: number) => { if (focus.kind === "street" || fly) return; if (view.spin) { view.yaw = view.spin.to; view.spin = null; syncGoal(); } goal.yaw -= dx * 0.006; goal.pitch += dy * 0.005; clampGoal(); },
-    zoomAt: (f: number, vx: number, vy: number) => { if (fly) return; if (focus.kind === "cut") { goal.dist /= f; clampGoal(); return; } if (focus.kind !== "town") return; const g0 = ground(vx, vy); goal.dist /= f; if (g0) { const k = 1 - 1 / f; goal.tx += (g0[0] - goal.tx) * k; goal.ty += (g0[1] - goal.ty) * k; } clampGoal(); },
+    zoomAt: (f: number, vx: number, vy: number) => { if (fly) return; if (focus.kind === "cut" || focus.kind === "ship") { goal.dist /= f; clampGoal(); return; } if (focus.kind !== "town") return; const g0 = ground(vx, vy); goal.dist /= f; if (g0) { const k = 1 - 1 / f; goal.tx += (g0[0] - goal.tx) * k; goal.ty += (g0[1] - goal.ty) * k; } clampGoal(); },
     fit: () => go({ ...WHOLE, dist: WHOLE.dist * wide() }),
     home: () => go({ ...HOME, dist: HOME.dist * wide() }),
     /** PREVIEW: the camera on the mothership (turn, tilt, distance), free of the town's limits; hold the ship at a point of its circle (null = fly) */
     shipView: (yaw: number, pitch: number, dist: number, off = 0) => { Object.assign(view, { tx: SHIP.x + Math.cos(SHIP.yaw) * off, ty: SHIP.y + Math.sin(SHIP.yaw) * off, tz: SHIP.z, yaw, pitch, dist }); view.to = yaw; syncGoal(); },
+    /** the ship's tag in the town ("Report") and the leader's in the hall */
+    shipTags: (tag: HTMLElement | null, leader: HTMLElement | null) => { shipTag = tag; leaderTag = leader; },
+    /** the hall now (the Office checks): its file read, the avatars standing, the walls whole, projects with no bay */
+    hallNow: () => ({ file: !!hallMan, level: +SHIP.lv.toFixed(3), avatars: Object.keys(hallAt).length, leader: !!leaderAt, walls: hallWalls, over: hallOver, bays: hallMan?.slots.length ?? 0, focus: focus.kind, flying: !!fly }),
     shipHold: (a: number | null) => { SHIP.hold = a; }, shieldHold: (p: number | null) => { SHIELD.hold = p; }, shieldNow: () => ({ on: SHIELD.on, bands: shieldIds.length, look: SLOOK, fx: !!fxAdd }), shipNow: () => ({ ...SHIP }), hasShip: () => !!ship,
     /** the ship's box on screen in view units (the Office checks: no label lies on the ship) */
     shipBox: () => { const m = mesh.ship; if (!ship || !shipM || !m) return null; const xs: number[] = [], ys: number[] = [];
