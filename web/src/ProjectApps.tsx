@@ -20,7 +20,7 @@ export const checkPrompt = (project: Project, a: UiApp) =>
   `1. Use the ui-ux checker (the ui-ux skill and the uxlab tools). Call rules first.\n` +
   `2. Measure it at desktop and at 390 px: ${a.kind === "url" ? "measure_page on the address (measure_tabs when it is the dashboard)" : "measure_file on the file"}.\n` +
   `3. Count the wall fails over every page and both sizes, and the tap targets under 24 px.\n` +
-  `4. Write the result on the app's row: ux_app_result(app="${a.name}", walls=<count>, taps=<count>, note=<the worst fail in one line>).\n` +
+  `4. Write the result on the app's row: ux_app_result(app="${a.name}", walls=<count>, taps=<count>, note=<the worst fail in one line>, by="W1=<count> W2=<count> W3=<count> W4=<count>").\n` +
   `5. Report the fails ranked, each with its picture and numbers. Propose fixes as before and after pictures; build no fix before the owner's OK.`;
 
 export type AppPress = (op: "add_app" | "remove_app", project: Project, name: string, app?: { kind: UiApp["kind"]; target: string }) => void;

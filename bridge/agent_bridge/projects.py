@@ -15,8 +15,9 @@ KB records follow to new project"; out of scope "Only KB content", so every old 
   default, so a plan with no project never lands in it.
 - projects/<id>.apps: the project's apps with a UI, the unit of the UI/UX Hall (the owner, 2026-12-24: "the UI/UX Hall
   working unit is the individual app/project which has UI UX, even the dashboard still count as one"; accepted: he
-  marks the apps): [{name, kind url | file | build, target, walls, taps, checkedAt, note}]; walls is missing until the
-  app's first measure ("not measured").
+  marks the apps): [{name, kind url | file | build, target, walls, by, taps, checkedAt, note}]; walls is missing until the
+  app's first measure ("not measured"); by is the count of fails per wall ({"W1": 1, "W3": 3}), kept when the check
+  gives it: the gate hall stands the app at the gate of its worst wall (the owner accepted, 2026-12-24).
 
 Reads run on the box that hosts the database (no page cap); another box reads through its data API.
 
@@ -292,9 +293,10 @@ def remove_app(store, pid: str, name: str) -> None:
     store.update(f"projects/{pid}", {"apps": apps[:i] + apps[i + 1:], "updatedAt": _now()})
 
 
-def app_result(store, pid: str, name: str, walls, taps=None, note: str = "") -> dict:
-    """A check's measure on the app's row: wall fails (0 = clear), small tap targets, a short note. A Build app takes
-    none: no measure of a build exists yet, so it stays "not measured"."""
+def app_result(store, pid: str, name: str, walls, taps=None, note: str = "", by=None) -> dict:
+    """A check's measure on the app's row: wall fails (0 = clear), small tap targets, a short note, and the count of
+    fails per wall when the check gives it (by: {"W1": 1, "W3": 3}; only W1 to W4, whole numbers 0 or more). A Build
+    app takes none: no measure of a build exists yet, so it stays "not measured"."""
     apps = apps_of(store, pid)
     i = _app_at(apps, name)
     if i < 0:
@@ -308,11 +310,24 @@ def app_result(store, pid: str, name: str, walls, taps=None, note: str = "") -> 
         raise ValueError("walls and taps are whole numbers.") from None
     if w < 0:
         raise ValueError("walls is 0 or more.")
+    per = None
+    if by:
+        try:
+            per = {str(k).upper(): int(v) for k, v in dict(by).items()}
+        except (TypeError, ValueError):
+            raise ValueError("by is a count per wall, as W1=1 W3=3.") from None
+        if any(k not in ("W1", "W2", "W3", "W4") or v < 0 for k, v in per.items()):
+            raise ValueError("by names only W1 to W4, each 0 or more.")
+        per = {k: v for k, v in sorted(per.items()) if v > 0}
     apps[i] = {**apps[i], "walls": w, "checkedAt": _now(), "note": " ".join(str(note or "").split())[:300]}
     if t is None:
         apps[i].pop("taps", None)
     else:
         apps[i]["taps"] = t
+    if per:
+        apps[i]["by"] = per
+    else:
+        apps[i].pop("by", None)
     store.update(f"projects/{pid}", {"apps": apps, "updatedAt": _now()})
     return apps[i]
 

@@ -2646,11 +2646,13 @@ def server(slog=None):
         return f"Saved {rid}."
 
     @mcp.tool()
-    async def ux_app_result(app: str, walls: int, taps: int = -1, note: str = "") -> str:
+    async def ux_app_result(app: str, walls: int, taps: int = -1, note: str = "", by: str = "") -> str:
         """UI/UX Hall: write a check's measure on an app's row of this run's project (the Projects page, fold "Apps
         with UI"). app: the app's name as listed there. walls: the count of wall fails from uxlab over every page and
         both sizes (0 = clear). taps: tap targets under 24 px (leave out when not measured). note: one short line, the
-        worst fail first. Only a run that works inside a project writes, and only on that project's apps."""
+        worst fail first. by: the count of fails per wall, as "W1=1 W2=2 W3=3" (W1 contrast, W2 cut text, W3 font size,
+        W4 fits 390 px): the gate hall stands the app at the gate of its worst wall. Only a run that works inside a
+        project writes, and only on that project's apps."""
         from . import projects
         c = inbox.running_command() or {}
         pid = str(c.get("project") or "") or (projects.of_plan(store, str(c.get("planId"))) if c.get("planId") else "") \
@@ -2658,7 +2660,8 @@ def server(slog=None):
         if not pid or not projects.get(store, pid):
             return "Not written: this run works inside no project. A check is started from the app's row on the Projects page."
         try:
-            row = await asyncio.to_thread(lambda: projects.app_result(store, pid, app, walls, taps, note))
+            per = dict(x.split("=", 1) for x in by.replace(",", " ").split()) if by.strip() else None
+            row = await asyncio.to_thread(lambda: projects.app_result(store, pid, app, walls, taps, note, per))
         except ValueError as e:
             return f"Not written: {e}"
         return f"Written on {pid} / {row['name']}: {row['walls']} wall fails" + (f", {row['taps']} small tap targets" if "taps" in row else "") + "."

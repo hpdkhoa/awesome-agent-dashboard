@@ -341,6 +341,11 @@ def test_the_owner_marks_and_removes_an_app_and_a_check_writes_its_measure(store
     assert [(x["name"], x["kind"], "walls" in x) for x in projects.apps_of(store, a)] == [("Dashboard", "url", False), ("Avatar", "build", False)]
     row = projects.app_result(store, a, "dashboard", 6, 80, "Sessions phone: 2 split words")
     assert (row["walls"], row["taps"], bool(row["checkedAt"])) == (6, 80, True)
+    # the count per wall (the gate hall stands the app at the gate of its worst wall): kept when given, gone when not
+    assert projects.app_result(store, a, "Dashboard", 6, 80, "x", {"w1": "1", "W2": 2, "W3": 3, "W4": 0})["by"] == {"W1": 1, "W2": 2, "W3": 3}
+    with pytest.raises(ValueError):
+        projects.app_result(store, a, "Dashboard", 1, by={"W9": 1})
+    assert "by" not in projects.app_result(store, a, "Dashboard", 6, 80)
     assert projects.app_result(store, a, "Dashboard", 0, -1)["walls"] == 0 and "taps" not in projects.apps_of(store, a)[0]
     with pytest.raises(ValueError, match="not measured"):
         projects.app_result(store, a, "Avatar", 0)

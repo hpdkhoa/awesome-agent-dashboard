@@ -336,6 +336,38 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const TW = { x: -17.3 + zx("out:river"), y: 8 + zy("out:river"), hold: null as number | null, on: "", state: "", yaw: 0, dirty: true, tag: null as HTMLElement | null, mark: null as HTMLElement | null };
   const UXM = new Array<number>(16).fill(0);
   const uxStops = () => H.filter((h) => UXA[h.t.id]).sort((a, b) => Math.atan2(a.y - TW.y, a.x - TW.x) - Math.atan2(b.y - TW.y, b.x - TW.x));
+  // the gate hall inside the tower (the owner, 2026-12-24: inside "B. One gate per rule", note "the UI/UX Hall working unit
+  // is the individual app/project which has UI UX, even the dashboard still count as one."; he accepted: avatars stand at
+  // the gate of their worst wall, an app with 0 wall fails stands in the clear court, "A. Waiting mats by the door";
+  // 2026-12-25: "the UI/UX tower and hall is not here, apply it", "B. Build and push straight"): public/town3d/uxhall.bin +
+  // .json (scripts/town/uxhall/gate_kit.py, export_gate.py), read the first time the camera flies into the tower. The
+  // tower is cut off above its rock (all above goes, as in a house and in the ship) and the round hall stands there on
+  // its drum: 4 wall gates, 13 stands of the scored rules, the leader on the dais before the rules board, the clear
+  // court round the dais, the waiting mats by the door. The wall's far pieces stand whole, the near ones low.
+  // Knob for the checks (sessionStorage): aad.office.uxhall = the apps forced as JSON [{pid, app, walls, by, taps}].
+  type UxHallApp = { pid: string; app: string; walls: number | null; by?: Record<string, number>; taps?: number | null };
+  type UxMan = { vbytes: number; meshes: { name: string; v0: number; nv: number; i0: number; ni: number }[]; r: number; out: number; wh: number; pk: number; door: number; sect: number; drum: number; gate_r: number; stand_r: number;
+    gates: [string, number][]; stands: [string, number][]; leader: number[]; tile: number[]; lamps: number[][] };
+  let uxMan: UxMan | null = null, uxFile: Promise<void> | null = null, UXL: UxHallApp[] = [], UXLF = false, uxTapCb: (() => void) | null = null;
+  try { const f = sessionStorage.getItem("aad.office.uxhall"); if (f) { UXL = JSON.parse(f); UXLF = true; } } catch { /* no storage */ }
+  const UXHK = 0.6, UXHZ = 0.98, UXCUT = 0.63, UXYAW = Math.PI / 2;   // the hall's scale, its floor's height, the tower's cut (just above the rock's grass), the door to the town
+  const loadUxHall = () => uxFile ??= Promise.all([fetch(base + "uxhall.json").then((r) => r.json()), fetch(base + "uxhall.bin").then((r) => r.arrayBuffer())])
+    .then(([um, ub]: [UxMan, ArrayBuffer]) => { for (const m of um.meshes) id["uxhall|" + m.name] = eng.add_mesh(new Uint8Array(ub, m.v0, m.nv * 24), new Uint32Array(ub, um.vbytes + m.i0, m.ni)); uxMan = um; lampKey = ""; })
+    .catch(() => { uxFile = null; });
+  // the rules' short names (cc/dashboard/UX_RULES.md): the 4 walls and the 13 scored rules
+  const UXN: Record<string, string> = { W1: "Contrast 4.5:1", W2: "No cut text", W3: "Font size", W4: "Fits 390 px", S1: "Tap size 24 px", S2: "Border contrast 3:1", S3: "Line height 1.5", S4: "Focus visible", S5: "Hover pop-ups",
+    S6: "Board attention", S7: "Sections fold", S8: "Charts complete", S9: "Phone text box", S10: "Phone file link", S11: "Rare on 2nd screen", S12: "First words", S13: "One job one screen" };
+  const UXC = { fail: [1, 0.23, 0.19], clear: [0.21, 0.82, 0.5], none: [0.55, 0.59, 0.64] } as const, UXCS = { fail: "#ff6b5e", clear: "#6fe08a", none: "#b8bfc9" } as const;
+  type UxSt = "fail" | "clear" | "none";
+  /** the hall's state from its apps: each gate and stand, and where each app stands (a gate, the court, a mat, the carpet) */
+  const uxState = () => { const rule: Record<string, { st: UxSt; n: number; apps: number }> = {};
+    for (const w of ["W1", "W2", "W3", "W4"]) { const f = UXL.reduce((a, x) => a + (x.by?.[w] ?? 0), 0), fa = UXL.filter((x) => (x.by?.[w] ?? 0) > 0).length, m = UXL.filter((x) => x.walls === 0 || (x.walls !== null && x.by)).length;
+      rule[w] = { st: f > 0 ? "fail" : m > 0 ? "clear" : "none", n: f, apps: fa }; }
+    for (let k = 1; k <= 13; k++) rule["S" + k] = { st: "none", n: 0, apps: 0 };
+    { const t = UXL.filter((x) => typeof x.taps === "number"), f = t.reduce((a, x) => a + (x.taps ?? 0), 0); if (t.length) rule.S1 = { st: f > 0 ? "fail" : "clear", n: f, apps: t.filter((x) => (x.taps ?? 0) > 0).length }; }
+    const at = UXL.map((x) => { if (x.walls === null) return "wait"; if (x.walls === 0) return "clear"; const b = Object.entries(x.by ?? {}).filter(([k, v]) => /^W[1-4]$/.test(k) && v > 0).sort((p, q) => q[1] - p[1] || (p[0] < q[0] ? -1 : 1)); return b.length ? b[0][0] : "carpet"; });
+    return { rule, at }; };
+  let uxS = uxState(), uxDirty = true;
   // PREVIEW island: the coast as a radius for each of 360 directions. A wavy base (bays and headlands), pushed out
   // where the land must hold something (the fair, the park, the sports field, the playground, the hall, every street
   // end, the ends of the roads out), smoothed; the west side stays a straight shore beside the river and harbour.
@@ -385,7 +417,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   // and the house's floor cut open ("B. Near walls low"); a move between them is one camera flight
   type Cam = { tx: number; ty: number; tz: number; yaw: number; pitch: number; dist: number };
   // the open floor: n of N (1 = ground); the top floor (n = N, or none given) is the prebuilt roof-off cut
-  let focus: { kind: "town" | "street" | "cut" | "ship"; id: string; n?: number; N?: number } = { kind: "town", id: "" };
+  let focus: { kind: "town" | "street" | "cut" | "ship" | "ux"; id: string; n?: number; N?: number } = { kind: "town", id: "" };
   // line: the eye goes on one straight line at one heading, no turn (the owner, 2026-12-18: "I want the camera view zoom
   // directly into the building then the floor list will show up as the details, not rotate then zoom")
   let fly: { from: Cam; to: Cam; t0: number; ms: number; line: boolean } | null = null, flyU = 1, townCam: Cam | null = null;
@@ -437,6 +469,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const clampCam = (c: { tx: number; ty: number; pitch: number; dist: number }) => {
     if (focus.kind === "cut") { c.pitch = Math.max(0.35, Math.min(1.5, c.pitch)); c.dist = Math.max(1.2, Math.min(12 * wide(), c.dist)); return; }
     if (focus.kind === "ship") { c.pitch = Math.max(0.3, Math.min(1.5, c.pitch)); c.dist = Math.max(3, Math.min(160, c.dist)); return; }   // 160: two halls in a row, seen whole along their length on a small screen
+    if (focus.kind === "ux") { c.pitch = Math.max(0.3, Math.min(1.5, c.pitch)); c.dist = Math.max(1.5, Math.min(60, c.dist)); return; }
     if (focus.kind === "street") return;
     c.pitch = Math.max(0.14, Math.min(1.53, c.pitch)); c.dist = Math.max(7, Math.min(Math.max(115, 64 * FK) * wide(), c.dist));
     const lim = HALF; c.tx = Math.max(-lim, Math.min(lim, c.tx)); c.ty = Math.max(-lim, Math.min(lim, c.ty)); };
@@ -459,6 +492,10 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     if (focus.kind === "ship" && hallMan) { const c = Math.cos(SHIP.yaw), sn = Math.sin(SHIP.yaw);
       for (const Mh of hallMan.hall2 ? [hallMan as HallPart, hallMan.hall2] : [hallMan as HallPart]) { const A = Mh.at, cw = Math.cos(Mh.yaw ?? 0), sw = Math.sin(Mh.yaw ?? 0);
         for (const l of Mh.lamps) { const lx = A[0] + cw * l[0] - sw * l[1], ly = A[1] + sw * l[0] + cw * l[1]; out.unshift(SHIP.x + c * lx - sn * ly, SHIP.y + sn * lx + c * ly, SHIP.z + A[2] + l[2], l[3], l[4], l[5], l[6], l[7]); } } }
+    // the UI/UX gate hall, lit by its fire bowls and fill lamps while the camera is inside; each gate glows in its state's colour
+    if (focus.kind === "ux" && uxMan) { const c = Math.cos(UXYAW), sn = Math.sin(UXYAW), K = UXHK;
+      for (const l of uxMan.lamps) out.unshift(TW.x + K * (c * l[0] - sn * l[1]), TW.y + K * (sn * l[0] + c * l[1]), UXHZ + K * l[2], l[3] * K * 1.3, l[4], l[5], l[6], l[7]);
+      for (const [w, a] of uxMan.gates) { const g = a * Math.PI / 180 + UXYAW, col = UXC[uxS.rule[w].st]; out.unshift(TW.x + K * 2.3 * Math.cos(g), TW.y + K * 2.3 * Math.sin(g), UXHZ + K * 1.2, 1.3, col[0], col[1], col[2], 0.5); } }
     return out.slice(0, 64 * 8);
   };
   // the camera block for the engine (mesh.wgsl U), one buffer for the whole run: 56 floats of camera and sun, 64 lamps,
@@ -501,6 +538,11 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   // in rows outside the hall, the far side's above it and the near side's below it, each with a leader to its avatar
   let hallFt: Record<string, V3> = {}, hallScr: { top: number; bot: number; mid: number; left: number; right: number; midx: number } | null = null;
   const smooth = (v: number) => { const c = Math.max(0, Math.min(1, v)); return c * c * (3 - 2 * c); };
+  // the UI/UX gate hall now (for its tags and the checks): each app's head, the leader's, people standing, apps with no place
+  let uxHead: V3[] = [], uxLead: V3 | null = null, uxLive = false, uxOver = 0;
+  const uxAt3 = (lx: number, ly: number, lz: number): V3 => { const c = Math.cos(UXYAW), s = Math.sin(UXYAW); return [TW.x + UXHK * (c * lx - s * ly), TW.y + UXHK * (s * lx + c * ly), UXHZ + UXHK * lz]; };
+  const UXT = { root: null as HTMLElement | null, rule: {} as Record<string, HTMLElement>, lead: null as HTMLElement | null, court: null as HTMLElement | null, app: [] as HTMLElement[], line: new Map<HTMLElement, SVGLineElement>(),
+    shown: 0, hidden: 0, cross: 0, cols: false, dock: -1, corner: 76 };
   // instances: one growing buffer, written in place each frame
   let IB = new Float32Array(INST * 1024), iN = 0;
   const drops = Array.from({ length: 700 }, (_, i) => ({ x: fr(Math.sin(i * 12.9898) * 43758.5) * 2 - 1, y: fr(Math.sin(i * 78.233) * 24634.6) * 2 - 1, z: fr(Math.sin(i * 3.7) * 9173.1), s: 0.7 + fr(Math.sin(i * 1.3) * 5531.7) * 0.6 }));
@@ -652,7 +694,46 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       if (focus.id === h.t.id && focus.kind === "cut" && cut) { botAt = drawCut(h, t, e); return; }
       const at = h.t.floors.reduce((a, f) => a + f.working, 0); put(id["house:" + h.style], trs(h.x, h.y, 0, 0, 0, HK), at ? 1 : 0, k * 1.3); });
     if (tower) {   // UI/UX Hall: the tower, its turning lamp head, the beam and the mark on the house it stops on
-      put(id.tower, trs(TW.x, TW.y, 0, 0, 0, UXK));
+      // into the hall: a level plane comes down from above the spire to just above the rock while the camera flies in (all
+      // above it goes), then the gate hall rises from its drum, then its people stand in it
+      const inUx = focus.kind === "ux", uOpen = inUx ? (fly ? smooth((flyU - 0.06) / 0.5) : 1) : 0, uRise = inUx && uxMan ? (fly ? smooth((flyU - 0.58) / 0.34) : 1) : 0, uTop = tower.top * UXK + 0.5;
+      const tcut = uOpen > 0 ? uTop + (UXCUT - uTop) * uOpen : 0;
+      put(id.tower, trs(TW.x, TW.y, 0, 0, 0, UXK), 0, 0, 1, 1, 1, tcut);
+      uxHead = []; uxLead = null; uxLive = false; uxOver = 0;
+      if (uRise > 0 && uxMan) { const um = uxMan, K = UXHK, hid = (n: string) => id["uxhall|" + n], pk = um.pk * K, rad = Math.PI / 180;
+        const hcut = uRise < 1 ? UXHZ - K * (um.drum + 0.05) + uRise * K * (um.drum + um.wh + 0.6) : 0;
+        put(hid("uxhall"), trs(TW.x, TW.y, UXHZ, UXYAW, 0, K), 0, 0, 1, 1, 1, hcut);
+        // the wall's pieces that face away from the camera stand whole; the ones nearest it stay low (the rule of a house's walls)
+        const ex = e[0] - TW.x, ey = e[1] - TW.y, el = Math.hypot(ex, ey) || 1;
+        for (let a = um.sect / 2; a < 360; a += um.sect) { if (Math.abs(a - um.door) < 1) continue; const g = a * rad + UXYAW;
+          put(hid((Math.cos(g) * ex + Math.sin(g) * ey) / el <= 0.25 ? "uxhall:wall" : "uxhall:low"), trs(TW.x, TW.y, UXHZ, g, 0, K), 0, 0, 1, 1, 1, hcut); }
+        // each gate's signal lamp and threshold, each stand's lamp and the rules board's tiles, in their state's colour
+        const pulse = 0.82 + 0.18 * Math.sin(t * 5), tint = (s: UxSt) => { const c = UXC[s], g = (s === "fail" ? pulse : 1) * 0.6; return [c[0] * g, c[1] * g, c[2] * g]; };   // 0.6: the lamp keeps its colour, its glow does not wash it white
+        um.gates.forEach(([w, a], k) => { const p = uxAt3(um.gate_r * Math.cos(a * rad), um.gate_r * Math.sin(a * rad), 0), c = tint(uxS.rule[w].st);
+          put(hid("uxhall:lamp"), trs(p[0], p[1], p[2], a * rad + UXYAW, 0, K), 0, 0, c[0], c[1], c[2], hcut);
+          const q = uxAt3(k * um.tile[0], 0, 0); put(hid("uxhall:tile"), trs(q[0], q[1], q[2], UXYAW, 0, K), 0, 0, c[0], c[1], c[2], hcut); });
+        um.stands.forEach(([s, a], k) => { const p = uxAt3(um.stand_r * Math.cos(a * rad), um.stand_r * Math.sin(a * rad), 0), c = tint(uxS.rule[s].st);
+          put(hid("uxhall:slamp"), trs(p[0], p[1], p[2], a * rad + UXYAW, 0, K), 0, 0, c[0], c[1], c[2], hcut);
+          const q = uxAt3(k * um.tile[1], 0, 0); put(hid("uxhall:tile:s"), trs(q[0], q[1], q[2], UXYAW, 0, K), 0, 0, c[0], c[1], c[2], hcut); });
+        if (uRise >= 1 && flyU > 0.9) { uxLive = true;
+          // the leader, the checker, on the dais before the rules board, reading from her clipboard
+          const L = um.leader, w = uxAt3(L[0], L[1], L[2]), br = 0.03 * Math.sin(t * 1.1);
+          person("uxhall|", "checker", w[0], w[1], w[2], pk, L[3] + UXYAW, { dz: 0, th: [0, 0], sh: [0, 0], ua: [0.04, -0.55 + br], fa: [-0.18, -1.5 + br] });
+          uxLead = [w[0], w[1], w[2] + pk * (RIG.height + 0.1)];
+          // each app (its project's house Leader): at the gate of its worst wall, in the clear court, on a waiting mat
+          // by the door, or on the carpet before the leader when its measure names no wall
+          const cnt: Record<string, number> = {};
+          UXL.forEach((ap, i) => { const where = uxS.at[i], j = cnt[where] = (cnt[where] ?? -1) + 1; let lx = 0, ly = 0, lz = 0.008, face = Math.PI / 2;
+            if (where === "wait") { if (j >= 12) { uxOver++; return; } const sd = j % 2 ? 1 : -1, c = (j >> 1) % 3, r = ((j >> 1) / 3) | 0; lx = sd * (0.66 + c * 0.42); ly = r ? -1.24 : -1.74; lz = r ? 0.008 : 0.026; }
+            else if (where === "clear") { if (j >= 7) { uxOver++; return; } const a = (200 + j * 35) * rad; lx = 1.09 * Math.cos(a); ly = 1.09 * Math.sin(a); lz = 0.01; face = a + Math.PI; }
+            else if (where === "carpet") { if (j >= 4) { uxOver++; return; } ly = -1.6 - j * 0.38; lz = 0.026; }
+            else { if (j >= 6) { uxOver++; return; } const a = (um.gates.find((g) => g[0] === where)?.[1] ?? 90) * rad, c = j % 3, rr = 2.05 - ((j / 3) | 0) * 0.36, off = c === 0 ? 0 : c === 1 ? -0.3 : 0.3;
+              lx = rr * Math.cos(a) - off * Math.sin(a); ly = rr * Math.sin(a) + off * Math.cos(a); face = a + Math.PI; }
+            const p = uxAt3(lx, ly, lz), st = H.find((h) => h.t.id === ap.pid)?.style ?? "core";
+            person("shiphall|", hallMan?.people.includes(st) ? st : "core", p[0], p[1], p[2], pk, face + UXYAW, poseOf("roam", t, 0, i));
+            uxHead[i] = [p[0], p[1], p[2] + pk * (RIG.height + 0.07)]; });
+        }
+      }
       const lz = tower.lamp[2] * UXK, stops = uxStops();
       const aim: V3 = [TW.x + 14, TW.y, 0.4]; let dwell = 0; TW.on = ""; TW.state = "";
       if (stops.length) { const SEG = 4.4, MOVE = 1.6, c = TW.hold ?? t / SEG, k = ((Math.floor(c) % stops.length) + stops.length) % stops.length, u = TW.hold === null ? (c - Math.floor(c)) * SEG : SEG;
@@ -661,15 +742,15 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
         if (w >= 1) { dwell = Math.min(1, (u - MOVE) / 0.35); TW.on = cur.t.id; const f = UXA[cur.t.id].fails; TW.state = f === null ? "none" : f > 0 ? "fail" : "clear"; } }
       else { const a = t * 0.25; aim[0] = TW.x + 14 * Math.cos(a); aim[1] = TW.y + 14 * Math.sin(a); }
       const yaw = Math.atan2(aim[1] - TW.y, aim[0] - TW.x); TW.yaw = yaw;
-      put(id["tower:head"], trs(TW.x, TW.y, lz, yaw, 0, UXK));
+      if (!inUx || tcut > lz + 0.4 * UXK) put(id["tower:head"], trs(TW.x, TW.y, lz, yaw, 0, UXK));
       const sx = TW.x + Math.cos(yaw) * tower.ray * UXK, sy = TW.y + Math.sin(yaw) * tower.ray * UXK, dx = aim[0] - sx, dy = aim[1] - sy, dz = aim[2] - lz, len = Math.hypot(dx, dy, dz), hl = Math.hypot(dx, dy) || 1;
       // the shaft's own frame: x along the beam (its whole length), y level across it, z across it and up; radius 1.15 at the house
       const R1 = 1.15, ax = dx / len, ay = dy / len, az = dz / len, bx = -dy / hl, by = dx / hl, cx = ay * 0 - az * by, cy = az * bx - ax * 0, cz = ax * by - ay * bx;
       UXM[0] = dx; UXM[1] = dy; UXM[2] = dz; UXM[3] = 0; UXM[4] = bx * R1; UXM[5] = by * R1; UXM[6] = 0; UXM[7] = 0; UXM[8] = cx * R1; UXM[9] = cy * R1; UXM[10] = cz * R1; UXM[11] = 0; UXM[12] = sx; UXM[13] = sy; UXM[14] = lz; UXM[15] = 1;
       const col = TW.state === "fail" ? [1, 0.2, 0.14] : TW.state === "clear" ? [0.3, 1, 0.45] : TW.state === "none" ? [0.62, 0.66, 0.72] : [1, 0.93, 0.74], white = [1, 0.93, 0.74];
       const g = UXG * (night ? 0.055 : 0.042) * (0.94 + 0.06 * Math.sin(t * 5.0)), m3 = (k: number) => white[k] + (col[k] - white[k]) * dwell;
-      put(uxShaft, UXM, 0, 0, m3(0) * g, m3(1) * g, m3(2) * g); put(uxCore, UXM, 0, 0, m3(0) * g, m3(1) * g, m3(2) * g);
-      if (TW.on && dwell > 0) { const h = stops.find((q) => q.t.id === TW.on)!, mm = mesh["house:" + h.style], rr = Math.max(1.9, Math.hypot(mm?.hi[0] ?? 1.3, mm?.hi[1] ?? 1.3) * HK + 0.25), pulse = TW.state === "fail" ? 0.75 + 0.25 * Math.sin(t * 6) : 1, gg = UXG * (night ? 0.12 : 0.11) * dwell * pulse;
+      if (!inUx) { put(uxShaft, UXM, 0, 0, m3(0) * g, m3(1) * g, m3(2) * g); put(uxCore, UXM, 0, 0, m3(0) * g, m3(1) * g, m3(2) * g); }   // no beam while the tower is open
+      if (!inUx && TW.on && dwell > 0) { const h = stops.find((q) => q.t.id === TW.on)!, mm = mesh["house:" + h.style], rr = Math.max(1.9, Math.hypot(mm?.hi[0] ?? 1.3, mm?.hi[1] ?? 1.3) * HK + 0.25), pulse = TW.state === "fail" ? 0.75 + 0.25 * Math.sin(t * 6) : 1, gg = UXG * (night ? 0.12 : 0.11) * dwell * pulse;
         put(uxMark, trsS(h.x, h.y, 0.07, 0, rr, rr, 1), 0, 0, col[0] * gg, col[1] * gg, col[2] * gg); }
     }
     const fx = man.ferris[0] + zx("out:fun"), fy = man.ferris[1] + zy("out:fun"), fz = man.ferris[2], fa = t * 0.12;
@@ -880,7 +961,9 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     }
     if (tower) {   // UI/UX Hall: "UI/UX Hall" above the tower; the state of the app above the house the beam is on
       if (!TW.tag && hallTag?.parentElement) { const mk = (cls: string) => { const el = document.createElement("div"); el.className = "ow-label ow-tower-tag " + cls; el.style.visibility = "hidden"; el.style.pointerEvents = "none"; hallTag!.parentElement!.appendChild(el); return el; };
-        TW.tag = mk("ow-ux-tag"); TW.mark = mk("ow-ux-mark"); }
+        TW.tag = mk("ow-ux-tag"); TW.mark = mk("ow-ux-mark");
+        // the tower's tag is the way into its gate hall, as the ship's "Report" tag is into its hall
+        TW.tag.style.pointerEvents = "auto"; TW.tag.style.cursor = "pointer"; TW.tag.title = "The UI/UX Hall: tap to fly into its gate hall"; TW.tag.dataset.ux = "tower"; TW.tag.addEventListener("click", (ev) => { ev.stopPropagation(); uxTapCb?.(); }); }
       if (TW.tag && TW.dirty) { TW.dirty = false; tagSize.delete(TW.tag); const all = Object.values(UXA), nf = all.filter((a) => (a.fails ?? 0) > 0).length, nc = all.filter((a) => a.fails === 0).length, nn = all.filter((a) => a.fails === null).length;
         TW.tag.innerHTML = '<i class="ow-hall-dot" style="background:#ffd27a"></i>UI/UX Hall<u class="h">' + (!all.length ? "no apps yet" : cw < 600 ? (nf ? nf + " fail" : nc + " clear") : (nf ? nf + " fail · " : "") + nc + " clear · " + nn + " not measured") + "</u>"; }
       const h = TW.on ? H.find((q) => q.t.id === TW.on) : undefined;
@@ -899,6 +982,92 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
         if (!ok) { el.style.visibility = "hidden"; continue; }
         placed.push(box(y)); el.style.visibility = ""; el.style.left = (x / 12.8) + "%"; el.style.top = (y / 7.2) + "%";
         const lift = p[1] - y; el.style.setProperty("--lead", lift > 1 && Math.abs(x - p[0]) < 2 ? (lift / VH * chh) + "px" : "0px"); }
+    }
+    // the gate hall's tags, made here once: each gate's name and count above its signal lamp, the leader's and each app's
+    // above the head, the clear court's on its ring; the 13 stands' names in two columns outside the hall, sorted by height,
+    // each joined to its stand's lamp by a line (the owner's label rule, 2026-12-16: never stacked on the things). On a
+    // narrow screen there is no room for columns: a stand shows its name only when it has a measure.
+    if (tower) { const par = hallTag?.parentElement ?? null, NS = "http://www.w3.org/2000/svg";
+      if (par && !UXT.root) { const root = document.createElement("div"); root.className = "ow-uxh"; root.style.display = "none";
+        const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", "0 0 " + VW + " " + VH); svg.setAttribute("preserveAspectRatio", "none"); root.appendChild(svg);
+        const mk = (kind: string) => { const el = document.createElement("div"); el.className = "ow-label ow-tower-tag ow-uxh-tag"; el.dataset.ux = kind; el.style.visibility = "hidden"; root.appendChild(el); return el; };
+        for (const k of Object.keys(UXN)) { UXT.rule[k] = mk(k); }
+        UXT.lead = mk("leader"); UXT.court = mk("court"); par.appendChild(root); UXT.root = root; uxDirty = true; }
+      const show = focus.kind === "ux" && uxLive && !!uxMan;
+      if (UXT.root && (UXT.root.style.display !== "none") !== show) UXT.root.style.display = show ? "" : "none";
+      if (show && UXT.root && uxMan) { const um = uxMan, root = UXT.root, rad = Math.PI / 180, phone = cw < 700;
+        if (uxDirty || root.dataset.ph !== String(phone)) { uxDirty = false; root.dataset.ph = String(phone);
+          while (UXT.app.length < UXL.length) { const el = document.createElement("div"); el.className = "ow-label ow-tower-tag ow-uxh-tag"; el.dataset.ux = "app"; el.style.visibility = "hidden"; root.appendChild(el); UXT.app.push(el);
+            el.addEventListener("click", (ev) => { ev.stopPropagation(); if (!el.dataset.dot) return; const was = el.dataset.open === "1"; for (const a of UXT.app) { delete a.dataset.open; tagSize.delete(a); } if (!was) el.dataset.open = "1"; }); }
+          const DOT = { fail: "#d93025", clear: "#1d8f4e", none: "#8d96a3" }, BG = { fail: "#b3261e", clear: "#1d7a44", none: "#5b6370" };
+          const dot = (c: string) => '<i class="ow-hall-dot" style="background:' + c + '"></i>', chip = (s: UxSt, txt: string) => '<u class="h" style="background:' + BG[s] + '">' + txt + "</u>";
+          const esc = (s: string) => s.replace(/[&<>]/g, (ch) => (ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : "&gt;"));
+          for (const k of Object.keys(UXN)) { const r = uxS.rule[k], el = UXT.rule[k], gate = k[0] === "W";
+            el.innerHTML = dot(DOT[r.st]) + (phone ? k : k + " " + UXN[k]) + (r.st === "fail" ? chip("fail", gate ? r.n + (r.n === 1 ? " fail" : " fails") : r.n + " small") : r.st === "clear" ? chip("clear", "clear") : gate ? chip("none", "no measure") : "");
+            el.title = k + " " + UXN[k] + ": " + (r.st === "fail" ? r.n + (gate ? " wall fails over " : " small tap targets over ") + r.apps + (r.apps === 1 ? " app" : " apps") : r.st === "clear" ? "no app fails it" : "no measure yet"); tagSize.delete(el); }
+          if (UXT.lead) { UXT.lead.innerHTML = dot("#2f8f8a") + "UI/UX · Leader" + '<u class="h">' + (UXL.length ? UXL.length + (UXL.length === 1 ? " app" : " apps") : "no apps yet") + "</u>"; UXT.lead.title = "The UI/UX Hall's leader, the checker: she keeps the rules board. Mark a project's apps on the Projects page, fold \"Apps with UI\", and press Check there."; tagSize.delete(UXT.lead); }
+          if (UXT.court) { const n = uxS.at.filter((x) => x === "clear").length; UXT.court.innerHTML = dot(DOT.clear) + "Clear court" + chip("clear", n + (n === 1 ? " app" : " apps")); UXT.court.title = "Apps with 0 wall fails stand here"; tagSize.delete(UXT.court); }
+          UXT.app.forEach((el, i) => { const ap = UXL[i]; if (!ap) { el.style.visibility = "hidden"; return; } const s: UxSt = ap.walls === null ? "none" : ap.walls > 0 ? "fail" : "clear";
+            // on a phone an app is a state dot and its name comes on a tap (the owner, 2026-12-25, for the town's houses: "C. Dots on the phone, names on tap")
+            if (phone) { el.dataset.dot = "1"; el.dataset.state = s === "fail" ? "wait" : s === "clear" ? "clear" : "idle"; } else { delete el.dataset.dot; delete el.dataset.open; delete el.dataset.state; }
+            el.innerHTML = dot(DOT[s]) + "<span>" + esc(ap.app) + "</span>" + chip(s, ap.walls === null ? "not measured" : ap.walls > 0 ? ap.walls + (ap.walls === 1 ? " wall fail" : " wall fails") : "clear"); tagSize.delete(el); }); }
+        // the dock's top is read from the page twice a second (on a phone it is three rows tall): no name stands on it
+        if (UXT.dock < 0 || fno % 30 === 0) { const d = document.querySelector(".oo-dock") as HTMLElement | null; UXT.dock = d && d.offsetParent ? Math.max(0, cv.getBoundingClientRect().bottom - d.getBoundingClientRect().top) + 8 : 24;
+          const c = document.querySelector(".ow-over-s .ow-head-c") as HTMLElement | null; UXT.corner = c && c.offsetParent ? Math.max(0, c.getBoundingClientRect().bottom - cv.getBoundingClientRect().top) + 8 : 24; }
+        const top = UXT.corner / chh * VH, bot = VH - Math.max(24, UXT.dock) / chh * VH, boxes: number[][] = []; let shown = 0, hidden = 0;
+        const sizeOf = (el: HTMLElement) => { let sz = tagSize.get(el); if (!sz || fno - sz[2] > 30) { sz = [el.offsetWidth, el.offsetHeight, fno]; tagSize.set(el, sz); } return [sz[0] / cw * VW, sz[1] / chh * VH]; };
+        const free = (r: number[]) => r[1] >= top && r[3] <= bot && r[0] >= 2 && r[2] <= VW - 2 && !boxes.some((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]);
+        const setAt = (el: HTMLElement, x: number, y: number) => { el.style.visibility = ""; el.style.left = (x / 12.8) + "%"; el.style.top = (y / 7.2) + "%"; shown++; };
+        const hide = (el: HTMLElement) => { el.style.visibility = "hidden"; hidden++; };
+        // a tag above its thing; where that place is taken it steps up with a leader, else it stands under the thing
+        const over = (el: HTMLElement | null, p: number[] | null) => { if (!el) return; if (!p) { hide(el); return; }
+          const [w, hh] = sizeOf(el), bx = (x: number, y: number) => [x - w / 2 - 3, y - hh - 2, x + w / 2 + 3, y + 2]; let at: number[] | null = null;
+          // the free place nearest the thing: straight above it first, then under it, then a little to a side
+          let best = 1e9; for (const dx of [0, -0.55, 0.55, -1.1, 1.1]) { const x = Math.max(w / 2 + 8, Math.min(VW - w / 2 - 8, p[0] + dx * w));
+            for (let k = -16; k < 16; k++) { const y = k < 0 ? p[1] + hh + 10 + (-k - 1) * hh * 0.5 : p[1] - k * hh * 0.5, c = Math.hypot((x - p[0]) * 1.3, y - hh / 2 - p[1]) + (k < 0 ? hh * 0.4 : 0); if (c < best && free(bx(x, y))) { best = c; at = [x, y]; } } }
+          if (!at) { hide(el); return; }
+          const [x, y] = at, up = p[1] - y, dn = y - hh - p[1], inX = Math.abs(p[0] - x) < w / 2 - 4; boxes.push(bx(x, y)); setAt(el, x, y);
+          if (dn > 1) el.dataset.below = "1"; else delete el.dataset.below;
+          el.style.setProperty("--lead", inX && (up > 1 || dn > 1) ? (Math.max(up, dn) / VH * chh) + "px" : "0px"); el.style.setProperty("--lx", ((p[0] - x) / VW * cw) + "px"); };
+        const leadP = uxLead ? proj(uxLead) : null; if (!phone) over(UXT.lead, leadP);
+        // every other name: the things' points on screen, in the state's colour
+        const things: { el: HTMLElement; p: number[] | null; c: string; data: boolean }[] = [];
+        for (const [w, a] of um.gates) things.push({ el: UXT.rule[w], p: proj(uxAt3(um.gate_r * Math.cos(a * rad), um.gate_r * Math.sin(a * rad), 2.16)), c: UXCS[uxS.rule[w].st], data: true });
+        for (const [s2, a] of um.stands) things.push({ el: UXT.rule[s2], p: proj(uxAt3((um.stand_r + 0.05) * Math.cos(a * rad), (um.stand_r + 0.05) * Math.sin(a * rad), 0.9)), c: UXCS[uxS.rule[s2].st], data: uxS.rule[s2].st !== "none" });
+        if (UXT.court) things.push({ el: UXT.court, p: proj(uxAt3(1.09 * Math.cos(165 * rad), 1.09 * Math.sin(165 * rad), 0.05)), c: UXCS.clear, data: true });
+        UXT.app.forEach((el, i) => { const ap = UXL[i]; if (!ap) return; if (!uxHead[i]) { el.style.visibility = "hidden"; return; } things.push({ el, p: proj(uxHead[i]), c: UXCS[ap.walls === null ? "none" : ap.walls > 0 ? "fail" : "clear"], data: true }); });
+        // the hall on screen (its left and right edge); the two columns: a thing's name stands on its own side, the names
+        // sorted by their things' height, each joined to its thing by a line
+        const ring: number[][] = []; for (let a = 0; a < 360; a += 20) for (const z of [0, um.wh]) { const q = proj(uxAt3(um.out * Math.cos(a * rad), um.out * Math.sin(a * rad), z)); if (q) ring.push(q); }
+        const cols = !phone && ring.length > 0, segs: number[][] = []; UXT.cols = cols;
+        UXT.line.forEach((ln) => { ln.style.display = "none"; });
+        const lineOf = (el: HTMLElement) => { let ln = UXT.line.get(el); if (!ln) { ln = document.createElementNS(NS, "line") as SVGLineElement; root.querySelector("svg")!.appendChild(ln); UXT.line.set(el, ln); } return ln; };
+        if (cols) { const left = Math.min(...ring.map((q) => q[0])), right = Math.max(...ring.map((q) => q[0])), midx = (left + right) / 2;
+          const seen = (q: number[] | null) => !!q && q[0] >= 0 && q[0] <= VW && q[1] >= top - 30 && q[1] <= bot + 30;
+          for (const x of things) if (!seen(x.p)) x.el.style.visibility = "hidden";
+          // a column holds what its height allows; a full one hands its innermost names to the other one
+          const vis = things.filter((x) => seen(x.p)).sort((a, b) => a.p![0] - b.p![0]), hh0 = vis.length ? Math.max(...vis.map((x) => sizeOf(x.el)[1])) : 20, cap = Math.max(1, Math.floor((bot - top - 4) / (hh0 + 2)));
+          const nl = Math.max(vis.length - cap, Math.min(cap, vis.filter((x) => x.p![0] < midx).length));
+          for (const side of [-1, 1]) { const list = (side < 0 ? vis.slice(0, Math.max(0, nl)) : vis.slice(Math.max(0, nl))).sort((a, b) => a.p![1] - b.p![1]); if (!list.length) continue;
+            const sz = list.map((x) => sizeOf(x.el)), hh = Math.max(...sz.map((q) => q[1])), slot = Math.min(hh + 7, Math.max(hh + 2, (bot - top - 4) / list.length)), tot = list.length * slot;
+            const mean = list.reduce((a, x) => a + x.p![1], 0) / list.length, y0 = Math.max(top + 2, Math.min(bot - tot - 2, mean - tot / 2));
+            const x1Of = (i: number) => { const w = sz[i][0], xc = Math.max(w / 2 + 8, Math.min(VW - w / 2 - 8, side < 0 ? left - 26 - w / 2 : right + 26 + w / 2)); return side < 0 ? xc + w / 2 : xc - w / 2; }, yOf = (i: number) => y0 + i * slot + hh / 2, sd = (a: number[], b: number[], c: number[]) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            for (let pass = 0, moved = true; moved && pass < 40; pass++) { moved = false;
+              for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) { const a = [x1Of(i), yOf(i)], b = list[i].p!, c = [x1Of(j), yOf(j)], d = list[j].p!;
+                if (sd(a, b, c) * sd(a, b, d) < 0 && sd(c, d, a) * sd(c, d, b) < 0) { const tq = list[i]; list[i] = list[j]; list[j] = tq; const ts = sz[i]; sz[i] = sz[j]; sz[j] = ts; moved = true; } } }
+            list.forEach((x, i) => { const w = sz[i][0], xc = Math.max(w / 2 + 8, Math.min(VW - w / 2 - 8, side < 0 ? left - 26 - w / 2 : right + 26 + w / 2)), y = y0 + i * slot + hh, r = [xc - w / 2 - 1, y - hh - 1, xc + w / 2 + 1, y + 1];
+              if (!free(r)) { hide(x.el); return; } boxes.push(r); setAt(x.el, xc, y); x.el.style.setProperty("--lead", "0px"); delete x.el.dataset.below;
+              const ln = lineOf(x.el), x1 = side < 0 ? xc + w / 2 : xc - w / 2, y1 = y - hh / 2; ln.setAttribute("x1", String(x1)); ln.setAttribute("y1", String(y1)); ln.setAttribute("x2", String(x.p![0])); ln.setAttribute("y2", String(x.p![1]));
+              ln.setAttribute("stroke", x.c); ln.style.display = ""; segs.push([x1, y1, x.p![0], x.p![1]]); }); } }
+        // a narrow screen has no room for columns: a name stands over its thing, and a stand shows its name only with a measure
+        // the dots first (each on its app's head), then the one opened name, the gates (above their lamps), the leader's, the rest
+        else { const rank = (x: { el: HTMLElement }) => (x.el.dataset.open ? 1 : x.el.dataset.dot ? 0 : (x.el.dataset.ux ?? "")[0] === "W" ? 2 : x.el === UXT.lead ? 3 : 4);
+          for (const x of [...things, ...(UXT.lead ? [{ el: UXT.lead, p: leadP, c: "", data: true }] : [])].sort((a, b) => rank(a) - rank(b))) { if (!x.data) { x.el.style.visibility = "hidden"; continue; } over(x.el, x.p); } }
+        // leaders that cross (0 expected): counted for the checks
+        let cross = 0; const side2 = (a: number[], b: number[], c: number[]) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) { const p = segs[i], q = segs[j], a = [p[0], p[1]], b = [p[2], p[3]], c = [q[0], q[1]], d = [q[2], q[3]];
+          if (side2(a, b, c) * side2(a, b, d) < 0 && side2(c, d, a) * side2(c, d, b) < 0) cross++; }
+        UXT.shown = shown; UXT.hidden = hidden; UXT.cross = cross; }
     }
     // the robots' role tags on the floor, above each head
     // workers walk free now (2026-12-19), so two can stand close: a tag that meets another is lifted above it, with a
@@ -1069,15 +1238,23 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     const dist = Math.max(across / (th * asp * 0.72), (into * Math.sin(pitch) + 2.2) / (th * (asp < 1 ? 0.6 : 0.56))) + into * Math.cos(pitch);
     return { tx: SHIP.x + (c * A[0] - sn * A[1]) * SHIPK, ty: SHIP.y + (sn * A[0] + c * A[1]) * SHIPK, tz: SHIP.z + (A[2] + (asp < 1 ? 0.5 : 1.2)) * SHIPK, yaw, pitch, dist: dist * SHIPK };
   };
+  /** the camera over the UI/UX gate hall: aimed just above its floor, far enough for the whole round hall; on a wide
+   *  screen it leaves room at both sides for the stands' name columns. The heading stays the one you look from. */
+  const uxHallCam = (yaw: number): Cam => { const R = (uxMan?.out ?? 3.62) * UXHK + 0.25, cv = st.canvas, asp = cv.clientWidth && cv.clientHeight ? cv.clientWidth / cv.clientHeight : VW / VH, th = Math.tan(FOV / 2), pitch = 0.85;
+    const dist = R / (th * Math.min(asp, 2.1) * (asp < 1 ? 0.86 : 0.46));   // the hall takes 46% of a wide screen's width, 86% of an upright one's
+    // on an upright screen the dock takes the bottom rows: the view aims under the hall, so the hall stands above the dock
+    return { tx: TW.x, ty: TW.y, tz: UXHZ + (asp < 1 ? 0.3 - 0.045 * dist : 0.55), yaw, pitch, dist }; };
   const go = (to: { tx: number; ty: number; tz: number; pitch: number; dist: number }) => { Object.assign(view, to); clampView(); syncGoal(); };
   return {
     /** go to a level: the town, the street before a house (its front is on the page), or the house's floor cut open */
-    focus: (kind: "town" | "street" | "cut" | "ship", tid = "", n?: number, N?: number) => {
+    focus: (kind: "town" | "street" | "cut" | "ship" | "ux", tid = "", n?: number, N?: number) => {
       const h = H.find((x) => x.t.id === tid);
       if (focus.kind === "town" && kind !== "town") townCam = camNow();
       // out of the ship: it flies on from where it stopped
       if (focus.kind === "ship" && kind !== "ship") { SHIP.off = (SHIP.hold ?? SHIP.a) - performance.now() / 1000 * 0.07; SHIP.hold = null; }
       // into the ship: it stops where it is; the camera flies to its hall (the file is read on the way)
+      // into the UI/UX tower: the camera flies to its gate hall (its file and the avatars' file are read on the way)
+      if (kind === "ux") { if (!tower) return; focus = { kind: "ux", id: "" }; lampKey = ""; void loadUxHall(); void loadShipHall(); flyTo(uxHallCam(fly ? fly.to.yaw : view.yaw), 1500); return; }
       if (kind === "ship") { if (!ship) return; if (focus.kind !== "ship") SHIP.hold = SHIP.a; focus = { kind: "ship", id: "" }; lampKey = ""; void loadShipHall(); flyTo(shipCam(fly ? fly.to.yaw : view.yaw), 1500); return; }
       focus = { kind, id: tid, n, N }; lampKey = "";
       if (kind === "town" || !h) { const back = focus.kind === "street"; focus = { kind: "town", id: "" }; flyTo(townCam ?? { ...HOME, yaw: view.yaw, dist: HOME.dist * wide() }, 900, back); return; }
@@ -1117,6 +1294,8 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       const { o, d } = ray(vx, vy); let best: string | null = null, bt = 1e9;
       // the Free work hall answers as "__hall" (its own box, the lot's half size round it)
       const boxes: [string, number[], number[]][] = hall && mesh.hall ? [["__hall", [hall.x - hall.lot, hall.y - hall.lot, 0], [hall.x + hall.lot, hall.y + hall.lot, mesh.hall.hi[2] + 0.4]]] : [];
+      // the UI/UX Hall tower answers as "__ux": its rock and its shaft up to the spire
+      if (tower) boxes.push(["__ux", [TW.x - 1.6 * UXK, TW.y - 1.6 * UXK, 0], [TW.x + 1.6 * UXK, TW.y + 1.6 * UXK, tower.top * UXK]]);
       // the mothership answers as "__ship": the ray turned into the ship's own space, against its hull and upper works
       if (ship && mesh.ship) { const c = Math.cos(SHIP.yaw), sn = Math.sin(SHIP.yaw), tl = (v: number[], w: number): V3 => { const dx = v[0] - SHIP.x * w, dy = v[1] - SHIP.y * w; return [(c * dx + sn * dy) / SHIPK, (-sn * dx + c * dy) / SHIPK, (v[2] - SHIP.zn * w) / SHIPK]; };
         const lo = [mesh.ship.lo[0], -5, -3.2], hi = [mesh.ship.hi[0], 5, 8], o2 = tl(o, 1), d2 = tl(d, 0); let t0 = 0, t1 = 1e9, ok = true;
@@ -1147,7 +1326,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     pan: (dx: number, dy: number) => { if (focus.kind !== "town" || fly) return; const a = ground(VW / 2, VH / 2), b = ground(VW / 2 - dx, VH / 2 - dy); if (a && b) { goal.tx += b[0] - a[0]; goal.ty += b[1] - a[1]; clampGoal(); } },
     /** drag: turn and tilt round the target (the owner: "drag to change the angle view like the galaxy style") */
     orbit: (dx: number, dy: number) => { if (focus.kind === "street" || fly) return; if (view.spin) { view.yaw = view.spin.to; view.spin = null; syncGoal(); } goal.yaw -= dx * 0.006; goal.pitch += dy * 0.005; clampGoal(); },
-    zoomAt: (f: number, vx: number, vy: number) => { if (fly) return; if (focus.kind === "cut" || focus.kind === "ship") { goal.dist /= f; clampGoal(); return; } if (focus.kind !== "town") return; const g0 = ground(vx, vy); goal.dist /= f; if (g0) { const k = 1 - 1 / f; goal.tx += (g0[0] - goal.tx) * k; goal.ty += (g0[1] - goal.ty) * k; } clampGoal(); },
+    zoomAt: (f: number, vx: number, vy: number) => { if (fly) return; if (focus.kind === "cut" || focus.kind === "ship" || focus.kind === "ux") { goal.dist /= f; clampGoal(); return; } if (focus.kind !== "town") return; const g0 = ground(vx, vy); goal.dist /= f; if (g0) { const k = 1 - 1 / f; goal.tx += (g0[0] - goal.tx) * k; goal.ty += (g0[1] - goal.ty) * k; } clampGoal(); },
     fit: () => go({ ...WHOLE, dist: WHOLE.dist * wide() }),
     home: () => go({ ...HOME, dist: HOME.dist * wide() }),
     /** PREVIEW: the camera on the mothership (turn, tilt, distance), free of the town's limits; hold the ship at a point of its circle (null = fly) */
@@ -1166,6 +1345,12 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     /** for the checks: hold the beam on stop k (null = it scans); the camera free on a point; what the tower shows now */
     uxHold: (k: number | null) => { TW.hold = k; },
     uxCam: (x: number, y: number, z: number, yaw: number, pitch: number, dist: number) => { Object.assign(view, { tx: x, ty: y, tz: z, yaw, pitch, dist }); view.to = yaw; syncGoal(); },
+    /** the gate hall's apps (every app of every project: its project, name, wall fails or null, the count per wall when
+     *  the check gave it, small tap targets); a tap on the tower's tag; the hall now (the Office checks) */
+    uxHall: (list: UxHallApp[]) => { if (UXLF) return; UXL = list; uxS = uxState(); uxDirty = true; lampKey = ""; },
+    uxTap: (cb: (() => void) | null) => { uxTapCb = cb; },
+    uxHallNow: () => ({ file: !!uxMan, live: uxLive, apps: UXL.length, standing: uxHead.filter(Boolean).length, leader: !!uxLead, over: uxOver, rule: Object.fromEntries(Object.entries(uxS.rule).map(([k, v]) => [k, v.st + ":" + v.n])), at: uxS.at,
+      cols: UXT.cols, shown: UXT.shown, hidden: UXT.hidden, cross: UXT.cross, k: UXHK, r: (uxMan?.out ?? 0) * UXHK, floor: UXHZ }),
     uxNow: () => ({ tower: !!tower, kind: UTK, k: UXK, x: TW.x, y: TW.y, top: tower ? tower.top * UXK : 0, lamp: tower ? tower.lamp[2] * UXK : 0, fx: !!uxFx, on: TW.on, state: TW.state, yaw: TW.yaw, apps: Object.keys(UXA).length, stops: uxStops().map((h) => h.t.id), tallest: Math.max(...H.map((h) => mesh["house:" + h.style]?.hi[2] ?? 0)) * HK, half: HALF, islr: ISLR, at: UXAT, tags: [TW.tag, TW.mark].map((e) => (e ? e.style.visibility + "|" + e.innerText : null)) }),
     stop: () => { alive = false; cancelAnimationFrame(raf); },
   };
