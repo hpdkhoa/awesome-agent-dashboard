@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { FOLD_EVENT, OPEN_EVENT, PAGE, arrowPage, badges, digitKey, firstNotDone, stepIndex, isPlainTab, loopAt, numberKey, pageStep, pages, tabHolder, HOLD_MS } from "./keyNav";
 
 // s8 (the owner, 2026-12-14): "I'll need hotkey Tab to transverse through sections with smoother and lesser steps
@@ -25,9 +25,18 @@ import { FOLD_EVENT, OPEN_EVENT, PAGE, arrowPage, badges, digitKey, firstNotDone
 
 const CONTROL = 'a[href], button, input:not([type="hidden"]), select, textarea, summary, [contenteditable="true"], [tabindex]';
 
+// what gets a number: a section, or a waiting card of the Inbox (WaitingCards.tsx)
+const PLACE = "section.sec, .wait-card";
+const headOf = (p: HTMLElement) => p.querySelector<HTMLElement>(":scope > .sec-wrap > .sec-head, :scope > .wait-head > button");
+// a card has no fold event: its head is pressed, so it opens the way a click opens it
+function openPlace(p: HTMLElement, on: boolean) {
+  if (p.matches("section.sec")) p.dispatchEvent(new Event(on ? OPEN_EVENT : FOLD_EVENT));
+  else if (p.matches(".wait-card") && (headOf(p)?.getAttribute("aria-expanded") === "true") !== on) flushSync(() => headOf(p)?.click());
+}
+
 // the controls a plain Tab reaches inside a place, in page order (the section's own head is left out: it would fold it)
 function controls(place: HTMLElement): HTMLElement[] {
-  const head = place.querySelector(":scope > .sec-wrap > .sec-head");
+  const head = headOf(place);
   return [...place.querySelectorAll<HTMLElement>(CONTROL)].filter((c) =>
     c !== head && c.tabIndex >= 0 && !(c as HTMLButtonElement).disabled && !c.closest("[inert]") && (c.checkVisibility?.() ?? true));
 }
@@ -36,12 +45,12 @@ function controls(place: HTMLElement): HTMLElement[] {
 function places(): HTMLElement[] {
   const top = document.querySelector<HTMLElement>("header.top");
   const main = document.querySelector<HTMLElement>("main.main");
-  const secs = main ? [...main.querySelectorAll<HTMLElement>("section.sec")].filter((s) => !s.parentElement?.closest("section.sec") && (s.checkVisibility?.() ?? true)) : [];
+  const secs = main ? [...main.querySelectorAll<HTMLElement>(PLACE)].filter((s) => !s.parentElement?.closest(PLACE) && (s.checkVisibility?.() ?? true)) : [];
   return top ? [top, ...secs] : secs;
 }
 
 // where a badge is drawn: a section's head, or the top bar itself
-const badgeOn = (p: HTMLElement) => (p.matches("section.sec") ? p.querySelector<HTMLElement>(":scope > .sec-wrap > .sec-head") : p);
+const badgeOn = (p: HTMLElement) => (p.matches(PLACE) ? headOf(p) : p);
 
 // a popup (the search, the item list, a dialog) keeps Tab for itself
 const inPopup = (el: Element | null) => !!el?.closest?.("[role=dialog], .key-pop");
@@ -52,8 +61,8 @@ type Mode = { kind: "off" } | { kind: "badges"; count: number; page: number; row
 // the name a place shows in the popup: a section's head text, or "Top bar"
 // (its text pieces joined by spaces: a step head's chips ran into its name, "Tab splitnew v4")
 function titleOf(p: HTMLElement): string {
-  if (!p.matches("section.sec")) return "Top bar";
-  const head = p.querySelector(":scope > .sec-wrap > .sec-head .sec-title");
+  if (!p.matches(PLACE)) return "Top bar";
+  const head = headOf(p)?.querySelector(".sec-title, .wait-title");
   // a plan step: its state and its "s3 · title", without the chips after it
   const step = head?.querySelector("[data-step]");
   if (step) return [step.querySelector(".step-state")?.textContent, step.querySelector("b")?.textContent].filter(Boolean).join(" · ");
@@ -116,7 +125,7 @@ export function TabHold() {
       clearBadges();
       scope.current = null;
       const list = places();
-      for (const p of list) if (p.matches("section.sec")) p.dispatchEvent(new Event(FOLD_EVENT));
+      for (const p of list) openPlace(p, false);
       // the focus leaves what folded away and waits on the body; the body goes back to its top, where the numbers are
       const main = document.querySelector<HTMLElement>("main.main");
       main?.focus({ preventScroll: true });
@@ -141,8 +150,8 @@ export function TabHold() {
     const pick = (n: number) => {
       const p = shown.current[n - 1];
       if (!p?.isConnected) return;
-      if (!p.matches("section.sec")) return goInside(p, n);
-      p.dispatchEvent(new Event(OPEN_EVENT)); // the others stay folded ("Stay folded")
+      openPlace(p, true); // the others stay folded ("Stay folded")
+      if (!p.matches("section.sec")) return goInside(p, n); // the top bar and a waiting card go straight in
       const sub = kids(p);
       if (!sub.length || stepOf(p) !== null) return goInside(p, n); // A: a step goes straight in
       // the next popup: the sections inside; plan steps open on the page of the first step not done

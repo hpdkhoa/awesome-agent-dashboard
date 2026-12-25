@@ -23,12 +23,12 @@ export function WaitingCards({ items, shown, asked, onPick, children }: { items:
       {cards.map((i) => {
         const open = isShown(i) && (alone || opened === state);
         return (
-          <section key={i.id} data-open={open}>
+          <section key={i.id} className={alone ? undefined : "wait-card"} data-open={open}>
             {!alone && (
               <h2 className="wait-head" data-kind={i.kind}>
                 <button aria-expanded={open} onClick={(e) => {
                   const head = e.currentTarget;
-                  if (isShown(i)) setOpened(open ? "" : state);
+                  setOpened(open ? "" : `${i.id} ${rowWaits(i, items)}`); // with the pick, not after it: Hold Tab goes in at once
                   onPick(open ? "" : i.id);
                   requestAnimationFrame(() => head.scrollIntoView({ block: "nearest" })); // the card above it folded
                 }}>
