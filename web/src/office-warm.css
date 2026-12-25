@@ -217,9 +217,14 @@
 /* sessions with no plan (2026-12-19): walker tags with a green dot, the hall's tag with a gold dot; the card lies on the town */
 .ow-free-dot { background: #1d8f4e; box-shadow: 0 0 0 2px rgba(29, 143, 78, 0.25); }
 .ow-hall-dot { background: #e0a400; }
-/* the Report mothership's tag and its leader's (2026-12-25): a gold dot with a dark ring; the leader's tag is a label, not a button */
+/* the Report mothership's tag and its leader's (2026-12-25): a gold dot with a dark ring; the leader's tag opens his ask
+   box (the owner, 2026-12-25: "build the ask box"), its "Ask" chip says so */
 .ow-ship-dot { background: #c99a45; box-shadow: 0 0 0 2px #1c2627; }
-.ow-leader-tag { cursor: default; }
+.ow-leader-tag { cursor: pointer; }
+.oo-ask .oo-ph { font-size: max(13px, 0.85em); }
+/* on a phone the question and its two buttons come first, what it runs on after them: Ask is in sight with no scroll */
+@media (max-width: 699px) { .oo-ask { display: flex; flex-direction: column; } .oo-ask > * { flex: none; order: 1; } .oo-ask > :is(h3, .oo-ta, .oo-bad, .oo-end) { order: 0; } }
+.ow-ask { margin-left: 8px; padding: 0 9px; border-radius: 10px; background: #1d5fa8; color: #fff; font-weight: bold; }
 /* a name that stands below its avatar (the hall's near side): its leader runs up from the tag's top */
 .ow-tower-tag[data-below]::after { top: auto; bottom: 100%; }
 /* a name in a column beside the hall: its leader runs level from the tag's inner edge to its avatar */

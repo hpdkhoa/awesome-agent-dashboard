@@ -446,7 +446,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   let freeTags: Record<string, HTMLElement | null> = {}, hallTag: HTMLElement | null = null, freeLive = 0;
   let shipTag: HTMLElement | null = null, leaderTag: HTMLElement | null = null;
   // the hall now (for the tags and the checks): where each project's avatar's head is, the leader's, which walls stand whole
-  let hallAt: Record<string, V3> = {}, leaderAt: V3 | null = null, leaderFt: V3 | null = null, hallWalls = "", hallOver = 0;
+  let hallAt: Record<string, V3> = {}, leaderAt: V3 | null = null, leaderFt: V3 | null = null, hallWalls = "", hallOver = 0, hallOnFloor = 0, hallQuad: number[][] | null = null;
   // the avatars' feet, and the hall on screen (its top edge, its bottom edge, its middle, in view units): the names stand
   // in rows outside the hall, the far side's above it and the near side's below it, each with a leader to its avatar
   let hallFt: Record<string, V3> = {}, hallScr: { top: number; bot: number; mid: number; left: number; right: number; midx: number } | null = null;
@@ -632,7 +632,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       const open = inShip ? (fly ? smooth((flyU - 0.06) / 0.5) : 1) : 0, rise = inShip && HMn && SHIP.lv > 0.98 ? (fly ? smooth((flyU - 0.58) / 0.34) : 1) : 0;
       const cutW = open > 0 ? z + K * (topZ + (cutZ - topZ) * open) : 0;
       put(id.ship, SM, 0, 0, 1, 1, 1, cutW); shipM = SM;
-      hallAt = {}; hallFt = {}; hallScr = null; leaderAt = null; leaderFt = null; hallWalls = ""; hallOver = 0;
+      hallAt = {}; hallFt = {}; hallScr = null; hallQuad = null; leaderAt = null; leaderFt = null; hallWalls = ""; hallOver = 0;
       if (rise > 0 && HMn) {
         const hid = (n: string) => id["shiphall|" + n], HM = [...mulM(SM, trs(A[0], A[1], A[2]))], at3 = (lx: number, ly: number, lz: number): V3 => { const q = xf(HM, [lx, ly, lz, 1]); return [q[0], q[1], q[2]]; };
         const hcut = rise < 1 ? z + K * (A[2] - HMn.plinth - 0.05 + rise * (HMn.top + HMn.plinth + 1.3)) : 0;
@@ -653,7 +653,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
           // the project's avatar: the Leader of its own house (the person the owner knows from its floors), on its pad
           const w = at3(sl.x, sl.y, 0); person("shiphall|", HMn.people.includes(h.style) ? h.style : "core", w[0], w[1], w[2], pk, sl.face + SHIP.yaw, poseOf("roam", t, 0, i));
           hallAt[h.t.id] = [w[0], w[1], w[2] + pk * (RIG.height + 0.07)]; hallFt[h.t.id] = w; });
-        { const cs = (zz: number) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => proj(at3(sx * (HMn.hx + 0.3), sy * (HMn.hy + 0.3), zz)) ?? [NaN, NaN]), tp = cs(HMn.wh + 0.6), bt = cs(-HMn.plinth), md = proj(at3(0, 0, 0)), all = [...tp, ...bt];
+        { const cs = (zz: number) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => proj(at3(sx * (HMn.hx + 0.3), sy * (HMn.hy + 0.3), zz)) ?? [NaN, NaN]), tp = cs(HMn.wh + 0.6), bt = cs(-HMn.plinth), md = proj(at3(0, 0, 0)), all = [...tp, ...bt]; { const fq = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => proj(at3(sx * HMn.hx, sy * HMn.hy, 0))); hallQuad = fq.every(Boolean) ? (fq as number[][]) : null; }
           if (md && !all.some((q) => Number.isNaN(q[0]))) hallScr = { top: Math.min(...tp.map((q) => q[1])), bot: Math.max(...bt.map((q) => q[1])), mid: md[1], left: Math.min(...all.map((q) => q[0])), right: Math.max(...all.map((q) => q[0])), midx: md[0] }; }
         hallOver = Math.max(0, H.length - HMn.slots.length);
         for (let q = 0; q < 2; q++) put(hid("hall:ring"), mulM(HM, trs(tb[0], tb[1], tb[2] + 0.17, t * (q ? -0.7 : 0.9), q ? 1.1 : 0.5, 1.15)), 0, 0, 1, 1, 1, hcut);
@@ -728,6 +728,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     const dots = cw < chh;
     if (dots) order.sort((a, b) => +(tags[a.h.t.id]?.dataset.open === "1") - +(tags[b.h.t.id]?.dataset.open === "1"));
     if (inHall && !dots) placed.push([0, 0, 620 / cw * VW, 72 / chh * VH], [0, VH - 86 / chh * VH, VW, VH]);   // the hall's corner chips and the dock: no name on them
+    let onFloor = 0;
     for (const o of order) {
       const el = tags[o.h.t.id]; if (!el) continue; const p = o.top;
       if (dots !== (el.dataset.dot === "1")) { if (dots) el.dataset.dot = "1"; else { delete el.dataset.dot; el.style.removeProperty("--lx"); } tagSize.delete(el); }
@@ -750,15 +751,22 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       else if (rows) { below = p[1] > rows.mid; ft = below ? proj(hallFt[o.h.t.id]) : null; x = inX(p[0]); y = fit(x, below ? Math.max(ft ? ft[1] : p[1], rows.bot) + hh + 8 : Math.min(p[1], rows.top) - 6, below); }
       else y = fit(x, y, false);
       const out = () => y - hh < 2 || y > VH - 2 || placed.some((q) => x - w / 2 < q[2] && q[0] < x + w / 2 && y - hh < q[3] && q[1] < y);
-      if (rows && below && out()) { below = false; y = fit(x, Math.min(p[1], rows.top) - 6, false); }
+      // a full row (the owner, 2026-12-25: "fix the name"; one name stood on the hall floor): the name slides sideways in its
+      // row, its leader still under it, then tries the other row, then a column beside the hall; only then over its head
+      if (rows && !cols && out()) { const x0 = inX(p[0]), rowY = () => (below ? Math.max(ft ? ft[1] : p[1], rows.bot) + hh + 8 : Math.min(p[1], rows.top) - 6);
+        const slide = () => { for (let k = 1; k * 10 <= w / 2 - 12; k++) for (const s of [1, -1]) { x = inX(x0 + s * k * 10); y = fit(x, rowY(), below); if (!out()) return true; } return false; };
+        if (!slide()) { below = !below; ft = below ? proj(hallFt[o.h.t.id]) : null; x = x0; y = fit(x, rowY(), below);
+          if (out() && !slide()) { below = false; const lf = p[0] < rows.midx; side = lf ? "l" : "r"; x = inX(lf ? rows.left - 14 - w / 2 : rows.right + 14 + w / 2); y = fit(x, p[1] + hh / 2, false); } } }
       if (rows && (out() || (side === "l" && x + w / 2 > p[0]) || (side === "r" && x - w / 2 < p[0]))) { side = ""; below = false; x = inX(p[0]); y = fit(x, p[1], false); }
       placed.push([x - w / 2 - mx, y - hh - my, x + w / 2 + mx, y + my]);
+      if (rows && hallQuad) { const cy = y - hh / 2, sg = hallQuad.map((a, i) => { const b = hallQuad![(i + 1) % 4]; return (b[0] - a[0]) * (cy - a[1]) - (b[1] - a[1]) * (x - a[0]); }); if (sg.every((v) => v > 0) || sg.every((v) => v < 0)) onFloor++; }   // a name standing on the hall itself (checks read it: 0)
       el.style.visibility = ""; el.style.left = (x / 12.8) + "%"; el.style.top = (y / 7.2) + "%";
       if (below !== (el.dataset.below === "1")) { if (below) el.dataset.below = "1"; else delete el.dataset.below; }
       if (side !== (el.dataset.side ?? "")) { if (side) el.dataset.side = side; else delete el.dataset.side; }
       const lift = side ? (side === "l" ? p[0] - (x + w / 2) : x - w / 2 - p[0]) / VW * cw : (below ? y - hh - (ft ? ft[1] : p[1]) : p[1] - y) / VH * chh; el.style.setProperty("--lead", lift > 1 ? lift + "px" : "0px");
       if ((dots || rows) && !side) el.style.setProperty("--lx", ((p[0] - x) / VW * cw) + "px"); else if (el.style.getPropertyValue("--lx")) el.style.removeProperty("--lx");
     }
+    hallOnFloor = onFloor;
     // the walkers' tags and the hall's, in the town only; placed after the houses', never on one of them
     const ftags: { el: HTMLElement | null; p: number[] | null }[] = walkAt.map((w) => ({ el: freeTags[w.id], p: proj([w.x, w.y, w.z]) }));
     for (const [sid, el] of Object.entries(freeTags)) if (el && !walkAt.some((w) => w.id === sid)) el.style.visibility = "hidden";
@@ -1035,7 +1043,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     /** the ship's tag in the town ("Report") and the leader's in the hall */
     shipTags: (tag: HTMLElement | null, leader: HTMLElement | null) => { shipTag = tag; leaderTag = leader; },
     /** the hall now (the Office checks): its file read, the avatars standing, the walls whole, projects with no bay */
-    hallNow: () => ({ file: !!hallMan, level: +SHIP.lv.toFixed(3), avatars: Object.keys(hallAt).length, leader: !!leaderAt, walls: hallWalls, over: hallOver, bays: hallMan?.slots.length ?? 0, focus: focus.kind, flying: !!fly }),
+    hallNow: () => ({ file: !!hallMan, level: +SHIP.lv.toFixed(3), avatars: Object.keys(hallAt).length, leader: !!leaderAt, walls: hallWalls, over: hallOver, onFloor: hallOnFloor, bays: hallMan?.slots.length ?? 0, focus: focus.kind, flying: !!fly }),
     shipHold: (a: number | null) => { SHIP.hold = a; }, shieldHold: (p: number | null) => { SHIELD.hold = p; }, shieldNow: () => ({ on: SHIELD.on, bands: shieldIds.length, look: SLOOK, fx: !!fxAdd }), shipNow: () => ({ ...SHIP }), hasShip: () => !!ship,
     /** the ship's box on screen in view units (the Office checks: no label lies on the ship) */
     shipBox: () => { const m = mesh.ship; if (!ship || !shipM || !m) return null; const xs: number[] = [], ys: number[] = [];

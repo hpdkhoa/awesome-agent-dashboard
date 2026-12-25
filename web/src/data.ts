@@ -904,6 +904,14 @@ export const localRun = async (machine: string, model: string, prompt: string, f
     ...(effort ? { effort } : {}), ...(personal ? { personal: true } : {}), status: "new", createdAt: new Date().toISOString() });
   return id;
 };
+/** One run by its id, live: undefined while it is read, null when the bridge has no such command yet. The hall's ask box
+ * reads the runs it started this way, however old they are (the run lists of the Office end at 24 hours). */
+export function useRunById(id: string): Run | null | undefined {
+  const [r, setR] = useState<Run | null | undefined>(undefined);
+  const active = useActive();
+  useEffect(() => { if (!id || !active) return; return onSnapshot(doc(db, "commands", id), (s) => setR((s.data() as Run | undefined) ?? null)); }, [id, active]);
+  return r;
+}
 // A work folder added on the page (step i4, the owner's choice, 2026-11-12: "Bridge checks"): the bridge on that
 // machine checks it (exists; not a drive root, the user folder, AppData or .ssh), then adds it with no restart.
 // onEnd gets the bridge's answer: done, or failed with why.
