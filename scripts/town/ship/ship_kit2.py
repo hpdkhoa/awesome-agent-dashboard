@@ -38,10 +38,13 @@ def crenel(S, x0, x1, y0, y1, z, step=0.34, hh=0.11, key="stone"):
         if k % 2: continue
         ya = y0 + k * (y1 - y0) / m; yb = ya + (y1 - y0) / m
         for (xa, xb) in ((x0, x0 + 0.08), (x1 - 0.08, x1)): bx(S[key], xa, xb, ya, yb, z, z + hh)
-def tier(S, x0, x1, hw, z0, z1, bay=0.5, ends=True, towers=0.0, fins=True):
+def tier(S, x0, x1, hw, z0, z1, bay=0.5, ends=True, towers=0.0, fins=True, sink=0.0):
     """One storey of a superstructure: the block, arcades on both flanks (and both ends), battlements, buttress fins
     with pinnacles, a small eight sided tower on each corner (towers = its half width, 0 = none)."""
-    bx(S["stone"], x0, x1, -hw, hw, z0, z1)
+    # sink: the block's under side goes this far below z0, into what it stands on. A citadel foot that lay in the deck's own
+    # plane (z 1.00) flickered in black and white stripes when the hall view cut the ship open (the owner, 2026-12-25:
+    # "got disrupted display and it is emptied with white stripe like the broken old TV").
+    bx(S["stone"], x0, x1, -hw, hw, z0 - sink, z1)
     for s in (-1, 1): arcade(S, x0 + 0.12, x1 - 0.12, s * hw, z0, z1 - z0, s, bay)
     if ends:
         for (xe, s) in ((x1, 1), (x0, -1)): arcade_end(S, xe, -hw + 0.12, hw - 0.12, z0, z1 - z0, s, bay)
@@ -532,7 +535,7 @@ def warship(S, P):
         cz(S["iron_s"], xm, 0, 11.1, 12.3, 0.07, 0.04, 8); info["radars"].append([xm, 0, 12.3, 1.1]); top = 15.4
     elif ST == "twin":
         dm = P.get("dome") == "basilica"; to = 2.0 if dm else 2.6; t2 = 0.5 if dm else 0.8    # v5: the towers stand 1.2 further apart, so design C's dome fits between them at 93%
-        tier(S, c0, c1, 2.7, 1.0, 2.8, 0.5, True, 0.22); tier(S, c0 + t2, c1 - t2, 2.2, 2.8, 4.8, 0.5, True, 0.2)
+        tier(S, c0, c1, 2.7, 1.0, 2.8, 0.5, True, 0.22, sink=0.3); tier(S, c0 + t2, c1 - t2, 2.2, 2.8, 4.8, 0.5, True, 0.2)
         for xt in (c0 + to, c1 - to):                              # two great towers, a bridge between them
             for i, (hw, za, zb) in enumerate(((1.5, 4.8, 7.4), (1.2, 7.4, 10.0), (0.9, 10.0, 12.4))[:2 if TW == "low" else 3]): tier(S, xt - hw, xt + hw, hw, za, zb, 0.42, True, 0.16 if i < 2 else 0.0, i < 2)
             if TW == "low": spire2(S, xt, 0, 10.1, 0.7, 1.0, 3.0)

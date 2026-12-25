@@ -198,12 +198,17 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   // ship, the Report tag, tap and fly-in on the ship" / "do it"): public/town3d/shiphall.bin + .json (scripts/town/ship/
   // hall_kit.py, export_hall.py), loaded the first time the camera flies into the ship. The ship stops and lies level, it is
   // cut open at its deck (all above goes, as in a house), and the hall stands where its cathedral stood.
-  type HallMan = { hx: number; hy: number; wh: number; pk: number; at: number[]; cut: number; plinth: number; top: number; leader: number[]; table: number[]; lamps: number[][]; people: string[];
+  // the second hall (the owner, 2026-12-25: "use it at the second hall to display the multiple projects"; his pick "C. Split
+  // over both halls"): it stands on the foot of the stern citadel, turned half round so the two doors look at each other;
+  // the projects fill both halls evenly in the town's order (6 and 6 of 12; 16 bays each)
+  type HallPart = { hx: number; hy: number; at: number[]; yaw?: number; table: number[]; lamps: number[][]; slots: { x: number; y: number; face: number; win: number[]; cloth: number[]; side: string }[] };
+  type HallMan = { hall2?: HallPart; yaw?: number; hx: number; hy: number; wh: number; pk: number; at: number[]; cut: number; plinth: number; top: number; leader: number[]; table: number[]; lamps: number[][]; people: string[];
     slots: { x: number; y: number; face: number; win: number[]; cloth: number[]; side: string }[]; meshes: M3[]; vbytes: number };
   let hallMan: HallMan | null = null, hallFile: Promise<void> | null = null;
   const loadShipHall = () => hallFile ??= Promise.all([fetch(base + "shiphall.json").then((r) => r.json()), fetch(base + "shiphall.bin").then((r) => r.arrayBuffer())])
     .then(([hm, hb]: [HallMan, ArrayBuffer]) => { for (const m of hm.meshes) id["shiphall|" + m.name] = eng.add_mesh(new Uint8Array(hb, m.v0, m.nv * 24), new Uint32Array(hb, hm.vbytes + m.i0, m.ni)); hallMan = hm; lampKey = ""; })
     .catch(() => { hallFile = null; });
+  const HALL2_AT = [-18.55, 0, 1.75], HALL2_HX = 6.4, HALL2_HY = 2.75;   // the second hall, the same way
   const HALL_AT = [-1.85, 0, 1.75], HALL_HX = 6.4, HALL_HY = 2.5;   // the hall's middle in ship space and its half sizes, until its file is read
   try { const [sm, sb] = await Promise.all([fetch(base + "ship-" + SK + ".json").then((r) => (r.ok ? r.json() : null)), fetch(base + "ship-" + SK + ".bin").then((r) => (r.ok ? r.arrayBuffer() : null))]);
     if (sm && sb) { for (const m of sm.meshes) { if (m.name === "ship") mesh.ship = m as M3; id[m.name] = eng.add_mesh(new Uint8Array(sb, m.v0, m.nv * 24), new Uint32Array(sb, sm.vbytes + m.i0, m.ni)); } ship = sm; } } catch { /* no ship in this build */ }
@@ -387,7 +392,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const wide = () => { const c = st.canvas, a = c.clientWidth && c.clientHeight ? c.clientWidth / c.clientHeight : VW / VH; return Math.min(2.4, Math.max(1, VW / VH / a)); };
   const clampCam = (c: { tx: number; ty: number; pitch: number; dist: number }) => {
     if (focus.kind === "cut") { c.pitch = Math.max(0.35, Math.min(1.5, c.pitch)); c.dist = Math.max(1.2, Math.min(12 * wide(), c.dist)); return; }
-    if (focus.kind === "ship") { c.pitch = Math.max(0.3, Math.min(1.5, c.pitch)); c.dist = Math.max(3, Math.min(70, c.dist)); return; }
+    if (focus.kind === "ship") { c.pitch = Math.max(0.3, Math.min(1.5, c.pitch)); c.dist = Math.max(3, Math.min(160, c.dist)); return; }   // 160: two halls in a row, seen whole along their length on a small screen
     if (focus.kind === "street") return;
     c.pitch = Math.max(0.14, Math.min(1.53, c.pitch)); c.dist = Math.max(7, Math.min(Math.max(115, 64 * FK) * wide(), c.dist));
     const lim = HALF; c.tx = Math.max(-lim, Math.min(lim, c.tx)); c.ty = Math.max(-lim, Math.min(lim, c.ty)); };
@@ -407,8 +412,9 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     if (ch && cut) { const { zf, k, rx, ry } = openOf(ch);
       for (const [dx, dy] of [[-0.6, -0.45], [-0.6, 0.45], [0.15, 0], [0.95, 0]]) out.unshift(ch.x + rx + dx * k, ch.y + ry + dy * k, zf + 0.55 * k, 1.3 * k, 1, 0.86, 0.66, 0.9); }
     // the ship's hall, lit by its own lamps while the camera is inside (the ship is held still then)
-    if (focus.kind === "ship" && hallMan) { const c = Math.cos(SHIP.yaw), sn = Math.sin(SHIP.yaw), A = hallMan.at;
-      for (const l of hallMan.lamps) { const lx = A[0] + l[0], ly = A[1] + l[1]; out.unshift(SHIP.x + c * lx - sn * ly, SHIP.y + sn * lx + c * ly, SHIP.z + A[2] + l[2], l[3], l[4], l[5], l[6], l[7]); } }
+    if (focus.kind === "ship" && hallMan) { const c = Math.cos(SHIP.yaw), sn = Math.sin(SHIP.yaw);
+      for (const Mh of hallMan.hall2 ? [hallMan as HallPart, hallMan.hall2] : [hallMan as HallPart]) { const A = Mh.at, cw = Math.cos(Mh.yaw ?? 0), sw = Math.sin(Mh.yaw ?? 0);
+        for (const l of Mh.lamps) { const lx = A[0] + cw * l[0] - sw * l[1], ly = A[1] + sw * l[0] + cw * l[1]; out.unshift(SHIP.x + c * lx - sn * ly, SHIP.y + sn * lx + c * ly, SHIP.z + A[2] + l[2], l[3], l[4], l[5], l[6], l[7]); } } }
     return out.slice(0, 64 * 8);
   };
   // the camera block for the engine (mesh.wgsl U), one buffer for the whole run: 56 floats of camera and sun, 64 lamps,
@@ -446,7 +452,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   let freeTags: Record<string, HTMLElement | null> = {}, hallTag: HTMLElement | null = null, freeLive = 0;
   let shipTag: HTMLElement | null = null, leaderTag: HTMLElement | null = null;
   // the hall now (for the tags and the checks): where each project's avatar's head is, the leader's, which walls stand whole
-  let hallAt: Record<string, V3> = {}, leaderAt: V3 | null = null, leaderFt: V3 | null = null, hallWalls = "", hallOver = 0, hallOnFloor = 0, hallQuad: number[][] | null = null;
+  let hallAt: Record<string, V3> = {}, leaderAt: V3 | null = null, leaderFt: V3 | null = null, hallWalls = "", hallOver = 0, hallOnFloor = 0, hallQuad: number[][] | null = null, hallPer: number[] = [];
   // the avatars' feet, and the hall on screen (its top edge, its bottom edge, its middle, in view units): the names stand
   // in rows outside the hall, the far side's above it and the near side's below it, each with a leader to its avatar
   let hallFt: Record<string, V3> = {}, hallScr: { top: number; bot: number; mid: number; left: number; right: number; midx: number } | null = null;
@@ -632,33 +638,47 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       const open = inShip ? (fly ? smooth((flyU - 0.06) / 0.5) : 1) : 0, rise = inShip && HMn && SHIP.lv > 0.98 ? (fly ? smooth((flyU - 0.58) / 0.34) : 1) : 0;
       const cutW = open > 0 ? z + K * (topZ + (cutZ - topZ) * open) : 0;
       put(id.ship, SM, 0, 0, 1, 1, 1, cutW); shipM = SM;
-      hallAt = {}; hallFt = {}; hallScr = null; hallQuad = null; leaderAt = null; leaderFt = null; hallWalls = ""; hallOver = 0;
+      hallAt = {}; hallFt = {}; hallScr = null; hallQuad = null; leaderAt = null; leaderFt = null; hallWalls = ""; hallOver = 0; hallPer = [];
       if (rise > 0 && HMn) {
-        const hid = (n: string) => id["shiphall|" + n], HM = [...mulM(SM, trs(A[0], A[1], A[2]))], at3 = (lx: number, ly: number, lz: number): V3 => { const q = xf(HM, [lx, ly, lz, 1]); return [q[0], q[1], q[2]]; };
-        const hcut = rise < 1 ? z + K * (A[2] - HMn.plinth - 0.05 + rise * (HMn.top + HMn.plinth + 1.3)) : 0;
-        put(hid("hall"), HM, 0, 0, 1, 1, 1, hcut);
-        // the walls that face away from the camera stand whole; the ones nearest it stay low (the same rule as a house's)
-        const C = at3(0, 0, 0), ex = e[0] - C[0], ey = e[1] - C[1], lx = cy2 * ex + sy2 * ey, ly = -sy2 * ex + cy2 * ey, el = Math.hypot(lx, ly) || 1; const full: Record<string, boolean> = {};
-        for (const [sd, nx, ny] of [["N", 0, 1], ["S", 0, -1], ["E", 1, 0], ["W", -1, 0]] as const) { full[sd] = (nx * lx + ny * ly) / el <= 0.3; if (full[sd]) { put(hid("hall:wall:" + sd), HM, 0, 0, 1, 1, 1, hcut); hallWalls += sd; } }
-        // a bay per project, in the town's order from the dais down: its window, floor pad and banner in its colour, its
-        // house on the map table; bays past the projects keep a dim warm window
-        const tb = HMn.table, pk = HMn.pk * K, live = rise >= 1 && flyU > 0.9;
-        HMn.slots.forEach((sl, i) => { const h = H[i], c = h ? hex(h.t.colour) : [0.3, 0.24, 0.16], g = h ? 1 : 0.45;
-          if (full[sl.side]) { put(hid("hall:pane"), mulM(HM, trs(sl.win[0], sl.win[1], 0, sl.win[2])), 0, 0, c[0] * g, c[1] * g, c[2] * g, hcut); if (h) put(hid("hall:cloth"), mulM(HM, trs(sl.cloth[0], sl.cloth[1], 0, sl.cloth[2])), 0, 0, c[0], c[1], c[2], hcut); }
-          if (!h) return;
-          put(hid("hall:pad"), mulM(HM, trs(sl.x, sl.y, 0)), 0, 0, c[0], c[1], c[2], hcut);
-          const ba = -Math.PI / 2 + i * 2 * Math.PI / Math.max(8, Math.min(H.length, HMn.slots.length)), bh = 0.07 + 0.02 * Math.min(12, h.t.floors.length);
-          put(hid("hall:blk"), mulM(HM, trsS(tb[0] + 0.42 * Math.cos(ba), tb[1] + 0.42 * Math.sin(ba), tb[2], ba, 0.075, 0.075, bh)), 0, 0, c[0], c[1], c[2], hcut);
-          if (!live) return;
-          // the project's avatar: the Leader of its own house (the person the owner knows from its floors), on its pad
-          const w = at3(sl.x, sl.y, 0); person("shiphall|", HMn.people.includes(h.style) ? h.style : "core", w[0], w[1], w[2], pk, sl.face + SHIP.yaw, poseOf("roam", t, 0, i));
-          hallAt[h.t.id] = [w[0], w[1], w[2] + pk * (RIG.height + 0.07)]; hallFt[h.t.id] = w; });
-        { const cs = (zz: number) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => proj(at3(sx * (HMn.hx + 0.3), sy * (HMn.hy + 0.3), zz)) ?? [NaN, NaN]), tp = cs(HMn.wh + 0.6), bt = cs(-HMn.plinth), md = proj(at3(0, 0, 0)), all = [...tp, ...bt]; { const fq = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => proj(at3(sx * HMn.hx, sy * HMn.hy, 0))); hallQuad = fq.every(Boolean) ? (fq as number[][]) : null; }
+        const hid = (n: string) => id["shiphall|" + n], pk = HMn.pk * K, live = rise >= 1 && flyU > 0.9;
+        // one hall, or two: the projects fill both evenly in the town's order, the first half in hall 1 (the owner's pick
+        // "C. Split over both halls")
+        const halls: { m: HallPart; n: string }[] = HMn.hall2 && hid("hall2") !== undefined ? [{ m: HMn, n: "hall" }, { m: HMn.hall2, n: "hall2" }] : [{ m: HMn, n: "hall" }];
+        const cap = halls.reduce((q, hl) => q + hl.m.slots.length, 0), nH = Math.min(H.length, cap), first = halls.length > 1 ? Math.min(halls[0].m.slots.length, Math.ceil(nH / 2)) : nH;
+        const tp: number[][] = [], bt: number[][] = []; let mid: V3 = [0, 0, 0], at1: ((lx: number, ly: number, lz: number) => V3) | null = null;
+        halls.forEach((hl, hi) => { const Mh = hl.m, Ah = Mh.at, yw = Mh.yaw ?? 0, i0 = hi ? first : 0, cnt = hi ? nH - first : first; hallPer.push(cnt);
+          const HM = [...mulM(SM, trs(Ah[0], Ah[1], Ah[2], yw))], at3 = (lx: number, ly: number, lz: number): V3 => { const q = xf(HM, [lx, ly, lz, 1]); return [q[0], q[1], q[2]]; };
+          if (!hi) at1 = at3;
+          const hcut = rise < 1 ? z + K * (Ah[2] - HMn.plinth - 0.05 + rise * (HMn.top + HMn.plinth + 1.3)) : 0;
+          put(hid(hl.n), HM, 0, 0, 1, 1, 1, hcut);
+          // the walls that face away from the camera stand whole; the ones nearest it stay low (the same rule as a house's)
+          const C = at3(0, 0, 0), ex = e[0] - C[0], ey = e[1] - C[1], sx = cy2 * ex + sy2 * ey, sy = -sy2 * ex + cy2 * ey, cw = Math.cos(yw), sw = Math.sin(yw), lx = cw * sx + sw * sy, ly = -sw * sx + cw * sy, el = Math.hypot(lx, ly) || 1; const full: Record<string, boolean> = {};
+          mid = [mid[0] + C[0] / halls.length, mid[1] + C[1] / halls.length, mid[2] + C[2] / halls.length];
+          for (const [sd, nx, ny] of [["N", 0, 1], ["S", 0, -1], ["E", 1, 0], ["W", -1, 0]] as const) { full[sd] = (nx * lx + ny * ly) / el <= 0.3; if (full[sd]) { put(hid(hl.n + ":wall:" + sd), HM, 0, 0, 1, 1, 1, hcut); if (!hi) hallWalls += sd; } }
+          // a bay per project, from the hall's head down: its window, floor pad and banner in its colour, its house on the
+          // map table; bays past the projects keep a dim warm window
+          const tb = Mh.table;
+          Mh.slots.forEach((sl, k) => { const h = k < cnt ? H[i0 + k] : undefined, c = h ? hex(h.t.colour) : [0.3, 0.24, 0.16], g = h ? 1 : 0.45;
+            if (full[sl.side]) { put(hid("hall:pane"), mulM(HM, trs(sl.win[0], sl.win[1], 0, sl.win[2])), 0, 0, c[0] * g, c[1] * g, c[2] * g, hcut); if (h) put(hid("hall:cloth"), mulM(HM, trs(sl.cloth[0], sl.cloth[1], 0, sl.cloth[2])), 0, 0, c[0], c[1], c[2], hcut); }
+            if (!h) return;
+            put(hid("hall:pad"), mulM(HM, trs(sl.x, sl.y, 0)), 0, 0, c[0], c[1], c[2], hcut);
+            const ba = -Math.PI / 2 + k * 2 * Math.PI / Math.max(8, cnt), bh = 0.07 + 0.02 * Math.min(12, h.t.floors.length);
+            put(hid("hall:blk"), mulM(HM, trsS(tb[0] + 0.42 * Math.cos(ba), tb[1] + 0.42 * Math.sin(ba), tb[2], ba, 0.075, 0.075, bh)), 0, 0, c[0], c[1], c[2], hcut);
+            if (!live) return;
+            // the project's avatar: the Leader of its own house (the person the owner knows from its floors), on its pad
+            const w = at3(sl.x, sl.y, 0); person("shiphall|", HMn.people.includes(h.style) ? h.style : "core", w[0], w[1], w[2], pk, sl.face + SHIP.yaw + yw, poseOf("roam", t, 0, i0 + k));
+            hallAt[h.t.id] = [w[0], w[1], w[2] + pk * (RIG.height + 0.07)]; hallFt[h.t.id] = w; });
+          for (const [qx, qy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { tp.push(proj(at3(qx * (Mh.hx + 0.3), qy * (Mh.hy + 0.3), HMn.wh + 0.6)) ?? [NaN, NaN]); bt.push(proj(at3(qx * (Mh.hx + 0.3), qy * (Mh.hy + 0.3), -HMn.plinth)) ?? [NaN, NaN]); }
+          for (let q = 0; q < 2; q++) put(hid("hall:ring"), mulM(HM, trs(tb[0], tb[1], tb[2] + 0.17, t * (q ? -0.7 : 0.9), q ? 1.1 : 0.5, 1.15)), 0, 0, 1, 1, 1, hcut);
+        });
+        // the floor of both halls as one quad on screen (a name that stands in it is counted by the name pass)
+        { const xs2 = halls.flatMap((hl) => [hl.m.at[0] - hl.m.hx, hl.m.at[0] + hl.m.hx]), ym = Math.max(...halls.map((hl) => hl.m.hy)), x0 = Math.min(...xs2), x1 = Math.max(...xs2);
+          const fq = [[x0, -ym], [x1, -ym], [x1, ym], [x0, ym]].map(([qx, qy]) => { const q = xf(SM, [qx, qy, A[2], 1]); return proj([q[0], q[1], q[2]]); }); hallQuad = fq.every(Boolean) ? (fq as number[][]) : null; }
+        { const md = proj(mid), all = [...tp, ...bt];
           if (md && !all.some((q) => Number.isNaN(q[0]))) hallScr = { top: Math.min(...tp.map((q) => q[1])), bot: Math.max(...bt.map((q) => q[1])), mid: md[1], left: Math.min(...all.map((q) => q[0])), right: Math.max(...all.map((q) => q[0])), midx: md[0] }; }
-        hallOver = Math.max(0, H.length - HMn.slots.length);
-        for (let q = 0; q < 2; q++) put(hid("hall:ring"), mulM(HM, trs(tb[0], tb[1], tb[2] + 0.17, t * (q ? -0.7 : 0.9), q ? 1.1 : 0.5, 1.15)), 0, 0, 1, 1, 1, hcut);
-        if (live) { const L = HMn.leader, w = at3(L[0], L[1], L[2]), br = 0.03 * Math.sin(t * 1.3);
-          // the Report leader on the dais, reading from his scroll
+        hallOver = Math.max(0, H.length - cap);
+        if (live && at1) { const L = HMn.leader, w = (at1 as (lx: number, ly: number, lz: number) => V3)(L[0], L[1], L[2]), br = 0.03 * Math.sin(t * 1.3);
+          // the Report leader on the dais of hall 1, reading from his scroll
           person("shiphall|", "admiral", w[0], w[1], w[2], pk, L[3] + SHIP.yaw, { dz: 0, th: [0, 0], sh: [0, 0], ua: [0.04, -0.55 + br], fa: [-0.18, -1.5 + br] });
           leaderAt = [w[0], w[1], w[2] + pk * (RIG.height + 0.1)]; leaderFt = w; }
       }
@@ -948,13 +968,18 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
    *  heading stays the one you look from (no turn); on an upright one (a phone) the view turns to the nearer end of the
    *  hall, so its length runs up the screen and the people keep their size */
   const shipCam = (yaw: number): Cam => {
-    const A = hallMan?.at ?? HALL_AT, hx = (hallMan?.hx ?? HALL_HX) + 0.5, hy = (hallMan?.hy ?? HALL_HY) + 0.5, c = Math.cos(SHIP.yaw), sn = Math.sin(SHIP.yaw);
+    // both halls in one view: from the stern end of hall 2 to the head of hall 1
+    const A1 = hallMan?.at ?? HALL_AT, h1 = hallMan?.hx ?? HALL_HX, two = !hallMan || !!hallMan.hall2, A2 = hallMan?.hall2?.at ?? HALL2_AT, h2 = hallMan?.hall2?.hx ?? HALL2_HX, y2 = hallMan?.hall2?.hy ?? HALL2_HY;
+    const xa = two ? Math.min(A1[0] - h1, A2[0] - h2) : A1[0] - h1, xb = two ? Math.max(A1[0] + h1, A2[0] + h2) : A1[0] + h1;
+    const A = [(xa + xb) / 2, A1[1], A1[2]], hx = (xb - xa) / 2 + 0.5, hy = Math.max(hallMan?.hy ?? HALL_HY, two ? y2 : 0) + 0.5, c = Math.cos(SHIP.yaw), sn = Math.sin(SHIP.yaw);
     const cv = st.canvas, asp = cv.clientWidth && cv.clientHeight ? cv.clientWidth / cv.clientHeight : VW / VH, th = Math.tan(FOV / 2), pitch = 0.82;
     if (asp < 1) { const d0 = ((SHIP.yaw - yaw + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; yaw = Math.abs(d0) <= Math.PI / 2 ? SHIP.yaw : SHIP.yaw + Math.PI; }
     // the hall's half size across the screen and into it, at this heading
     const rx = -Math.sin(yaw), ry = Math.cos(yaw), across = Math.abs(rx * c + ry * sn) * hx + Math.abs(-rx * sn + ry * c) * hy, into = Math.abs(ry * c - rx * sn) * hx + Math.abs(ry * sn + rx * c) * hy;
     // room round the hall: the walls and the plinth, the nearer parts drawn bigger, the names' rows above and below
-    const dist = Math.max(across / (th * asp * 0.72), (into * Math.sin(pitch) + 2.2) / (th * (asp < 1 ? 0.6 : 0.56)));
+    // the near end of two halls in a row comes far toward the camera: it is drawn bigger and lower, so the camera backs off
+    // by that reach (into * cos pitch) as well, or the near hall runs out of the screen's bottom (seen on the phone)
+    const dist = Math.max(across / (th * asp * 0.72), (into * Math.sin(pitch) + 2.2) / (th * (asp < 1 ? 0.6 : 0.56))) + into * Math.cos(pitch);
     return { tx: SHIP.x + (c * A[0] - sn * A[1]) * SHIPK, ty: SHIP.y + (sn * A[0] + c * A[1]) * SHIPK, tz: SHIP.z + (A[2] + (asp < 1 ? 0.5 : 1.2)) * SHIPK, yaw, pitch, dist: dist * SHIPK };
   };
   const go = (to: { tx: number; ty: number; tz: number; pitch: number; dist: number }) => { Object.assign(view, to); clampView(); syncGoal(); };
@@ -1043,7 +1068,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     /** the ship's tag in the town ("Report") and the leader's in the hall */
     shipTags: (tag: HTMLElement | null, leader: HTMLElement | null) => { shipTag = tag; leaderTag = leader; },
     /** the hall now (the Office checks): its file read, the avatars standing, the walls whole, projects with no bay */
-    hallNow: () => ({ file: !!hallMan, level: +SHIP.lv.toFixed(3), avatars: Object.keys(hallAt).length, leader: !!leaderAt, walls: hallWalls, over: hallOver, onFloor: hallOnFloor, bays: hallMan?.slots.length ?? 0, focus: focus.kind, flying: !!fly }),
+    hallNow: () => ({ file: !!hallMan, level: +SHIP.lv.toFixed(3), avatars: Object.keys(hallAt).length, leader: !!leaderAt, walls: hallWalls, over: hallOver, onFloor: hallOnFloor, per: hallPer, bays: (hallMan?.slots.length ?? 0) + (hallMan?.hall2?.slots.length ?? 0), focus: focus.kind, flying: !!fly }),
     shipHold: (a: number | null) => { SHIP.hold = a; }, shieldHold: (p: number | null) => { SHIELD.hold = p; }, shieldNow: () => ({ on: SHIELD.on, bands: shieldIds.length, look: SLOOK, fx: !!fxAdd }), shipNow: () => ({ ...SHIP }), hasShip: () => !!ship,
     /** the ship's box on screen in view units (the Office checks: no label lies on the ship) */
     shipBox: () => { const m = mesh.ship; if (!ship || !shipM || !m) return null; const xs: number[] = [], ys: number[] = [];

@@ -7,11 +7,21 @@
 # window, a floor pad and a banner the page tints in the project's colour), a map table of light in the middle.
 # Hall space: x along the ship (dais at +x, door at -x), z up, origin on the floor's middle.
 # Exec'd after ship_kit.py and ship_kit2.py (their helpers build through the current matrix).
-HALL = dict(HX=6.4, HY=2.5, WH=2.8, LOW=0.28, T=0.18, PL=0.75, NB=8, PK=1.4, TX=-0.6, AT=[-1.85, 0.0, 1.75], CUT=1.73)
+HALL1 = dict(HX=6.4, HY=2.5, WH=2.8, LOW=0.28, T=0.18, PL=0.75, NB=8, PK=1.4, TX=-0.6, AT=[-1.85, 0.0, 1.75], CUT=1.73, DAIS=True, YAW=0.0)
+# The second hall (the owner, 2026-12-25: "The ship at the twin tower and the bell when zoom in the hall got disrupted display
+# and it is emptied with white stripe like the broken old TV." / "This is not good, use it at the second hall to display the
+# multiple projects"; his pick "C. Split over both halls"): it stands on the foot of the stern citadel (the twin towers, x
+# -24.15 to -12.75, half width 2.7 and its corner towers to 2.92), so it is a little wider than hall 1 and its plinth takes
+# the whole foot in; no dais (the Report leader stays in hall 1), bays down its whole length, the map table in its middle;
+# turned half round, so its door looks at hall 1's door.
+HALL2 = dict(HALL1, HY=2.75, TX=0.0, AT=[-18.55, 0.0, 1.75], DAIS=False, YAW=math.pi)
+HALL = dict(HALL1)
+def hall_set(d):
+    HALL.clear(); HALL.update(d)
 
 def hall_bays():
     """The x of each bay's window (bay 0 nearest the dais) and the bay pitch."""
-    HX = HALL["HX"]; x1 = HX - 3.15; x0 = -HX + 1.0; n = HALL["NB"]; p = (x1 - x0) / (n - 1)
+    HX = HALL["HX"]; x1 = HX - (3.15 if HALL["DAIS"] else 1.0); x0 = -HX + 1.0; n = HALL["NB"]; p = (x1 - x0) / (n - 1)
     return [x1 - k * p for k in range(n)], p
 def hall_pillars():
     xs, p = hall_bays(); return [xs[0] + p / 2] + [x - p / 2 for x in xs]
@@ -72,8 +82,9 @@ def hall_base(S):
     nx, ny = 32, 12; tx, ty = 2 * HX / nx, 2 * HY / ny
     for i in range(nx):
         for j in range(ny): bx(S["tA" if (i + j) % 2 else "tB"], -HX + i * tx, -HX + (i + 1) * tx, -HY + j * ty, -HY + (j + 1) * ty, -0.03, 0.0)
-    for s in (-1, 1): bx(S["gold"], -HX + 0.3, HX - 2.9, s * (HY - 1.45) - 0.02, s * (HY - 1.45) + 0.02, 0, 0.004); bx(S["gold"], -HX + 0.3, HX - 2.9, s * 0.62 - 0.03, s * 0.62 + 0.03, 0, 0.016)
-    bx(S["carpet"], -HX, HX - 2.75, -0.6, 0.6, 0, 0.012)
+    DA = HALL["DAIS"]; GE = HX - 2.9 if DA else HX - 0.3
+    for s in (-1, 1): bx(S["gold"], -HX + 0.3, GE, s * (HY - 1.45) - 0.02, s * (HY - 1.45) + 0.02, 0, 0.004); bx(S["gold"], -HX + 0.3, GE, s * 0.62 - 0.03, s * 0.62 + 0.03, 0, 0.016)
+    bx(S["carpet"], -HX, HX - 2.75 if DA else HX - 0.25, -0.6, 0.6, 0, 0.012)
     # the low walls all round (the door's gap at -x), a gold cap; a base under every pillar
     for s in (-1, 1):
         bx(S["stone"], -HX - T, HX + T, s * HY, s * (HY + T), 0, LOW); bx(S["gold"], -HX - T - 0.015, HX + T + 0.015, s * HY - 0.015 * s, s * (HY + T + 0.015), LOW, LOW + 0.035)
@@ -83,10 +94,18 @@ def hall_base(S):
     bx(S["stone"], HX, HX + T, -HY, HY, 0, LOW); bx(S["gold"], HX - 0.015, HX + T + 0.015, -HY, HY, LOW, LOW + 0.035)
     # the dais: three steps, the command desk with its screens, the leader's reading stand, braziers, two gold figures
     D0 = HX - 2.75
-    for k in range(3):
+    for k in range(3 if DA else 0):
         bx(S["stone"], D0 + 0.22 * k, HX, -(2.05 - 0.16 * k), 2.05 - 0.16 * k, 0.09 * k, 0.09 * (k + 1))
         bx(S["gold"], D0 + 0.22 * k, D0 + 0.22 * k + 0.02, -(2.05 - 0.16 * k), 2.05 - 0.16 * k, 0.09 * (k + 1) - 0.014, 0.09 * (k + 1) + 0.003)
     DZ = 0.27
+    if DA: hall_dais(S, HX, D0, DZ)
+    for s in (-1, 1):
+        if DA: statue(S, D0 + 0.2, s * 2.22, 0, 1.5, 180)
+        statue(S, -HX + 0.5, s * 1.25, 0, 1.4, 0)
+    hall_mid(S)
+
+def hall_dais(S, HX, D0, DZ):
+    """The dais' furniture: the carpet, the command desk with its screens, the leader's reading stand, braziers."""
     bx(S["carpet"], D0 + 0.66, HX - 1.1, -0.6, 0.6, DZ, DZ + 0.01)
     bx(S["dark"], HX - 0.95, HX - 0.5, -1.15, 1.15, DZ, DZ + 0.62); bx(S["gold"], HX - 0.98, HX - 0.47, -1.18, 1.18, DZ + 0.62, DZ + 0.66); bx(S["gold"], HX - 0.97, HX - 0.48, -1.17, 1.17, DZ, DZ + 0.05)
     for k in range(7): bx(S["cyan"], HX - 0.962, HX - 0.95, -1.02 + 0.3 * k, -1.02 + 0.3 * k + 0.24, DZ + 0.16, DZ + 0.52)
@@ -96,7 +115,10 @@ def hall_base(S):
         with xf(None, T3(0, 0, 0.52) @ Matrix.Rotation(math.radians(-28), 4, "Y")): bx(S["dark"], -0.1, 0.1, -0.14, 0.14, -0.01, 0.01); bx(S["cyan"], -0.08, 0.08, -0.12, 0.12, 0.01, 0.014)
     for s in (-1, 1):
         brazier(S, HX - 0.45, s * 1.75, DZ, 0.95, 1.5); brazier(S, D0 + 0.8, s * 1.6, DZ, 0.6, 1.2)
-        statue(S, D0 + 0.2, s * 2.22, 0, 1.5, 180); statue(S, -HX + 0.5, s * 1.25, 0, 1.4, 0)
+
+def hall_mid(S):
+    """The map table, the braziers down the carpet and every bay's ring and reading stand."""
+    HX, HY, TX = (HALL[k] for k in ("HX", "HY", "TX")); xs, p = hall_bays()
     # the map table: an iron drum, a gold rim, a dark glass top with rings of light, a globe of light; a gold compass in the floor
     with xf(None, T3(TX, 0, 0)):
         cz(S["iron_s"], 0, 0, 0, 0.2, 0.62, 0.7, 64); cz(S["gold_s"], 0, 0, 0.2, 0.24, 0.76, 0.76, 64); cz(S["holo"], 0, 0, 0.24, 0.248, 0.7, 0.7, 64)
@@ -109,7 +131,7 @@ def hall_base(S):
             if abs(sn) < 0.5 and L > 0.5: L = 0.34
             madd(S["gold"], [(1.13 * c - 0.045 * sn, 1.13 * sn + 0.045 * c, 0.004), (1.13 * c + 0.045 * sn, 1.13 * sn - 0.045 * c, 0.004), ((1.13 + L) * c, (1.13 + L) * sn, 0.004)], [(0, 1, 2)])
     for s in (-1, 1):
-        for x in (-5.3, -3.9, -2.5, 1.2, 2.6): brazier(S, x, s * 0.86, 0)
+        for x in ((-5.3, -3.9, -2.5, 1.2, 2.6) if HALL["DAIS"] else (-5.3, -3.9, -2.5, 2.5, 3.9, 5.3)): brazier(S, x, s * 0.86, 0)
     # every bay: a gold ring round the floor pad, a reading stand on the door side of it
     for s in (-1, 1):
         for xb in xs:
@@ -196,11 +218,14 @@ def hall_ring(S):
     for q in range(4):
         with xf(None, RZd(q * 90)): bx(S["cyan"], 0.3, 0.36, -0.006, 0.006, -0.003, 0.003)
 
-def hall_info():
+def hall_info1():
     """What the page needs: sizes, where each bay's avatar, window and banner stand, the leader's place, the night lamps."""
     HX, HY, WH, T, TX = (HALL[k] for k in ("HX", "HY", "WH", "T", "TX")); xs, p = hall_bays(); slots = []
     for k, xb in enumerate(xs):
         for s in (1, -1): slots.append({"x": xb, "y": s * (HY - 0.85), "face": -s * math.pi / 2, "win": [xb, s * HY, 0 if s > 0 else math.pi], "cloth": [xb - p / 2, s * (HY - 0.225), 0 if s > 0 else math.pi], "side": "N" if s > 0 else "S"})
     lamps = [[x, s * 1.2, 1.9, 3.4, 1.0, 0.86, 0.66, 0.9] for x in (-4.6, -1.6, 1.6) for s in (-1, 1)] + [[HX - 1.7, 0, 2.0, 3.6, 1.0, 0.9, 0.72, 1.0], [TX, 0, 0.9, 2.2, 0.5, 0.9, 1.0, 0.7]]
-    return {"hx": HX, "hy": HY, "wh": WH, "t": T, "pk": HALL["PK"], "at": HALL["AT"], "cut": HALL["CUT"], "plinth": HALL["PL"], "top": 4.9, "slots": slots,
+    return {"hx": HX, "hy": HY, "wh": WH, "t": T, "pk": HALL["PK"], "at": HALL["AT"], "yaw": HALL["YAW"], "cut": HALL["CUT"], "plinth": HALL["PL"], "top": 4.9, "slots": slots,
             "leader": [HX - 1.6, 0.0, 0.27, math.pi], "table": [TX, 0.0, 0.25], "lamps": lamps}
+def hall_info():
+    """Hall 1's numbers, and hall 2's under "hall2" (the same keys; its meshes are "hall2" and "hall2:wall:N|S|E|W")."""
+    hall_set(HALL1); a = hall_info1(); hall_set(HALL2); b = hall_info1(); del b["leader"]; hall_set(HALL1); a["hall2"] = b; return a

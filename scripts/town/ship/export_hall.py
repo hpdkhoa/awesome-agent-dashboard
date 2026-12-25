@@ -34,11 +34,14 @@ for who, look in [(h, PEOPLE[h]["Leader"]) for h in PEOPLE] + [("admiral", ADMIR
 wipe()
 exec(open(os.path.join(HEREM, "ship_kit.py"), encoding="utf-8").read()); exec(open(os.path.join(HEREM, "ship_kit2.py"), encoding="utf-8").read()); exec(open(os.path.join(HEREM, "hall_kit.py"), encoding="utf-8").read())
 root = bpy.data.objects.new("shiphall", None); bpy.context.scene.collection.objects.link(root)
-for name, build in (("hall", hall_base), ("hall:wall:N", lambda S: hall_wall_long(S, 1)), ("hall:wall:S", lambda S: hall_wall_long(S, -1)), ("hall:wall:E", hall_wall_E), ("hall:wall:W", hall_wall_W),
-                    ("hall:pane", hall_pane), ("hall:pad", hall_pad), ("hall:cloth", hall_cloth), ("hall:blk", hall_blk), ("hall:ring", hall_ring)):
+for hn, hd in (("hall", HALL1), ("hall2", HALL2)):
+  hall_set(hd)
+  for name, build in ((hn, hall_base), (hn + ":wall:N", lambda S: hall_wall_long(S, 1)), (hn + ":wall:S", lambda S: hall_wall_long(S, -1)), (hn + ":wall:E", hall_wall_E), (hn + ":wall:W", hall_wall_W)) + \
+                     ((("hall:pane", hall_pane), ("hall:pad", hall_pad), ("hall:cloth", hall_cloth), ("hall:blk", hall_blk), ("hall:ring", hall_ring)) if hn == "hall" else ()):
     S = hall_mats(name.replace(":", "-")); build(S); objs, tris = hall_done(S, root)
     bpy.context.view_layer.update(); buf.add(name, objs); total[name] = buf.meshes[-1]["ni"] // 3
     for o in objs: bpy.data.objects.remove(o, do_unlink=True)
+hall_set(HALL1)
 os.makedirs(OUTD_, exist_ok=True)
 open(os.path.join(OUTD_, "shiphall.bin"), "wb").write(bytes(buf.v) + bytes(buf.i))
 man = {"vbytes": len(buf.v), "meshes": buf.meshes, "rig": RIG, "people": [h for h in PEOPLE] + ["admiral"], "triangles": total, **hall_info()}
