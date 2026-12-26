@@ -60,49 +60,29 @@ describe("a lone Alt leaves a text box", () => {
   });
 });
 
-// two views (plan 320158045dcd43998eaf part V): dec:738 Ctrl + Shift + Space switches; dec:740 the owner's table
-describe("two views: the switch key and each view's rows", () => {
-  it("Ctrl + Shift + Space switches the view anywhere and is not the search key", async () => {
-    const { isViewKey } = await import("../web/src/keyNav");
-    const box = el("TEXTAREA");
-    expect(isViewKey(k({ key: " ", code: "Space", ctrlKey: true, shiftKey: true } as never))).toBe(true);
-    expect(isViewKey(k({ key: " ", code: "Space", ctrlKey: true, shiftKey: true, target: box } as never))).toBe(true);
-    expect(isSearchKey(k({ key: " ", code: "Space", ctrlKey: true, shiftKey: true } as never))).toBe(false);
-    expect(isViewKey(k({ key: " ", code: "Space", ctrlKey: true }))).toBe(false);
-    expect(isViewKey(k({ key: " ", code: "Space", metaKey: true, shiftKey: true } as never))).toBe(false);
-    expect(isViewKey(k({ key: " ", code: "Space", ctrlKey: true, altKey: true, shiftKey: true } as never))).toBe(false);
-  });
-  it("each view lists the rows of the table, the switch row on top with its chord", async () => {
+// one view (the owner, 2026-12-26: "B. Remove the Personal view"): every tab is listed, no switch row, no Home
+describe("one view: the menu rows", () => {
+  it("lists every tab once, then the start row; no switch, no Home, no New task", async () => {
     const { rowsFor } = await import("../web/src/views");
-    expect(rowsFor("personal", "").map((r) => r.label)).toEqual(
-      ["Switch to Agent governor", "Home", "Plans", "Sessions", "Runs", "Storage", "Settings", "+ New task"]);
-    expect(rowsFor("agent", "").map((r) => r.label)).toEqual(
-      ["Switch to Personal", "Inbox", "Plans", "Sessions", "Runs", "Report", "Projects", "Records", "Office", "Settings", "+ Start"]);
-    expect(rowsFor("personal", "")[0].chord).toBe("Ctrl + Shift + Space");
-    expect(rowsFor("agent", "").some((r) => r.mark)).toBe(false);
+    expect(rowsFor("").map((r) => r.label)).toEqual(
+      ["Inbox", "Plans", "Sessions", "Runs", "Report", "Projects", "Records", "Office", "Storage", "Settings", "+ Start"]);
   });
-  it("typing finds the other view's tab, marked with that view; hidden tabs never show", async () => {
-    const { rowsFor, viewOf } = await import("../web/src/views");
-    expect(rowsFor("personal", "inbox")).toEqual([{ id: "inbox", label: "Inbox", mark: "Agent governor" }]);
-    expect(rowsFor("agent", "sto")).toEqual([{ id: "storage", label: "Storage", mark: "Personal" }]);
-    expect(rowsFor("personal", "rec").map((r) => r.mark)).toEqual(["Agent governor"]);
-    expect(rowsFor("personal", "home")).toEqual([{ id: "home", label: "Home" }]);
-    expect(rowsFor("agent", "home")).toEqual([]);
-    expect(rowsFor("agent", "storage", ["storage"])).toEqual([]);
-    expect(viewOf("inbox", "personal")).toBe("agent");
-    expect(viewOf("plans", "personal")).toBe("personal");
-    expect(viewOf("storage", "agent")).toBe("personal");
+  it("typing filters by the label; hidden tabs never show", async () => {
+    const { rowsFor } = await import("../web/src/views");
+    expect(rowsFor("sto")).toEqual([{ id: "storage", label: "Storage" }]);
+    expect(rowsFor("home")).toEqual([]);
+    expect(rowsFor("switch")).toEqual([]);
+    expect(rowsFor("storage", ["storage"])).toEqual([]);
+  });
+  it("the switch key is gone: Ctrl + Shift + Space is no key of the page", async () => {
+    const nav = await import("../web/src/keyNav");
+    expect("isViewKey" in nav).toBe(false);
+    expect(isSearchKey(k({ key: " ", code: "Space", ctrlKey: true, shiftKey: true } as never))).toBe(false);
   });
   it("personal work is read from one field; a row without it is agent work", async () => {
-    const { inView, isPersonal, firstTab } = await import("../web/src/views");
+    const { isPersonal } = await import("../web/src/views");
     const rows = [{ id: "a" }, { id: "b", personal: true }, { id: "c", personal: "yes" }];
     expect(rows.filter(isPersonal).map((r) => r.id)).toEqual(["b"]);
-    expect(inView("personal", rows).map((r) => r.id)).toEqual(["b"]);
-    expect(inView("agent", rows).map((r) => r.id)).toEqual(["a", "c"]); // Q13: personal work is hidden in Agent governor
-    expect(firstTab("personal", "inbox")).toBe("home");
-    expect(firstTab("personal", "storage")).toBe("storage");
-    expect(firstTab("agent", "storage")).toBe("inbox");
-    expect(firstTab("agent", "plans")).toBe("plans");
   });
 });
 

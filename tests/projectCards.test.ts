@@ -5,7 +5,7 @@ import { ProjectsBody } from "../web/src/Projects";
 import { ProjectsAndJobsBody } from "../web/src/ProjectSettings";
 import { BigJobsBody } from "../web/src/BigJobs";
 import { groupProjects, type BigJob } from "../web/src/projectData";
-import { rowsFor, viewOf } from "../web/src/views";
+import { rowsFor } from "../web/src/views";
 import { TAB_NAME } from "../web/src/Settings";
 import type { Plan, Project } from "../web/src/data";
 
@@ -77,12 +77,10 @@ describe("Settings, group Projects and jobs", () => {
 });
 
 describe("the tab list", () => {
-  it("lists Projects in Agent governor, before Records, and finds it by search in Personal", () => {
-    const agent = rowsFor("agent", "").map((r) => r.label);
-    expect(agent.indexOf("Projects")).toBe(agent.indexOf("Records") - 1);
-    expect(rowsFor("personal", "").some((r) => r.id === "projects")).toBe(false);
-    expect(rowsFor("personal", "proj")).toEqual([{ id: "projects", label: "Projects", mark: "Agent governor" }]);
-    expect(viewOf("projects", "personal")).toBe("agent");
+  it("lists Projects before Records, and finds it by search", () => {
+    const rows = rowsFor("").map((r) => r.label);
+    expect(rows.indexOf("Projects")).toBe(rows.indexOf("Records") - 1);
+    expect(rowsFor("proj")).toEqual([{ id: "projects", label: "Projects" }]);
     expect(TAB_NAME.projects).toBe("Projects");
   });
 });

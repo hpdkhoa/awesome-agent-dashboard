@@ -20,7 +20,7 @@ describe("shortcut map", () => {
   });
 
   it("shows names as the page writes them", () => {
-    expect(keyName("view")).toBe("Ctrl + Shift + Space");
+    expect(keyName("search")).toBe("Ctrl + Space");
     expect(keyName("keys")).toBe("?");
     expect(keyName("lineStart")).toBe("Alt + 6");
     expect(show(parse("Ctrl+ArrowUp"))).toBe("Ctrl + Up");

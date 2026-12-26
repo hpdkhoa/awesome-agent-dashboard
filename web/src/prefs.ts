@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 
 export const SETTINGS_KEY = "aad.settings";
 
-export type TabId = "home" | "inbox" | "plans" | "sessions" | "runs" | "report" | "projects" | "records" | "office" | "storage" | "settings";
+export type TabId = "inbox" | "plans" | "sessions" | "runs" | "report" | "projects" | "records" | "office" | "storage" | "settings";
 export const HIDEABLE: TabId[] = ["storage"];
 
 export type Settings = {
@@ -51,7 +51,7 @@ export const LIMITS = { size: [12, 40], lineHeight: [1.2, 2], codeScale: [0.8, 1
 const ONE_OF: { [K in keyof Settings]?: readonly string[] } = {
   font: ["system", "tahoma", "verdana", "georgia", "custom"], mono: ["default", "consolas", "cascadia", "custom"],
   theme: ["system", "light", "dark"], contrast: ["normal", "high"], density: ["compact", "normal", "roomy"],
-  width: ["full", "wide", "narrow"], startTab: ["home", "inbox", "plans", "sessions", "runs", "office", "storage", "settings"],
+  width: ["full", "wide", "narrow"], startTab: ["inbox", "plans", "sessions", "runs", "office", "storage", "settings"],
   clock: ["system", "24h", "12h"], ago: ["relative", "exact"], numbers: ["system", "en", "vi"],
   phoneDensity: ["compact", "normal", "roomy"],
 };

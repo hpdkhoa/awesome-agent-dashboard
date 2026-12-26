@@ -16,7 +16,6 @@ import { RECENT_DAYS, isRead, newestFirst, useInbox, useJobs, useLeft, useMachin
 import { PlaySessions } from "./PlaySessions";
 import { BoxChips, JobList, MessageBox, PlanFromSession, RunList, SearchBox } from "./Runs";
 import { StartDialog, type StartKind } from "./StartDialog";
-import { HomeNeeds, HomeSide, PersonalHome } from "./PersonalHome";
 import { countTab, startCounting } from "./uses";
 import { PlanBoard, PlanList, PlanView } from "./Plans";
 import { usePush, type PushState } from "./notify";
@@ -31,8 +30,8 @@ import { MoreMenu } from "./MoreMenu";
 import { MENU_EVENT, TabMenu, type MenuAction, type TabEntry } from "./TabMenu";
 import type { CodeCtx } from "./CodePane";
 import { ItemFind } from "./ItemFind";
-import { closeOnLeave, cursorKey, focusBehind, isItemKey, isViewKey, loneAlt, moveCursor, otherPopupOpen, pageKey, pageTop, screenBox } from "./keyNav";
-import { firstTab as viewFirstTab, inView, isPersonal, loadView, otherView, rowsFor, saveView, viewOf, type View } from "./views";
+import { closeOnLeave, cursorKey, focusBehind, isItemKey, loneAlt, moveCursor, otherPopupOpen, pageKey, pageTop, screenBox } from "./keyNav";
+import { rowsFor } from "./views";
 import { PersonalTag } from "./ViewSwitch";
 import { useOneRow } from "./topFit";
 import type { Row as MenuRow } from "./TabMenu";
@@ -153,26 +152,16 @@ export function Dashboard() {
   const [picked, setPicked] = useState<string | null>(null);
   // the tab this browser opens on and the tabs it shows (Settings tab, this browser only); a link still opens its own tab
   const [settings] = useSettings();
-  // two views (dec:732, dec:740): the last view of this browser; a link opens its own tab, in the view that lists it
+  // one view (the owner, 2026-12-26: "B. Remove the Personal view"); a link opens its own tab
   const linkTab: TabId | null = opened.get("run") ? "runs" : opened.get("plan") ? "plans" : opened.get("item") ? "inbox" : null;
-  // Q12 (the owner, 2026-12-15: "yes"): with Home as this browser's start tab the page opens on Personal Home
-  const [view, setView] = useState<View>(() => (linkTab ? viewOf(linkTab, loadView()) : settings.startTab === "home" ? "personal" : loadView()));
-  const personal = view === "personal";
-  const [openTab, setTab] = useState<TabId>(linkTab ?? viewFirstTab(view, settings.startTab));
-  const switchView = (v: View, to?: TabId) => { setView(v); saveView(v); setTab((t) => to ?? (viewOf(t, v) === v ? t : viewFirstTab(v, settings.startTab))); };
+  const [openTab, setTab] = useState<TabId>(linkTab ?? settings.startTab);
   // the Office's free sessions (walkers, the hall, ships, comets) open their session in the Sessions tab
   const openSessionTab = (id: string) => { void openSession(id).then((ok) => { if (ok) setTab("sessions"); }); };
   // s7 (Split.tsx): in Split and Present the body shows the work tab; with Office open that is the last other tab
   const split = useSplit(openTab);
   const tab = split.tab;
   const shownTab = (t: TabId) => !settings.hiddenTabs.includes(t);
-  useEffect(() => { if (!shownTab(tab)) setTab(viewFirstTab(view, settings.startTab)); }, [settings.hiddenTabs]);
-  // s6 (dec:738): Ctrl + Shift + Space switches the view, anywhere
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (isViewKey(e)) { e.preventDefault(); switchView(otherView(view)); } };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  });
+  useEffect(() => { if (!shownTab(tab)) setTab(shownTab(settings.startTab) ? settings.startTab : "inbox"); }, [settings.hiddenTabs]);
   // s9 (the owner's pick: "Usage counter + walkthrough"): tab opens and presses counted by name only (uses.ts)
   useEffect(() => startCounting(), []);
   useEffect(() => countTab(tab), [tab]);
@@ -219,8 +208,7 @@ export function Dashboard() {
   // Ctrl + Backspace). 900 px and narrower keep the panel as before.
   const keyNav = winW > STACK_AT;
   const [itemsOpen, setItemsOpen] = useState(false);
-  // s4 (dec:741): Personal has no right panel; the body takes its width
-  const shownPanes = { ...panes, ...(keyNav ? { leftHidden: true } : {}), ...(personal ? { rightHidden: true } : {}) };
+  const shownPanes = { ...panes, ...(keyNav ? { leftHidden: true } : {}) };
   // s11 (the owner: "I want the top can be fold to focus on the body work"; "Strip + waiting count"): kept in this browser
   const [topFolded, setTopFolded] = useState(() => localStorage.getItem("aad.topFolded") === "1");
   useEffect(() => localStorage.setItem("aad.topFolded", topFolded ? "1" : "0"), [topFolded]);
@@ -361,15 +349,15 @@ export function Dashboard() {
   };
   const bigJobs = useBigJobs(tab === "runs");
 
-  // Plans, Sessions and Runs: Personal lists only personal work, Agent governor all of it (views.ts inView)
-  const shown = useMemo(() => inView(view, sessions ?? []).filter((s) => wt === "all" || s.workType === wt), [sessions, wt, view]);
+  // Plans, Sessions and Runs list all work; a row that started from Personal carries its green tag (views.ts)
+  const shown = useMemo(() => (sessions ?? []).filter((s) => wt === "all" || s.workType === wt), [sessions, wt]);
   const current = shown.find((s) => s.id === picked) ?? shown[0];
   const items = (inbox ?? []).filter((i) => wt === "all" || i.workType === wt);
   const cancelled = new Set((inbox ?? []).filter(cancelPending).map((i) => i.id)); // their questions close with them
   const waits = (i: InboxItem) => isWaiting(i) && !cancelled.has(i.reviewId ?? "");
   const waiting = (inbox ?? []).filter(waits).length;
   const item = shownItem(items.find((i) => i.id === pickedItem) ?? items.find(waits) ?? items[0], items);
-  const shownPlans = inView(view, plans ?? []).filter((p) => wt === "all" || p.workType === wt);
+  const shownPlans = (plans ?? []).filter((p) => wt === "all" || p.workType === wt);
   const toShow = planToShow(shownPlans, pickedPlan, readPlan);
   const plan = typeof toShow === "object" ? toShow : undefined;
   // the address holds the open plan's link, so a reload opens the same plan (planName.ts)
@@ -395,16 +383,11 @@ export function Dashboard() {
     }, {}),
   ).sort((a, b) => b[1].costUsd - a[1].costUsd);
 
-  // Personal header (dec:741): what waits for the owner and what runs, personal work only
-  const [homeNeeds, setHomeNeeds] = useState(0); // HomeNeeds, drawn in Personal only
-  const needsYou = personal ? homeNeeds : (inbox ?? []).filter((i) => waits(i) && isPersonal(i)).length;
-  const myRunning = inView("personal", runs ?? []).filter((r) => r.status === "running").length;
   const menuTabs: TabEntry[] = [
-    { id: "home", label: "Home", badge: needsYou > 0 && <span className="count">{needsYou}</span> },
     { id: "inbox", label: "Inbox", badge: waiting > 0 && <span className="count">{waiting}</span> },
     { id: "plans", label: "Plans" },
     { id: "sessions", label: "Sessions" },
-    { id: "runs", label: "Runs", badge: inView(view, runs ?? []).some((r) => r.status === "running") && <span className="dot live inline" /> },
+    { id: "runs", label: "Runs", badge: (runs ?? []).some((r) => r.status === "running") && <span className="dot live inline" /> },
     { id: "report", label: "Report", title: "Each run's own numbers: tokens, tool calls, first reply and first chunk time, cost" },
     { id: "projects", label: "Projects", title: "Projects above plans: each with its plans and its own KB records" },
     { id: "records", label: "Records", title: "Records with ids: decisions, attempts, lessons, rules, findings" },
@@ -419,32 +402,28 @@ export function Dashboard() {
     { id: "present", label: "Present", run: () => split.setMode(togglePresent(split.mode)) },
     { id: "fullscreen", label: "Office fullscreen", run: () => split.toggleFull() },
   ];
-  // the popup rows of this view (views.ts rowsFor): the switch row on top, the other view's tabs only when typed, marked
-  // Q4 (the owner, 2026-12-15, on "Typing 'plan' no longer finds a start action": "bring back two rows"): Agent governor's
-  // + Start row is the two rows Start a session and Start a plan again, so "plan" finds Start a plan and "start" finds both
+  // the popup rows (views.ts rowsFor)
+  // Q4 (the owner, 2026-12-15, on "Typing 'plan' no longer finds a start action": "bring back two rows"): the + Start row
+  // is the two rows Start a session and Start a plan, so "plan" finds Start a plan and "start" finds both
   const startRows = (q: string): MenuRow[] => menuActions.filter((a) => a.id.startsWith("start-") && a.label.toLowerCase().includes(q.trim().toLowerCase()));
-  const menuList = (q: string): MenuRow[] => rowsFor(view, q, settings.hiddenTabs).filter((r) => r.id !== "start").map((r): MenuRow => {
-    if (r.id === "switch") return { ...r, run: () => switchView(otherView(view)) };
-    if (r.id === "new-task") return { ...r, run: () => setStarting("session") }; // the bridge marks it personal (s5)
+  const menuList = (q: string): MenuRow[] => rowsFor(q, settings.hiddenTabs).filter((r) => r.id !== "start").map((r): MenuRow => {
     const t = menuTabs.find((x) => x.id === r.id);
-    return { ...r, title: r.mark ? `Enter switches to ${r.mark} and opens ${r.label}` : t?.title, badge: t?.badge };
-  }).concat(personal ? [] : startRows(q))
-    .concat(menuActions.filter((a) => !a.id.startsWith("start-") && a.label.toLowerCase().includes(q.trim().toLowerCase()))); // s7 Split and Present, both views
+    return { ...r, title: t?.title, badge: t?.badge };
+  }).concat(startRows(q))
+    .concat(menuActions.filter((a) => !a.id.startsWith("start-") && a.label.toLowerCase().includes(q.trim().toLowerCase()))); // s7 Split and Present
   // codes in the Ctrl + Space box (codes.ts; the owner's idea, 2026-12-21): what a code works on and how it opens things.
-  // A thing of the other view switches the view first, as a tab found by search does (dec:738).
   const [codeNote, setCodeNote] = useState<{ text: string; open?: () => void; n: number } | null>(null);
   useEffect(() => {
     if (!codeNote) return;
     const t = setTimeout(() => setCodeNote((c) => (c?.n === codeNote.n ? null : c)), 12000);
     return () => clearTimeout(t);
   }, [codeNote]);
-  const goTab = (t: TabId, v: View = viewOf(t, view)) => (v !== view ? switchView(v, t) : setTab(t));
+  const goTab = (t: TabId) => setTab(t);
   const codeCtx: CodeCtx = {
-    view, inbox: inbox ?? [], waits, sessions: sessions ?? [], runs: runs ?? [],
+    inbox: inbox ?? [], waits, sessions: sessions ?? [], runs: runs ?? [],
     current: tab === "sessions" ? current : undefined,
-    switchView: () => switchView(otherView(view)),
-    openSession: (x) => { void openSession(x.id).then((ok) => ok && goTab("sessions", isPersonal(x) ? "personal" : "agent")); },
-    openPlan: (x) => { setWt("all"); setPickedPlan(x.id); goTab("plans", isPersonal(x) ? "personal" : "agent"); },
+    openSession: (x) => { void openSession(x.id).then((ok) => ok && goTab("sessions")); },
+    openPlan: (x) => { setWt("all"); setPickedPlan(x.id); goTab("plans"); },
     openProject: (id) => { setPickedProject(id); goTab("projects"); },
     openItem: (id) => { setWt("all"); pickItem(id); goTab("inbox"); },
     openRuns: () => goTab("runs"),
@@ -453,23 +432,22 @@ export function Dashboard() {
   };
   const closeItems = () => { setItemsOpen(false); requestAnimationFrame(() => mainRef.current?.focus({ preventScroll: true })); };
   // a tab pick in the search popup opens that tab's item popup (Runs has no list: the body takes the focus)
-  // a tab of the other view (found by search) switches the view first (dec:738: "Enter switches")
   const pickTab = (t: TabId) => {
-    if (viewOf(t, view) !== view) switchView(otherView(view), t); else setTab(t);
-    if (t === "runs" || t === "report" || t === "home") closeItems(); else setItemsOpen(true);
+    setTab(t);
+    if (t === "runs" || t === "report") closeItems(); else setItemsOpen(true);
   };
 
   // the bar keeps one row: when its items do not fit, the middle moves into the ⋯ menu (topFit.ts)
-  const [topRef, topTight] = useOneRow<HTMLElement>([topFolded, keyNav, personal, source.source, source.boxes.filter((b) => !b.up).length, source.stuck.length, bridges.list?.length ?? -1].join("|"));
+  const [topRef, topTight] = useOneRow<HTMLElement>([topFolded, keyNav, source.source, source.boxes.filter((b) => !b.up).length, source.stuck.length, bridges.list?.length ?? -1].join("|"));
 
   if (!sessions || !usage || !workTypes || !inbox) return <main className="card">Loading</main>;
   const health = summary(bridges.list ?? [], bridges.states); // which bridges are down or run old code
   // the middle of the top bar: drawn on the bar when it fits, in the ⋯ menu when it does not
-  const openWaiting = () => { if (personal) return setTab("home"); if (tab === "office" && !phone) split.setMode("split"); setTab("inbox"); };
-  const waitCount = personal ? needsYou : waiting;
-  const waitLabel = personal ? `${needsYou} need you` : `${waiting} waiting for you`;
-  const startLabel = personal ? "+ New task" : "+ Start";
-  const openStart = () => setStarting(!personal && tab === "plans" ? "plan" : "session");
+  const openWaiting = () => { if (tab === "office" && !phone) split.setMode("split"); setTab("inbox"); };
+  const waitCount = waiting;
+  const waitLabel = `${waiting} waiting for you`;
+  const startLabel = "+ Start";
+  const openStart = () => setStarting(tab === "plans" ? "plan" : "session");
   const boxStats = [
     source.source === "none" && <span className="stat wait-fg" data-boxes="none">{noDataText(bridges.list)}</span>,
     source.source === "off" && (
@@ -500,7 +478,7 @@ export function Dashboard() {
       <header ref={topRef} className={"top" + (topFolded ? " folded" : "") + (topTight ? " tight" : "")}>
         {/* the slim bar: where you are, what waits, what is wrong, Start. The rest is in the ⋯ menu (TopMenu.tsx).
             The Personal | Agent governor switch left the bar (the owner, 2026-12-26: "no need of personal/Agent
-            governor toggle anymore"). A bar too narrow for its items keeps the menu button, ⋯ and the right panel
+            governor toggle anymore"), then the Personal view itself ("B. Remove the Personal view"). A bar too narrow for its items keeps the menu button, ⋯ and the right panel
             button; the middle goes into the ⋯ menu (topFit.ts) */}
         {topFolded && <button className="chip fold-top" aria-expanded={false} title="Show the top bar" aria-label="Show the top bar" onClick={() => setTopFolded(false)}>▾</button>}
         {keyNav && (
@@ -511,17 +489,14 @@ export function Dashboard() {
         {!topTight && <button className={waitCount ? "pill wait" : "pill"} onClick={openWaiting}>{waitLabel}</button>}
         {!topFolded && !topTight && <>
         {boxStats.map((x, i) => <Fragment key={i}>{x}</Fragment>)}
-        {!personal && health.down.length > 0 && <HealthPill b={bridges} />}
-        <button className="pill start-btn" title={personal ? `Start a personal task (also ${keyName("search")}, then type new)` : `Start a session or a plan (also ${keyName("search")}, then type start)`} aria-haspopup="dialog"
+        {health.down.length > 0 && <HealthPill b={bridges} />}
+        <button className="pill start-btn" title={`Start a session or a plan (also ${keyName("search")}, then type start)`} aria-haspopup="dialog"
           onClick={openStart}>
           {startLabel}
         </button>
         </>}
-        <TopMenu alert={(!personal && (health.newCode.length > 0 || push === "off")) || (topTight && (waitCount > 0 || boxStats.length > 0))}
-          lines={[...(topTight ? boxStats : []), ...(personal ? [
-            <span className="stat">{myRunning} running</span>,
-            <span className="stat muted">{lastSync ? "synced " + ago(lastSync) : "no sync yet"}</span>,
-          ] : [
+        <TopMenu alert={health.newCode.length > 0 || push === "off" || (topTight && (waitCount > 0 || boxStats.length > 0))}
+          lines={[...(topTight ? boxStats : []),
             <span className="stat">{sessions.filter(isActive).length} active</span>,
             <span className="stat" title="list-price estimate; your plan is a subscription, not this bill">
               today {num(todayUse?.total ?? 0)} tok · {usd(todayUse?.costUsd ?? 0)} est.
@@ -530,14 +505,14 @@ export function Dashboard() {
             ...(spendDays !== 1 ? [<span className="stat">{usage.length} days {num(month.tokens)} tok · {usd(month.cost)} est.</span>] : []),
             <span className="stat muted">{lastSync ? "synced " + ago(lastSync) : "no sync yet"}</span>,
             <HealthPill b={bridges} />,
-          ])]}
+          ]}
           items={[
             // the bar's middle, when the bar is too narrow to hold it
             ...(topTight ? [{ id: "waiting", label: waitLabel, run: openWaiting }] : []),
             ...(topTight && !topFolded ? [{ id: "start", label: startLabel, run: openStart }] : []),
             { id: "split", label: split.mode === "off" ? "Split: Office + work" : "Back to one screen", run: () => split.setMode(toggleSplit(split.mode)) },
             { id: "fullscreen", label: "Office fullscreen", title: "Escape leaves", run: () => split.toggleFull() },
-            ...(push && !personal ? [{ id: "push", label: PUSH_LABEL[push], disabled: push !== "off", title: "A push when a run needs your approval and when a run ends", run: turnOnPush }] : []),
+            ...(push ? [{ id: "push", label: PUSH_LABEL[push], disabled: push !== "off", title: "A push when a run needs your approval and when a run ends", run: turnOnPush }] : []),
             { id: "keys", label: "Keyboard shortcuts", keys: keyName("keys"), run: () => window.dispatchEvent(new Event(SHORTCUTS_EVENT)) },
             { id: "fold", label: topFolded ? "Show the top bar" : "Fold the top bar", run: () => setTopFolded((f) => !f) },
             { id: "signout", label: "Sign out", run: () => void (isLocal() ? localSignOut() : signOut(auth)) },
@@ -552,11 +527,10 @@ export function Dashboard() {
         )}
         {/* the right panel toggle stays on the folded strip too, at its right end (the owner, 2026-12-14: "right panel, not
             left and yes I need the toggle in right side which open the current right panel") */}
-        {!personal && <button className="chip panel-btn pr" title={panes.rightHidden ? (panes.folded.includes("right") ? "Show the right panel (the window is narrow: the left one folds)" : "Show the right panel") : "Hide the right panel"}
-          onClick={() => togglePanel("right")}>{panes.rightHidden ? "‹" : "›"}</button>}
+        <button className="chip panel-btn pr" title={panes.rightHidden ? (panes.folded.includes("right") ? "Show the right panel (the window is narrow: the left one folds)" : "Show the right panel") : "Hide the right panel"}
+          onClick={() => togglePanel("right")}>{panes.rightHidden ? "‹" : "›"}</button>
       </header>
-      {personal && <HomeNeeds onCount={setHomeNeeds} />}
-      <StartDialog kind={starting} onKind={setStarting} onClose={() => { setStarting(null); setStartProject(""); setStartText(""); }} personal={personal} project={startProject} text={startText} />
+      <StartDialog kind={starting} onKind={setStarting} onClose={() => { setStarting(null); setStartProject(""); setStartText(""); }} project={startProject} text={startText} />
 
       <TabHold />
       <ShortcutPopup />
@@ -567,15 +541,14 @@ export function Dashboard() {
         onKeyDown={keyNav ? (e) => e.key === "Escape" && (e.preventDefault(), closeItems()) : undefined}
         onBlur={keyNav && itemsOpen ? closeOnLeave(() => setItemsOpen(false)) : undefined}
         onClick={keyNav ? (e) => { const t = e.target as Element; if (t.closest?.(".row:not(.muted)") && (!t.closest("button, a, input, select, textarea") || t.closest("[data-plan-pick]"))) closeItems(); } : undefined}>
-{tab !== "home" && (
-                <div className="chips">
+        <div className="chips">
           {[{ id: "all", sessions: sessions.length }, ...[...workTypes].sort((a, b) => b.lastAt.localeCompare(a.lastAt))].map((w) => (
             <button key={w.id} className={wt === w.id ? "chip on" : "chip"} onClick={() => setWt(w.id)}>
               {w.id} <span className="muted">{w.sessions}</span>
             </button>
           ))}
-        </div>)}
-        {!keyNav && <TabMenu tab={openTab} onPick={(t) => (viewOf(t, view) !== view ? switchView(otherView(view), t) : setTab(t))} tabs={menuTabs.filter((t) => viewOf(t.id, view) === view)} actions={menuActions} list={menuList} codes={codeCtx} />}
+        </div>
+        {!keyNav && <TabMenu tab={openTab} onPick={setTab} tabs={menuTabs} actions={menuActions} list={menuList} codes={codeCtx} />}
         {keyNav && itemsOpen && <ItemFind tab={tab} onClose={closeItems} />}
         {tab === "settings" ? (
           <SettingsSide onResetLayout={resetLayout} />
@@ -585,8 +558,6 @@ export function Dashboard() {
           <ProjectsSide data={projectsData} recs={records} picked={pickedProject} onPick={setPickedProject} />
         ) : tab === "records" ? (
           <RecordsSide rows={records} picked={pickedRecord} onPick={setPickedRecord} />
-        ) : tab === "home" ? (
-          keyNav ? <HomeSide /> : null /* Q10: the Ctrl + Backspace popup lists the tasks; a phone has them on Home itself */
         ) : tab === "runs" || tab === "report" ? (
           null /* the Report tab has no side list; D1: the Runs panel held only the Start form; the form is the + Start popup now */
         ) : tab === "office" ? (
@@ -636,7 +607,7 @@ export function Dashboard() {
       </SplitOffice>
       {split.mode === "split" && (
         <SheetBar title={<>{menuTabs.find((t) => t.id === tab)?.label} {menuTabs.find((t) => t.id === tab)?.badge}</>}
-          onClose={() => { split.setMode("off"); if (!personal) setTab("office"); }} />
+          onClose={() => { split.setMode("off"); setTab("office"); }} />
       )}
       <div className="gutter gl" hidden={panes.leftHidden} onPointerDown={drag("left")} title="Drag to resize the left panel" />
 
@@ -651,10 +622,6 @@ export function Dashboard() {
         <BackToTop main={mainRef} />
         {split.mode === "present" ? (
           <PresentWork />
-        ) : tab === "home" ? (
-          <section data-home>
-            <PersonalHome />
-          </section>
         ) : tab === "settings" ? (
           <SettingsView onResetLayout={resetLayout} />
         ) : tab === "report" ? (
@@ -674,10 +641,10 @@ export function Dashboard() {
                 to setting page": the settings of a run are in the Settings tab, group "Runs" */}
             <BoxChips boxes={[...(bridges.list ?? []).map((b) => b.name), ...(machines ?? []).map((m) => m.name)]}
               runs={dedupeRuns([...(liveRuns ?? []), ...moreRuns.rows])} jobs={jobs ?? []} picked={runBox} onPick={setRunBox} />
-            <RunList runs={inView(view, liveRuns ?? []).filter(onBox)} title={runBox ? `Runs going now on ${runBox}` : "Runs going now"} />
-            <JobList jobs={inView(view, jobs ?? []).filter((j) => !runBox || j.machine === runBox || j.targetBox === runBox)} />
+            <RunList runs={(liveRuns ?? []).filter(onBox)} title={runBox ? `Runs going now on ${runBox}` : "Runs going now"} />
+            <JobList jobs={(jobs ?? []).filter((j) => !runBox || j.machine === runBox || j.targetBox === runBox)} />
             <BigJobList jobs={bigJobs && bigJobs.filter((j) => !runBox || j.machine === runBox)} />
-            {moreRuns.rows.length > 0 && <RunList runs={inView(view, moreRuns.rows).filter((r) => onBox(r) && !(liveRuns ?? []).some((x) => x.id === r.id))} title={runBox ? `Older runs on ${runBox}` : "Older runs"} />}
+            {moreRuns.rows.length > 0 && <RunList runs={moreRuns.rows.filter((r) => onBox(r) && !(liveRuns ?? []).some((x) => x.id === r.id))} title={runBox ? `Older runs on ${runBox}` : "Older runs"} />}
             <ul className="list"><MoreRow pager={moreRuns} what="runs" auto={false} /></ul>
             <SearchBox machines={machines ?? []} runs={runs ?? []} />
             <PlaySessions />

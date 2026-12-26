@@ -12,9 +12,6 @@ type Key = { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; alt
 // is read from the shortcut map (keyMap.ts), so a key changed in Settings works here; the comments name the default.
 export const isSearchKey = (e: Key) => !!hit(e, "search");
 
-// s6 (the owner, dec:738): Ctrl + Shift + Space switches between Personal and Agent governor, anywhere (as Ctrl + Space:
-// inside a text box too)
-export const isViewKey = (e: Key) => !!hit(e, "view");
 
 // a place where Ctrl + Backspace deletes a word: a text box, a text area, a select or editable text (keyMap.ts)
 export { isTextBox };

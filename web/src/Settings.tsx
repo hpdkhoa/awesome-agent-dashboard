@@ -12,9 +12,9 @@ import { DEFAULTS, HIDEABLE, LIMITS, diff, normalize, useSettings, type Settings
 import { ProjectsAndJobs } from "./ProjectSettings";
 import { ModeSwitch } from "./RunSettings";
 
-// Q12 (the owner, 2026-12-15, "Let Settings make Home the start tab?": "yes"): Home is a start tab; it opens Personal
+// Home left with the Personal view (the owner, 2026-12-26: "B. Remove the Personal view")
 export const TAB_NAME: Record<TabId, string> = {
-  home: "Home (Personal)", inbox: "Inbox", plans: "Plans", sessions: "Sessions", runs: "Runs", report: "Report", projects: "Projects", records: "Records", office: "Office", storage: "Storage", settings: "Settings",
+  inbox: "Inbox", plans: "Plans", sessions: "Sessions", runs: "Runs", report: "Report", projects: "Projects", records: "Records", office: "Office", storage: "Storage", settings: "Settings",
 };
 const GROUPS = [
   ["set-text", "Text"], ["set-theme", "Theme"], ["set-layout", "Layout"], ["set-projects", "Projects and jobs"], ["set-runs", "Runs"], ["set-time", "Time and numbers"],

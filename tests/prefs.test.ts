@@ -36,7 +36,7 @@ describe("browser settings", () => {
 describe("the Office tab", () => {
   it("can be the tab this browser opens on, and cannot be hidden", () => {
     expect(normalize({ startTab: "office" }).startTab).toBe("office");
-    expect(normalize({ startTab: "home" }).startTab).toBe("home"); // Q12 (the owner, 2026-12-15: "yes"): Home can be the start tab
+    expect(normalize({ startTab: "home" }).startTab).toBe(normalize({}).startTab); // Home left with the Personal view (2026-12-26): a saved "home" falls back
     expect(normalize({ hiddenTabs: ["office"] }).hiddenTabs).toEqual([]);
   });
 });

@@ -33,6 +33,11 @@ describe("top bar", () => {
     expect(page).not.toContain("<ViewSwitch");
     expect(css).not.toContain(".view-switch");
   });
+  it("has no Personal view: no Home page, no view state", () => {
+    expect(page).not.toContain("PersonalHome");
+    expect(page).not.toContain("switchView");
+    expect(page).not.toContain('tab === "home"');
+  });
   it("puts the middle into the ⋯ menu when the bar is tight", () => {
     expect(page).toContain('topTight ? [{ id: "waiting"');
     expect(page).toContain("{!topTight && <button className={waitCount");

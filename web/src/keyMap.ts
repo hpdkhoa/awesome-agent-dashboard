@@ -7,7 +7,7 @@
 type Key = { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey?: boolean; target?: EventTarget | null };
 
 export type KeyId =
-  | "search" | "view" | "items" | "pageUp" | "pageDown" | "work" | "details" | "keys"
+  | "search" | "items" | "pageUp" | "pageDown" | "work" | "details" | "keys"
   | "send" | "lineStart" | "lineEnd" | "boxStart" | "boxEnd";
 // where a key works: anywhere, only outside a text box, or only inside one
 export type Where = "anywhere" | "outside" | "inside";
@@ -20,7 +20,6 @@ export type KeyDef = {
 
 export const KEYS: KeyDef[] = [
   { id: "search", does: "Search tabs and actions (popup)", where: "anywhere", chord: "Ctrl+Space" },
-  { id: "view", does: "Switch Personal and Agent governor", where: "anywhere", chord: "Ctrl+Shift+Space" },
   { id: "items", does: "Pick an item of the tab shown (popup)", where: "outside", chord: "Ctrl+Backspace" },
   { id: "pageUp", does: "Scroll up one screen (a popup list: mark up one screen)", where: "anywhere", chord: "Ctrl+ArrowUp" },
   { id: "pageDown", does: "Scroll down one screen (a popup list: mark down one screen)", where: "anywhere", chord: "Ctrl+ArrowDown" },
@@ -42,7 +41,7 @@ export const FIXED: { keys: string; does: string }[] = [
   { keys: "Alt (alone)", does: "Leave the text box" },
   { keys: "Up / Down / Enter", does: "Move and pick in a popup list" },
   { keys: "Tab", does: "Pick the marked row in a popup (as Enter)" },
-  { keys: "/ in the search popup", does: "A code: /r /p start, /a answer, /s send, /o open, /h history, /v view, /? list" },
+  { keys: "/ in the search popup", does: "A code: /r /p start, /a answer, /s send, /o open, /h history, /? list" },
   { keys: "Tab (in a code)", does: "Fill the marked row into the box; Enter runs the code" },
   { keys: "Right / End (in a code)", does: "Take the grey suggestion; Ctrl + Right takes one word" },
   { keys: "Shift + Tab", does: "Row before in a popup" },

@@ -218,9 +218,8 @@ Keys inside a popup list:
 - One popup shows at a time. `Ctrl + Space` does nothing while another popup is open. From the item popup it jumps to
   the box.
 - The actions in the box: Start a session, Start a plan, Split: Office + work, Present, Office fullscreen.
-- The page has two views, Personal and Agent governor. `Ctrl + Shift + Space` switches them. Each view lists its own
-  tabs. A tab of the other view shows when you type its name, with a chip that names its view. `Enter` switches the
-  view and opens the tab.
+- The page has one view. Every tab is in the box. Work that started from the old Personal view is listed with the
+  rest, with a green Personal tag.
 - A phone or a window under 900 px has no popup. The ☰ button opens the same box, and the list panel stays on the
   page.
 
@@ -237,7 +236,6 @@ sessions. The marked row is the target, so you see it before you press `Enter`.
 | `/s @session <message>` | sends a message to a session | `/s go on with the next step` |
 | `/o <name>` | opens a project, a plan or a session | `/o payments` |
 | `/h <words>` | searches the command history | `/h ^/r 'test` |
-| `/v` | switches Personal and Agent governor | `/v` |
 | `/u` | shows the Claude plan limits as rows in the box | `/u` |
 | `/rp` | shows the report: runs, tokens, first reply and cost of today, 7 and 14 days | `/rp` |
 | `/?` | lists every code with an example, then the keys | `/?` |

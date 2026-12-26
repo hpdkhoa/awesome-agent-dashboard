@@ -115,12 +115,12 @@ codes = [("/r prompt", "start a session"), ("/p prompt", "start a plan"), ("/a 2
          ("/s message", "message a session"), ("/o name", "open a project, plan, session")]
 for i, (t, d) in enumerate(codes):
     b += box(30 + i * 190, 265, 180, 80, PURPLE, t, [d])
-b += note(30, 378, "/h history · /u plan limits · /rp report · /v switch view · /? help · !! the last command again · @word picks the target", ARROW, 13)
+b += note(30, 378, "/h history · /u plan limits · /rp report · /? help · !! the last command again · @word picks the target", ARROW, 13)
 b += note(30, 420, "More keys", TXT, 16)
 more = [("Ctrl + Backspace", "the item popup again"), ("Ctrl + Up / Down", "one screen up or down"),
-        ("Ctrl + Shift + Space", "Personal / Agent governor"), ("?", "every key; change them in Settings")]
+        ("?", "every key; change them in Settings")]
 for i, (t, d) in enumerate(more):
-    b += box(30 + i * 240, 435, 220, 80, RED if i == 3 else CYAN, t, [d])
+    b += box(30 + i * 240, 435, 220, 80, RED if i == 2 else CYAN, t, [d])
 b += note(30, 548, "Window under 900 px or a phone: the ☰ button opens the same box", ARROW, 13)
 svg("guide-keys.svg", 1000, 570, "Keyboard: Ctrl + Space, then go anywhere", b)
 print("ok")

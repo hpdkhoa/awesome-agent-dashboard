@@ -9,7 +9,6 @@ import type { Intent } from "./IntentBox";
 import type { MissedKind } from "./Missed";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { StepCommand } from "./runTree";
-import type { PersonalMark } from "./personal";
 import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, picked, query, setDoc, startAfter, updateDoc, where, type QueryConstraint, type QueryDocumentSnapshot, isGone, useUpKey } from "./fs";
 import { db } from "./firebase";
 import { useActive } from "./pageReads";
@@ -937,15 +936,6 @@ export const sendMessage = (machine: string, sessionId: string, cwd: string, pro
   return setDoc(doc(db, "commands", id), {
     id, action: "message", machine, sessionId, cwd, prompt, status: "new", createdAt: new Date().toISOString(), ...withRun(w), ...(mark ?? {}),
   }).then(() => id);
-};
-// s5 Personal: the personal tasks (bridge personal.py), their runs and their sessions; read only while Home is open
-export const usePersonalMarks = () => useCollection<PersonalMark>("personal@on", where("personal", "==", true), limit(100));
-export const usePersonalRuns = () => useCollection<Run>("commands@personal", where("personal", "==", true), orderBy("createdAt", "desc"), limit(200));
-export const usePersonalSessions = () => useCollection<Session>("sessions@personal", where("personal", "==", true), orderBy("lastAt", "desc"), limit(100));
-// The thread's Done (done) and Move to Agent (on: false clears the personal mark on the session, its runs and its plans)
-export const setPersonal = (machine: string, sessionId: string, change: { on?: boolean; done?: boolean }) => {
-  const id = newId();
-  return setDoc(doc(db, "commands", id), { id, action: "personal", machine, sessionId, ...change, status: "new", createdAt: new Date().toISOString() });
 };
 // A message or an answer that waits on a session last used in the app or a terminal: cancel it, or send it anyway
 // (the bridge resumes the session in a second process; the conversation splits). A running turn always waits.

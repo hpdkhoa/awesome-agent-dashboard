@@ -26,13 +26,13 @@ describe("what is typed", () => {
     expect(parse("/r mail me @home")).toMatchObject({ at: null, rest: "mail me @home" });
     expect(parse("/o @home")).toMatchObject({ code: "o", at: null, rest: "@home" });
   });
-  it("/v and /? need no space; !! is the last command again", () => {
-    expect(parse("/v")).toMatchObject({ mode: "code", code: "v" });
+  it("/? needs no space; !! is the last command again; /v is no code any more", () => {
+    expect(parse("/v")).not.toMatchObject({ code: "v" });
     expect(parse("/?")).toMatchObject({ mode: "code", code: "?" });
     expect(parse("!!")).toEqual({ mode: "bang" });
   });
   it("every code is listed once with how to type it", () => {
-    expect(CODES.map((c) => c.code)).toEqual(["r", "p", "a", "s", "o", "h", "v", "u", "rp", "?"]);
+    expect(CODES.map((c) => c.code)).toEqual(["r", "p", "a", "s", "o", "h", "u", "rp", "?"]);
     // /rp (the owner, 2026-12-23): a code of its own, not /r with the prompt "p"; "/r p" is still a start
     expect(parse("/rp")).toEqual({ mode: "code", code: "rp", at: null, atOpen: false, rest: "" });
     expect(parse("/r p")).toMatchObject({ mode: "code", code: "r", rest: "p" });

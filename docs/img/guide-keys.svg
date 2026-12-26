@@ -42,7 +42,7 @@
 <rect x="790" y="265" width="180" height="80" rx="10" fill="#222b33" stroke="#c77dff" stroke-width="2"/>
 <text x="880.0" y="293" fill="#c77dff" font-size="16" font-weight="bold" text-anchor="middle">/o name</text>
 <text x="880.0" y="317" fill="#cfe" font-size="13" text-anchor="middle">open a project, plan, session</text>
-<text x="30" y="378" fill="#9ab" font-size="13" text-anchor="start">/h history · /u plan limits · /rp report · /v switch view · /? help · !! the last command again · @word picks the target</text>
+<text x="30" y="378" fill="#9ab" font-size="13" text-anchor="start">/h history · /u plan limits · /rp report · /? help · !! the last command again · @word picks the target</text>
 <text x="30" y="420" fill="#f8f8f8" font-size="16" text-anchor="start">More keys</text>
 <rect x="30" y="435" width="220" height="80" rx="10" fill="#222b33" stroke="#00e5ff" stroke-width="2"/>
 <text x="140.0" y="463" fill="#00e5ff" font-size="16" font-weight="bold" text-anchor="middle">Ctrl + Backspace</text>
@@ -50,11 +50,8 @@
 <rect x="270" y="435" width="220" height="80" rx="10" fill="#222b33" stroke="#00e5ff" stroke-width="2"/>
 <text x="380.0" y="463" fill="#00e5ff" font-size="16" font-weight="bold" text-anchor="middle">Ctrl + Up / Down</text>
 <text x="380.0" y="487" fill="#cfe" font-size="13" text-anchor="middle">one screen up or down</text>
-<rect x="510" y="435" width="220" height="80" rx="10" fill="#222b33" stroke="#00e5ff" stroke-width="2"/>
-<text x="620.0" y="463" fill="#00e5ff" font-size="16" font-weight="bold" text-anchor="middle">Ctrl + Shift + Space</text>
-<text x="620.0" y="487" fill="#cfe" font-size="13" text-anchor="middle">Personal / Agent governor</text>
-<rect x="750" y="435" width="220" height="80" rx="10" fill="#222b33" stroke="#ff4d4d" stroke-width="2"/>
-<text x="860.0" y="463" fill="#ff4d4d" font-size="16" font-weight="bold" text-anchor="middle">?</text>
-<text x="860.0" y="487" fill="#cfe" font-size="13" text-anchor="middle">every key; change them in Settings</text>
+<rect x="510" y="435" width="220" height="80" rx="10" fill="#222b33" stroke="#ff4d4d" stroke-width="2"/>
+<text x="620.0" y="463" fill="#ff4d4d" font-size="16" font-weight="bold" text-anchor="middle">?</text>
+<text x="620.0" y="487" fill="#cfe" font-size="13" text-anchor="middle">every key; change them in Settings</text>
 <text x="30" y="548" fill="#9ab" font-size="13" text-anchor="start">Window under 900 px or a phone: the ☰ button opens the same box</text>
 </svg>

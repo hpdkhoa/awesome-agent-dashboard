@@ -6,9 +6,8 @@ import { StartForm } from "./Runs";
 // sat in the left panels of Inbox, Office, Runs, Sessions and Plans (s8 duplicates D1 and D2).
 export type StartKind = "session" | "plan";
 
-// personal: opened from Personal (s5): the start is marked personal (the owner's pick: work "Started from Personal" is personal)
 // project: opened by Start here on the Projects page: the form starts on that project
-export function StartDialog({ kind, onKind, onClose, personal = false, project = "", text = "" }: { kind: StartKind | null; onKind: (k: StartKind) => void; onClose: () => void; personal?: boolean; project?: string; text?: string }) {
+export function StartDialog({ kind, onKind, onClose, project = "", text = "" }: { kind: StartKind | null; onKind: (k: StartKind) => void; onClose: () => void; personal?: boolean; project?: string; text?: string }) {
   return (
     // a native modal dialog: focus stays inside, Escape closes it, focus goes back to the button that opened it; a press on
     // the dim backdrop (the dialog itself, outside its padded body) closes it too
@@ -26,7 +25,7 @@ export function StartDialog({ kind, onKind, onClose, personal = false, project =
             </div>
             <button className="start-dialog-close" onClick={onClose}>Close</button>
           </div>
-          <StartForm key={kind + project + text} plan={kind === "plan"} personal={personal} project={project} text={kind === "session" ? text : ""} />
+          <StartForm key={kind + project + text} plan={kind === "plan"} project={project} text={kind === "session" ? text : ""} />
         </div>
       )}
     </ModalPopup>

@@ -20,15 +20,13 @@ import { planPrompt } from "./Runs";
 import { folderShort, resolve, shortModel, useBridges } from "./runTarget";
 import { useReport } from "./reportData";
 import { rpFacts, rpRows, telRows } from "./telemetry";
-import { VIEW_LABEL, inView, isPersonal, otherView, type View } from "./views";
+import { isPersonal } from "./views";
 
 // what the page gives a code to work on, and the ways it opens things (Dashboard.tsx)
 export type CodeCtx = {
-  view: View;
   inbox: InboxItem[]; waits: (i: InboxItem) => boolean;
   sessions: Session[]; runs: Run[];
   current?: Session; // the session shown in the body now (the Sessions tab is open)
-  switchView: () => void;
   openSession: (s: Session) => void; openPlan: (p: Plan) => void; openProject: (id: string) => void;
   openItem: (id: string) => void; openRuns: () => void; openReport: () => void;
   note: (text: string, open?: () => void) => void; // the line that confirms where a code went, with a way to open it
@@ -86,9 +84,8 @@ export const CodePane = forwardRef<CodeHandle, {
   // /rp: the runs of the last 14 days, read only while the code is typed; nothing is stored
   const rp = useReport(need === "rp", 14);
 
-  const personal = ctx.view === "personal";
   const save = (text: string, target: string) => void saveCodePast(pastId(text), text, target).catch(() => undefined);
-  const sessions = () => inView(ctx.view, dedupe([...ctx.sessions, ...(newest ?? [])])).sort((a, b) => (a.lastAt < b.lastAt ? 1 : a.lastAt > b.lastAt ? -1 : 0));
+  const sessions = () => dedupe([...ctx.sessions, ...(newest ?? [])]).sort((a, b) => (a.lastAt < b.lastAt ? 1 : a.lastAt > b.lastAt ? -1 : 0));
   const stateOf = (s: Session) =>
     ctx.runs.some((r) => r.sessionId === s.id && r.status === "running") ? "running"
     : ctx.inbox.some((i) => i.sessionId === s.id && ctx.waits(i)) ? "waiting for you" : "idle";
@@ -132,18 +129,12 @@ export const CodePane = forwardRef<CodeHandle, {
         say: (row) => !row ? { text: `no code named /${typed}; /? lists every code`, bad: true }
           : row.id.startsWith("past-") ? { text: `puts in the box: ${row.label}` }
           : row.id === "code-?" ? { text: "opens the help: every code with an example, and the keys" }
-          : { text: `${row.sub}${row.id === "code-v" ? "" : " (Enter puts it in the box)"}` },
+          : { text: `${row.sub} (Enter puts it in the box)` },
         enter: (row) => {
           if (!row) return { error: `No code named /${typed}.` };
-          if (row.id === "code-v") { ctx.switchView(); return {}; }
           return { fill: row.fill };
         },
       };
-    }
-
-    if (p.code === "v") {
-      const to = VIEW_LABEL[otherView(ctx.view)];
-      return { key: "v", rows: [{ id: "v", label: `Switch to ${to}` }], start: 0, pick: true, say: () => ({ text: `switches the view to ${to}` }), enter: () => { ctx.switchView(); return {}; } };
     }
 
     // "/u": the Claude plan limits as rows in the box (the owner's pick, 2026-12-21: "A. Rows in the box")
@@ -195,7 +186,7 @@ export const CodePane = forwardRef<CodeHandle, {
       const ordered = p.at === null ? [...folders].sort((a, b) => Number(b.path === lf) - Number(a.path === lf)) : folders;
       const named = byAt(ordered, p.at ?? "", (f) => [folderShort(f), lastPart(f.path)]);
       const rows: Row[] = named.map(({ row: f, hit }) => ({ id: `f-${f.path}`, label: folderShort(f), sub: f.path, dim: !hit, tag: f.path === lf ? "last used" : undefined, fill: `/${p.code} @${atKey(folderShort(f))} ${p.rest}` }));
-      const withRun = `${t.box} · ${shortModel(t.model)}${t.effort ? ` · ${t.effort}` : ""}${personal ? " · personal" : ""}`;
+      const withRun = `${t.box} · ${shortModel(t.model)}${t.effort ? ` · ${t.effort}` : ""}`;
       // /r #project: the projects the new free session asks (codes.ts hashPicks); /p keeps its # as prompt text
       const ask = plan || local ? { ids: [] as string[], unknown: [] as string[], rest: p.rest } : hashPicks(p.rest, projects ?? []);
       const askNames = ask.ids.map((id) => projects?.find((x) => x.id === id)?.name ?? id);
@@ -214,13 +205,13 @@ export const CodePane = forwardRef<CodeHandle, {
           if (ask.unknown.length) return { error: `No project named #${ask.unknown[0]}.` };
           if (!prompt) return { error: `Write the prompt after /${p.code}.` };
           if (local) {
-            await localRun(t.box, t.model, prompt, [], t.server, t.effort, personal);
+            await localRun(t.box, t.model, prompt, [], t.server, t.effort);
             save(`/${p.code} ${prompt}`, `local run on ${t.box}`);
             return { note: `Started a local run on ${t.box}`, open: ctx.openRuns };
           }
           if (!row) return { error: p.at ? `No work folder named @${p.at} on ${t.box}.` : `No work folder on ${t.box}.` };
           const path = row.id.slice(2);
-          await startRun(t.box, path, plan ? planPrompt(prompt) : prompt, { model: t.model, effort: t.effort }, true, personal,
+          await startRun(t.box, path, plan ? planPrompt(prompt) : prompt, { model: t.model, effort: t.effort }, true, false,
             plan && projects?.length ? { project: defaultOf(projectSettings, projects) } : ask.ids.length ? { askProjects: ask.ids } : undefined);
           keepFolder(path);
           save(`/${p.code} @${atKey(row.label)} ${ask.ids.map((id) => `#${id} `).join("")}${prompt}`, `${what} in ${row.label}`);

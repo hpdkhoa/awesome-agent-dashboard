@@ -9,7 +9,7 @@
 // search words of fzf in /h. These are the pure parts; CodePane.tsx draws and runs them.
 import { rank } from "./keyNav";
 
-export type CodeId = "r" | "p" | "a" | "s" | "o" | "h" | "v" | "u" | "rp" | "?";
+export type CodeId = "r" | "p" | "a" | "s" | "o" | "h" | "u" | "rp" | "?";
 export type CodeDef = { code: CodeId; use: string; does: string; args: boolean; eg: string };
 export const CODES: CodeDef[] = [
   { code: "r", use: "/r @folder #project <prompt>", does: "Start a session with this prompt", args: true, eg: "/r @dashboard fix the failing test" },
@@ -18,7 +18,6 @@ export const CODES: CodeDef[] = [
   { code: "s", use: "/s @session <message>", does: "Send a message to a session", args: true, eg: "/s go on with the next step" },
   { code: "o", use: "/o <name>", does: "Open a project, a plan or a session", args: true, eg: "/o payments" },
   { code: "h", use: "/h <words>", does: "Search the command history", args: true, eg: "/h ^/r 'test" },
-  { code: "v", use: "/v", does: "Switch Personal and Agent governor", args: false, eg: "/v" },
   { code: "u", use: "/u", does: "Check the Claude plan limits", args: false, eg: "/u" },
   { code: "rp", use: "/rp", does: "Report: runs, tokens, first reply and cost of today, 7 and 14 days", args: false, eg: "/rp" },
   { code: "?", use: "/?", does: "List every code", args: false, eg: "/?" },
