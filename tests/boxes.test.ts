@@ -130,10 +130,10 @@ describe("what may use Firestore in the page", () => {
     expect([...new Set(names("owner.ts"))]).toEqual(["meta"]);
     expect(names("ClaimChip.tsx").sort()).toEqual(["boxClaims", "claims"]); // boxClaims goes through fs.ts, to its box
   });
-  it("only Money, the bridge list and the sign-in in the avatar", () => {
+  it("only the bridge list and the sign-in in the avatar (the rate board moved to personal-tools)", () => {
     const src = readFileSync("avatar/fb/entry.js", "utf8");
     const names = new Set([...src.matchAll(/(?:collection|doc)\(db, "(\w+)"/g)].map((m) => m[1]));
-    expect([...names].sort()).toEqual(["bridges", "fxRates", "goldPrices"]);
-    expect([...src.matchAll(/(?:collection|doc)\(db, (\w+)\)/g)].map((m) => m[1])).toEqual(["col", "col"]); // RATES: fxRates, goldPrices
+    expect([...names].sort()).toEqual(["bridges"]);
+    expect([...src.matchAll(/(?:collection|doc)\(db, (\w+)\)/g)].map((m) => m[1])).toEqual([]);
   });
 });

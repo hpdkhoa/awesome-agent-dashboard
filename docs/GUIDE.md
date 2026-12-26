@@ -297,7 +297,7 @@ browser only. Default puts one row back, and Reset all to default puts every row
 
 ## hayaku, the desktop avatar
 
-hayaku (`avatar/`, Tauri) is a small always-on-top badge with a ring of buttons: status, rates, SEND, NEED,
+hayaku (`avatar/`, Tauri) is a small always-on-top badge with a ring of buttons: status, SEND, NEED,
 CONFIG and MENU. It reads the same data as the page.
 
 Install:

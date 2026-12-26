@@ -64,7 +64,7 @@ Every key and code: **[docs/GUIDE.md](docs/GUIDE.md#keyboard-and-the-ctrl--space
 
 <img align="right" src="docs/img/hayaku-menu.png" alt="hayaku: the ring of 7 buttons and the MENU box" width="360">
 
-An always-on-top badge with a ring: status, rates, SEND, NEED, CONFIG, ALARM and MENU.
+An always-on-top badge with a ring: status, SEND, NEED, CONFIG, ALARM and MENU.
 
 - Windows: `cd avatar && cargo build --release`, then `avatar\install-startup.ps1`.
 - WSL: `bash avatar/install-hayaku-wsl.sh` (also `check`, `start`, `update`).
