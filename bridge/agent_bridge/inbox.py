@@ -42,7 +42,7 @@ from datetime import datetime, timedelta, timezone
 
 from .aggregate import work_type_of
 from .boardrules import check_board
-from . import ledger, orders, pendingfiles, personal
+from . import ledger, orders, pendingfiles
 from .redact import mask, redact
 from .restate import clean_restate
 from .filelinks import refuse_dead_links
@@ -1565,8 +1565,6 @@ class Inbox:
             "status": "open",
             "createdAt": created,
             "answer": None,
-            # s5: an item of a personal session is personal (personal.py), so the Personal view counts it as needing you
-            **({"personal": True} if self.session_id and personal.is_on(self.store, self.session_id) else {}),
             **extra,
         }}
         if kind == "question":  # the field lead's level: this question is the owner's to decide; event sourced (orders.py)

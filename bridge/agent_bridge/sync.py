@@ -93,17 +93,6 @@ def documents(cfg: Config, sessions: dict[str, list[FileState]], days: float) ->
     return out, now
 
 
-def keep_personal(docs: dict[str, dict], store) -> None:
-    """A session marked personal (personal.py, plan 320158045dcd43998eaf s5) keeps personal: true when the sync writes
-    it again from the log; the mark is read from personal/<id>, one local query."""
-    from .personal import marked_sessions
-
-    for sid in marked_sessions(store):
-        d = docs.get(f"sessions/{sid}")
-        if d is not None:
-            d["personal"] = True
-
-
 def changed_only(state: State, docs: dict[str, dict], now: float | None = None) -> dict[str, dict]:
     now = time.time() if now is None else now
     out = {}
@@ -133,8 +122,6 @@ def run(cfg: Config, days: float, store=None, dry_run: bool = False, deleted=lam
     state = State(data_dir() / f"state-{cfg.project_id}.json")
     sessions = read_all(cfg, state, days)
     docs, now = documents(cfg, sessions, days)
-    if store is not None:
-        keep_personal(docs, store)
     todo = changed_only(state, docs)
     if todo and store is not None:
         gone = deleted_paths(store, deleted())

@@ -27,7 +27,6 @@ import sys
 import threading
 import time
 import uuid
-from . import personal
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -308,9 +307,6 @@ class Jobs:
                 log.append(f"job {row['id']} {row['state']}: {row['name'][:60]}")
             self.sent[d.name] = (("final:" if final else "") + key, now)
         if writes:
-            for row in writes.values():  # s5: a job a personal session started is personal (personal.py)
-                if row.get("sessionId") and personal.is_on(self.store, str(row["sessionId"])):
-                    row["personal"] = True
             self.store.put_many(writes)
         return log
 
