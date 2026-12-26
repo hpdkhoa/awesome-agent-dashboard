@@ -70,6 +70,7 @@ import { StorageSide, StorageView } from "./Storage";
 import { dt, nf, ago } from "./fmt";
 import { BackToTop } from "./BackToTop";
 import { CoordinatorList } from "./Coordinator";
+import { pinnedFirst, usePins } from "./pins";
 
 const ACTIVE_MS = 5 * 60 * 1000;
 
@@ -130,6 +131,19 @@ export function Dashboard() {
     setPicked(id);
     return true;
   };
+  // pinned sessions (pins.ts, this browser only): one older than the list is read by its id once and joins the list
+  const [pins, togglePin] = usePins();
+  const triedPins = useRef(new Set<string>());
+  useEffect(() => {
+    if (!liveSessions) return;
+    for (const id of pins) {
+      if (triedPins.current.has(id) || (sessions ?? []).some((s) => s.id === id)) continue;
+      triedPins.current.add(id);
+      void getDoc(doc(db, "sessions", id)).then((d) => {
+        if (d?.exists()) setReadSessions((r) => [...r.filter((x) => x.id !== id), d.data() as Session]);
+      }).catch(() => undefined);
+    }
+  }, [pins, liveSessions, sessions]);
   const source = useSource(); // which bridges answer now (fs.ts)
   const [startProject, setStartProject] = useState(""); // Start here on the Projects page: the project the form starts on
   const [startText, setStartText] = useState(""); // Check on an app row of the Projects page: the check written in the Start box
@@ -351,7 +365,8 @@ export function Dashboard() {
 
   // Plans, Sessions and Runs list all work; a row that started from Personal carries its green tag (views.ts)
   const shown = useMemo(() => (sessions ?? []).filter((s) => wt === "all" || s.workType === wt), [sessions, wt]);
-  const current = shown.find((s) => s.id === picked) ?? shown[0];
+  const pinGroups = pinnedFirst(shown, pins);
+  const current = shown.find((s) => s.id === picked) ?? pinGroups.pinned[0] ?? shown[0];
   const items = (inbox ?? []).filter((i) => wt === "all" || i.workType === wt);
   const cancelled = new Set((inbox ?? []).filter(cancelPending).map((i) => i.id)); // their questions close with them
   const waits = (i: InboxItem) => isWaiting(i) && !cancelled.has(i.reviewId ?? "");
@@ -583,8 +598,11 @@ export function Dashboard() {
         </div>
         {sessionMover.error && <p className="bad small pad" role="alert">{sessionMover.error}</p>}
         <ul className="list">
-          {shown.map((s) => (
-            <li key={s.id} className={s.id === current?.id ? "row on" : "row"} onClick={() => setPicked(s.id)}>
+          {pinGroups.pinned.length > 0 && <li className="muted small pin-head" data-pins={pinGroups.pinned.length}>Pinned ({pinGroups.pinned.length})</li>}
+          {[...pinGroups.pinned, ...pinGroups.rest].map((s, i) => (
+            <Fragment key={s.id}>
+            {i === pinGroups.pinned.length && pinGroups.pinned.length > 0 && <li className="muted small pin-head">Sessions</li>}
+            <li className={(s.id === current?.id ? "row on" : "row") + (pins.includes(s.id) ? " pinned" : "")} onClick={() => setPicked(s.id)}>
               <span className={isActive(s) ? "dot live" : "dot"} />
               <div className="grow">
                 <div className="title"><PersonalTag x={s} /><SessionChip stats={projectStats} projects={sessionProjects} sessionId={s.id} title={s.title} moved={sessionMover.moved} onMove={sessionMover.move}
@@ -593,8 +611,10 @@ export function Dashboard() {
                   {s.workType} · {ago(s.lastAt)} · {num(s.tokens.total)} tok · {usd(s.tokens.costUsd)}
                 </div>
               </div>
+              <PinButton on={pins.includes(s.id)} onToggle={() => togglePin(s.id)} />
               <MoreMenu path={`sessions/${s.id}`} />
             </li>
+            </Fragment>
           ))}
           {shown.length === 0 && <li className="muted">No sessions in the last {RECENT_DAYS} day.</li>}
           <MoreRow pager={moreSessions} what="sessions" />
@@ -678,7 +698,7 @@ export function Dashboard() {
             {/* step i6: the daily digest sits above the session, where it has the room (on a phone the list panel is
                 half the screen) */}
             <DigestView />
-            {current ? <SessionView s={current} runs={runs ?? []} /> : <p className="muted">Pick a session.</p>}
+            {current ? <SessionView s={current} runs={runs ?? []} pinned={pins.includes(current.id)} onPin={() => togglePin(current.id)} /> : <p className="muted">Pick a session.</p>}
           </>
         )}
       </main>
@@ -741,10 +761,19 @@ function TokenTable({ t }: { t: Tokens }) {
   );
 }
 
-function SessionView({ s, runs }: { s: Session; runs: Run[] }) {
+// the pin of a session (pins.ts): on its list row and beside the session's title; a real button, by keys too
+function PinButton({ on, onToggle, big }: { on: boolean; onToggle: () => void; big?: boolean }) {
+  return (
+    <button type="button" className={(big ? "pin-btn big" : "pin-btn") + (on ? " on" : "")} aria-pressed={on}
+      title={on ? "Unpin: this session leaves the top of the list" : "Pin: keep this session at the top of the list (this browser)"}
+      onClick={(e) => { e.stopPropagation(); onToggle(); }}>{on ? "Unpin" : "Pin"}</button>
+  );
+}
+
+function SessionView({ s, runs, pinned, onPin }: { s: Session; runs: Run[]; pinned: boolean; onPin: () => void }) {
   return (
     <article data-quote-session={s.id}>
-      <h1>{s.title}</h1>
+      <h1 className="session-head"><span className="grow">{s.title}</span><PinButton on={pinned} onToggle={onPin} big /></h1>
       <p className="meta">
         {s.workType} · <BoxTag name={s.machine} /> · {s.cwd}
         <br />
