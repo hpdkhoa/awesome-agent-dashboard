@@ -1,6 +1,7 @@
 // The Settings tab (the owner's picks, 2026-11-14: "use rem. open own settings tab."). Everything here is saved in this
 // browser only (prefs.ts); another browser or the phone keeps its own. A change repaints the page once and reads no
-// data. Shared settings (approvals, model, push, boxes) stay where they are, because the bridge reads them.
+// data. The owner (2026-12-26): "the run setting need to move to setting page": the settings of a run (approvals, auto
+// delete, fresh over, stuck call, each bridge's picks) are the group "Runs" here; they stay saved where the bridge reads them.
 import { Section } from "./Section";
 import { useRef, useState, type ReactNode } from "react";
 import { AvatarPacks } from "./AvatarPacks";
@@ -9,13 +10,14 @@ import { SHORTCUT_COUNT, ShortcutTable } from "./ShortcutMap";
 import { dt, nf } from "./fmt";
 import { DEFAULTS, HIDEABLE, LIMITS, diff, normalize, useSettings, type Settings, type TabId } from "./prefs";
 import { ProjectsAndJobs } from "./ProjectSettings";
+import { ModeSwitch } from "./RunSettings";
 
 // Q12 (the owner, 2026-12-15, "Let Settings make Home the start tab?": "yes"): Home is a start tab; it opens Personal
 export const TAB_NAME: Record<TabId, string> = {
   home: "Home (Personal)", inbox: "Inbox", plans: "Plans", sessions: "Sessions", runs: "Runs", report: "Report", projects: "Projects", records: "Records", office: "Office", storage: "Storage", settings: "Settings",
 };
 const GROUPS = [
-  ["set-text", "Text"], ["set-theme", "Theme"], ["set-layout", "Layout"], ["set-projects", "Projects and jobs"], ["set-time", "Time and numbers"],
+  ["set-text", "Text"], ["set-theme", "Theme"], ["set-layout", "Layout"], ["set-projects", "Projects and jobs"], ["set-runs", "Runs"], ["set-time", "Time and numbers"],
   ["set-phone", "Phone"], ["set-speed", "Speed"], ["set-keys", "Shortcuts"], ["set-reset", "Reset and files"], ["set-avatar", "hayaku avatar"], ["set-ux", "UX check"],
 ] as const;
 
@@ -55,7 +57,7 @@ function Slide({ k, s, set, step, unit }: { k: keyof typeof LIMITS; s: Settings;
 export function SettingsSide({ onResetLayout }: { onResetLayout: () => void }) {
   return (
     <div className="pad">
-      <p className="small muted">Saved in this browser only. Nothing goes to Firestore or the bridge (except Projects and jobs: on the bridge, the same for every browser; and hayaku avatar packs: on the bridge PC).</p>
+      <p className="small muted">Saved in this browser only. Nothing goes to Firestore or the bridge (except Projects and jobs and Runs: shared, the same for every browser; and hayaku avatar packs: on the bridge PC).</p>
       <ul className="list">
         {GROUPS.map(([id, name]) => (
           <li key={id} className="row" onClick={() => document.getElementById(id)?.scrollIntoView({ block: "start" })}>{name}</li>
@@ -170,6 +172,11 @@ export function SettingsView({ onResetLayout }: { onResetLayout: () => void }) {
       {/* plan 54825b10 s4 (the owner, 2026-12-16: "make 5$ as first cost cap, also show me where to config this setting") */}
       <div className="set-group" id="set-projects"><Section id="settings.projects" title="Projects and jobs" extra="2 settings, saved on the bridge">
         <ProjectsAndJobs />
+      </Section></div>
+
+      {/* the owner (2026-12-26): "the run setting need to move to setting page" (it was under the lists of the Runs tab) */}
+      <div className="set-group" id="set-runs"><Section id="settings.runs" title="Runs" extra="for every run the dashboard sends, shared by every browser">
+        <ModeSwitch />
       </Section></div>
 
       <div className="set-group" id="set-time"><Section id="settings.time" title="Time and numbers">

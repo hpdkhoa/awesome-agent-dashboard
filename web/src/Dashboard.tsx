@@ -14,7 +14,7 @@ import { auth, db } from "./firebase";
 import { isLocal, localSignOut } from "./local";
 import { RECENT_DAYS, isRead, newestFirst, useInbox, useJobs, useLeft, useMachines, usePager, usePlanInbox, usePlan, usePlanRuns, usePlans, planToShow, useProjects, useRuns, useSessions, useUsage, useWorkTypes, type InboxItem, type Pager, type Plan, type Run, type Session, type Tokens } from "./data";
 import { PlaySessions } from "./PlaySessions";
-import { BoxChips, JobList, MessageBox, ModeSwitch, PlanFromSession, RunList, SearchBox } from "./Runs";
+import { BoxChips, JobList, MessageBox, PlanFromSession, RunList, SearchBox } from "./Runs";
 import { StartDialog, type StartKind } from "./StartDialog";
 import { HomeNeeds, HomeSide, PersonalHome } from "./PersonalHome";
 import { countTab, startCounting } from "./uses";
@@ -670,7 +670,8 @@ export function Dashboard() {
           <RecordsView rows={records} picked={pickedRecord} onPick={setPickedRecord} />
         ) : tab === "runs" ? (
           <>
-            {/* what runs comes first; the web search and the settings of a run are under the lists */}
+            {/* what runs comes first; the web search is under the lists. The owner (2026-12-26): "the run setting need to move
+                to setting page": the settings of a run are in the Settings tab, group "Runs" */}
             <BoxChips boxes={[...(bridges.list ?? []).map((b) => b.name), ...(machines ?? []).map((m) => m.name)]}
               runs={dedupeRuns([...(liveRuns ?? []), ...moreRuns.rows])} jobs={jobs ?? []} picked={runBox} onPick={setRunBox} />
             <RunList runs={inView(view, liveRuns ?? []).filter(onBox)} title={runBox ? `Runs going now on ${runBox}` : "Runs going now"} />
@@ -679,7 +680,6 @@ export function Dashboard() {
             {moreRuns.rows.length > 0 && <RunList runs={inView(view, moreRuns.rows).filter((r) => onBox(r) && !(liveRuns ?? []).some((x) => x.id === r.id))} title={runBox ? `Older runs on ${runBox}` : "Older runs"} />}
             <ul className="list"><MoreRow pager={moreRuns} what="runs" auto={false} /></ul>
             <SearchBox machines={machines ?? []} runs={runs ?? []} />
-            <ModeSwitch />
             <PlaySessions />
           </>
         ) : tab === "office" ? (
