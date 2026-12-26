@@ -511,7 +511,9 @@ export function PlanFromSession({ s, runs }: { s: Session; runs: Run[] }) {
 const KIND_NAME = Object.fromEntries(PLAN_KINDS) as Record<string, string>;
 
 // Continue on a paused run, or a failed plan from a session (bridge runs.py continue_run): the leftover work only. The
-// run that paused last continues by itself at the reset; any other paused run does when the owner turns Auto on.
+// Every paused run continues by itself at the reset unless the owner turns its Auto off, and a continued run ends as
+// stopped by itself (the owner, 2026-12-26: "every message will set default to on restart, then when it is continued the
+// old session need to be stop instead of now I need to manually stop them").
 function ContinueBar({ r }: { r: Run }) {
   const [sent, setSent] = useState<"" | "continue" | "auto">("");
   const [error, setError] = useState("");
@@ -525,7 +527,7 @@ function ContinueBar({ r }: { r: Run }) {
       {paused && (
         <p className="small">
           {!at ? "Reset time unknown: press Continue after the limit lifts."
-            : r.autoContinue ? `Continues by itself at ${at}${r.autoBy === "owner" ? " (your pick)" : " (the last paused run)"}.`
+            : r.autoContinue ? `Continues by itself at ${at}${r.autoBy === "owner" ? " (your pick)" : ""}.`
             : `Waits for Continue (the limit resets ${at}).`}
         </p>
       )}

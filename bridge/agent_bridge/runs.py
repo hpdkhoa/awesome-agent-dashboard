@@ -46,8 +46,11 @@ A run cut by the usage limit is "paused", not failed (the owner's words, 2026-11
 run tab and session tab to do the leftover work manually"; choice "Continue + auto at reset", note "auto only the last
 or the message I choose to auto restart when limit lifted"). "continue" (target) makes the leftover run: a plan from a
 session again (its finished pages are kept, _earlier_notes), or a message to the run's session that goes on from where
-it stopped. At the reset time the bridge continues by itself only the run that paused last, plus every paused run the
-owner marked with "auto_continue" (target, on).
+it stopped. At the reset time the bridge continues by itself every paused run whose reset time it read (the owner's
+words, 2026-12-26: "I want the auto continue feature is not a queue, every message will set default to on restart, then
+when it is continued the old session need to be stop instead of now I need to manually stop them"; before that day only
+the run that paused last did). The owner turns one off or on again with "auto_continue" (target, on). A paused run that
+is continued, by the button or by itself, ends as stopped (stoppedBy "continue"): its leftover run carries the work.
 """
 
 from __future__ import annotations
@@ -928,29 +931,26 @@ class Runs:
                     if c.get("machine") == self.machine and c.get("autoContinue") and at and not c.get("continuedBy"):
                         try:
                             self.auto[c["id"]] = {"due": datetime.fromisoformat(at).timestamp() + LIMIT_MARGIN,
-                                                  "by": c.get("autoBy") or "last"}
+                                                  "by": c.get("autoBy") or "default"}
                         except ValueError:
                             pass
             return self.auto
 
     def _pause(self, cid: str, res: dict, stage: str | None = None, at: datetime | None = None) -> None:
-        """A run cut by the usage limit: paused, with the reset time. It becomes the one "last" auto continue; an
-        earlier "last" one stops being auto, the owner's own picks stay (the owner's note, 2026-11-09: "auto only the
-        last or the message I choose to auto restart when limit lifted")."""
+        """A run cut by the usage limit: paused, with the reset time. Every such run continues by itself at the reset,
+        with no pick among them (the owner's words, 2026-12-26: "I want the auto continue feature is not a queue, every
+        message will set default to on restart"); the owner can turn one off (_auto_continue)."""
         text = str(res.get("result") or "")
         at = at or reset_time(text, datetime.now(timezone.utc))
         auto = self._auto_runs()
         sets = {}  # event sourced (orders.py, the owner 2026-12-09: "Event sourced"): the pause is the order's change
         with self.auto_lock:
-            for k in [k for k, a in auto.items() if a["by"] == "last"]:
-                del auto[k]
-                sets[f"commands/{k}"] = {"autoContinue": False, "autoBy": None}
             if at is not None:
-                auto[cid] = {"due": at.timestamp() + LIMIT_MARGIN, "by": "last"}
+                auto[cid] = {"due": at.timestamp() + LIMIT_MARGIN, "by": "default"}
         fields = {"status": "paused", "endedAt": now_iso(), "error": redact(text, 300),
                   "pausedUntil": text.partition("resets ")[2].strip() or (at.astimezone().strftime("%H:%M") if at else "the usage limit resets"),
                   "pausedUntilAt": at.isoformat() if at else None,
-                  "autoContinue": at is not None, "autoBy": "last" if at else None}
+                  "autoContinue": at is not None, "autoBy": "default" if at else None}
         if stage:
             fields["stage"] = stage
         sets[f"commands/{cid}"] = fields
@@ -1000,7 +1000,11 @@ class Runs:
                                                      if old.get(k)}} if lost_server else {})}})
         with self.auto_lock:
             (self.auto or {}).pop(target, None)
-        self.store.update(f"commands/{target}", {"continuedBy": nid, "autoContinue": False, "autoBy": None})
+        # a paused run that went on ends as stopped by itself (the owner's words, 2026-12-26: "when it is continued the
+        # old session need to be stop instead of now I need to manually stop them"). Its step is not sent back to
+        # next and its end time stays the pause: the leftover run carries the step. A failed run keeps its status.
+        self.store.update(f"commands/{target}", {"continuedBy": nid, "autoContinue": False, "autoBy": None,
+                                                  **({"status": "stopped", "stoppedBy": "continue"} if status == "paused" else {})})
         # the answers this run carried now ride on the leftover run: _answer_back only writes an item whose commandId
         # is the ending run, so items left on the paused run stayed "delivering" forever (s14, 2026-11-22)
         for i in new.get("inboxIds") or ([new["inboxId"]] if new.get("inboxId") else []):

@@ -340,7 +340,7 @@ export type Run = {
   engine?: string; firstTokenMs?: number | null; totalMs?: number | null; sources?: { title: string; url: string }[];
   pausedUntilAt?: string | null; // a run paused by the usage limit: the reset time the bridge read from claude's message
   autoContinue?: boolean; // continues by itself at the reset (bridge runs.py _pause, _auto_continue)
-  autoBy?: "last" | "owner" | null; // the run that paused last, or the owner's pick
+  autoBy?: "default" | "last" | "owner" | null; // every paused run by default ("last": a run paused before 2026-12-26), or the owner's pick
   continuedBy?: string; // the run that does this one's leftover work
   continueOf?: string; // the paused run this one continues
   moved?: { from: string; to: string }[]; // approve_generated: the approved files, where they went

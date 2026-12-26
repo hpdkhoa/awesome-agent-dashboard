@@ -1,7 +1,8 @@
 """A run cut by the usage limit pauses; Continue and the auto continue at the reset do the leftover work (the owner's
 words, 2026-11-09: "I need the continue button inside run tab and session tab to do the leftover work manually";
-choice "Continue + auto at reset", note "auto only the last or the message I choose to auto restart when limit
-lifted")."""
+choice "Continue + auto at reset"). Every paused run continues by itself, and a continued run ends as stopped (the
+owner's words, 2026-12-26: "I want the auto continue feature is not a queue, every message will set default to on
+restart, then when it is continued the old session need to be stop instead of now I need to manually stop them")."""
 from datetime import datetime
 
 from agent_bridge.runs import CONTINUE_NOTE, Runs, reset_time
@@ -22,22 +23,22 @@ def test_reset_time_is_the_next_such_local_time():
     assert reset_time("You've hit your limit", local(2026, 11, 9, 10)) is None
 
 
-def test_a_limited_run_pauses_and_only_the_last_one_is_auto(tmp_path, monkeypatch):
+def test_every_limited_run_pauses_and_is_auto_by_default(tmp_path, monkeypatch):
     store, runs, work = setup(tmp_path, monkeypatch)
     cmd(store, "c1", action="start", folder=str(work), prompt="limit", createdAt="1")
     c = wait_done(runs, "c1", store)
     assert c["status"] == "paused" and c["pausedUntil"] == "5:30pm (Asia/Ho_Chi_Minh)" and c["pausedUntilAt"]
-    assert c["autoContinue"] is True and c["autoBy"] == "last" and set(runs.auto) == {"c1"}
+    assert c["autoContinue"] is True and c["autoBy"] == "default" and set(runs.auto) == {"c1"}
     cmd(store, "m1", action="message", sessionId="s9", cwd=str(work), prompt="do the limit", createdAt="2")
     c = wait_done(runs, "m1", store)
-    assert c["status"] == "paused" and c["autoBy"] == "last"
-    assert store.get("commands/c1")["autoContinue"] is False and set(runs.auto) == {"m1"}  # only the last one
-    cmd(store, "a1", action="auto_continue", target="c1", on=True, createdAt="3")  # the owner's pick
+    assert c["status"] == "paused" and c["autoBy"] == "default"
+    assert store.get("commands/c1")["autoContinue"] is True and set(runs.auto) == {"c1", "m1"}  # every one, no pick
+    cmd(store, "a1", action="auto_continue", target="m1", on=False, createdAt="3")  # the owner turns one off
     runs.step()
-    assert store.get("commands/a1")["status"] == "done" and store.get("commands/c1")["autoBy"] == "owner"
+    assert store.get("commands/a1")["status"] == "done" and store.get("commands/m1")["autoContinue"] is False
     cmd(store, "m2", action="message", sessionId="s8", cwd=str(work), prompt="limit again", createdAt="4")
     wait_done(runs, "m2", store)
-    assert set(runs.auto) == {"c1", "m2"}  # m1 (the earlier last) drops, the owner's pick stays
+    assert set(runs.auto) == {"c1", "m2"}  # m1 stays off, the others stay on
     assert Runs(store, "PC", runs.roots, "claude", tmp_path / "out2", logs=runs.logs)._auto_runs().keys() == {"c1", "m2"}
 
     for a in runs.auto.values():  # the reset time has come
@@ -51,6 +52,10 @@ def test_a_limited_run_pauses_and_only_the_last_one_is_auto(tmp_path, monkeypatc
     assert new["m2"]["action"] == "message" and new["m2"]["sessionId"] == "s8"
     assert new["m2"]["prompt"] == CONTINUE_NOTE + "limit again"
     assert store.get("commands/c1")["continuedBy"] == new["c1"]["id"] and store.get("commands/m1").get("continuedBy") is None
+    for k in ("c1", "m2"):  # a continued run ends as stopped by itself, its end time stays the pause
+        old = store.get(f"commands/{k}")
+        assert old["status"] == "stopped" and old["stoppedBy"] == "continue" and old["autoContinue"] is False
+    assert store.get("commands/m1")["status"] == "paused"  # turned off: it waits for Continue
 
 
 def test_continue_button_and_its_refusals(tmp_path, monkeypatch):
@@ -65,6 +70,7 @@ def test_continue_button_and_its_refusals(tmp_path, monkeypatch):
     assert k["status"] == "done" and n["continueOf"] == "m1" and n["kind"] == "goal" and n["inboxId"] == "i1"
     assert n["prompt"] == CONTINUE_NOTE + "limit" and n["sessionId"] == "s9"
     assert store.get("commands/m1")["autoContinue"] is False and runs.auto == {}
+    assert store.get("commands/m1")["status"] == "stopped" and store.get("commands/m1")["stoppedBy"] == "continue"
     cmd(store, "k2", action="continue", target="m1", createdAt="3")  # twice
     cmd(store, "d1", action="start", folder=str(work), prompt="hello", createdAt="4")
     wait_done(runs, "d1", store)
@@ -74,7 +80,7 @@ def test_continue_button_and_its_refusals(tmp_path, monkeypatch):
     assert "Already continued" in store.get("commands/k2")["error"]
     assert "Only a paused run" in store.get("commands/k3")["error"]
     assert store.get("commands/a1")["status"] == "failed"
-    wait_done(runs, n["id"], store)  # the continued message hits the limit again: paused again, the new last one
+    wait_done(runs, n["id"], store)  # the continued message hits the limit again: paused again, auto again
     assert store.get(f"commands/{n['id']}")["status"] == "paused" and set(runs.auto) == {n["id"]}
     cmd(store, "k4", action="continue", target=n["id"], createdAt="7")
     runs.step()
