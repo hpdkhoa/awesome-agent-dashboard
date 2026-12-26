@@ -1,7 +1,7 @@
 import { keyName } from "./keyMap";
 import { SHORTCUTS_EVENT, ShortcutPopup } from "./ShortcutMap";
 import { BoxTag } from "./boxLook";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useEndLoad } from "./endLoad";
 import { SelectAsk } from "./SelectAsk";
 import { QUOTE_EVENT, type QuoteAsk } from "./quote";
@@ -33,7 +33,8 @@ import type { CodeCtx } from "./CodePane";
 import { ItemFind } from "./ItemFind";
 import { closeOnLeave, cursorKey, focusBehind, isItemKey, isViewKey, loneAlt, moveCursor, otherPopupOpen, pageKey, pageTop, screenBox } from "./keyNav";
 import { firstTab as viewFirstTab, inView, isPersonal, loadView, otherView, rowsFor, saveView, viewOf, type View } from "./views";
-import { PersonalTag, ViewSwitch } from "./ViewSwitch";
+import { PersonalTag } from "./ViewSwitch";
+import { useOneRow } from "./topFit";
 import type { Row as MenuRow } from "./TabMenu";
 import { TabHold } from "./TabHold";
 import { STACK_AT } from "./layout";
@@ -456,8 +457,35 @@ export function Dashboard() {
     if (t === "runs" || t === "report" || t === "home") closeItems(); else setItemsOpen(true);
   };
 
+  // the bar keeps one row: when its items do not fit, the middle moves into the ⋯ menu (topFit.ts)
+  const [topRef, topTight] = useOneRow<HTMLElement>([topFolded, keyNav, personal, source.source, source.boxes.filter((b) => !b.up).length, source.stuck.length, bridges.list?.length ?? -1].join("|"));
+
   if (!sessions || !usage || !workTypes || !inbox) return <main className="card">Loading</main>;
   const health = summary(bridges.list ?? [], bridges.states); // which bridges are down or run old code
+  // the middle of the top bar: drawn on the bar when it fits, in the ⋯ menu when it does not
+  const openWaiting = () => { if (personal) return setTab("home"); if (tab === "office" && !phone) split.setMode("split"); setTab("inbox"); };
+  const waitCount = personal ? needsYou : waiting;
+  const waitLabel = personal ? `${needsYou} need you` : `${waiting} waiting for you`;
+  const startLabel = personal ? "+ New task" : "+ Start";
+  const openStart = () => setStarting(!personal && tab === "plans" ? "plan" : "session");
+  const boxStats = [
+    source.source === "none" && <span className="stat wait-fg" data-boxes="none">{noDataText(bridges.list)}</span>,
+    source.source === "off" && (
+      <span className="stat wait-fg" data-boxes="off" title="No bridge answers: the page shows no data. It tries again by itself.">
+        every bridge is off ({source.boxes.map((b) => b.name || "the bridge").join(", ")}) · no data
+      </span>
+    ),
+    source.source === "on" && source.boxes.some((b) => !b.up) && (
+      <span className="stat wait-fg" data-boxes="some" title="This box's bridge does not answer: none of its records are shown until it is back. The page tries again by itself.">
+        off: {source.boxes.filter((b) => !b.up).map((b) => b.name || "the bridge").join(", ")}
+      </span>
+    ),
+    source.source === "on" && source.stuck.length > 0 && (
+      <span className="stat wait-fg" data-boxes="stuck" title="This box is on but has not answered a read: it is asked again every 5 s; the last data read from it stays.">
+        not answering a read: {source.stuck.join(", ")}
+      </span>
+    ),
+  ].filter(Boolean) as JSX.Element[];
   const inboxCard = (i: InboxItem) => (
     <InboxView key={i.id} item={i} session={sessions.find((s) => s.id === i.sessionId)}
       plan={(plans ?? []).find((p) => p.id === i.planId)} onOpenPlan={(id) => (setPickedPlan(id), setTab("plans"))}
@@ -467,48 +495,28 @@ export function Dashboard() {
   return (
     <div className={(phone && tab === "inbox" ? (phoneOpen && item ? "app phone-item" : "app phone-list") : "app") + splitClass(split.mode)}
       style={{ gridTemplateColumns: gridColumns(shownPanes) }}>
-      <header className={topFolded ? "top folded" : "top"}>
-        {/* the slim bar: where you are, what waits, what is wrong, Start. The rest is in the ⋯ menu (TopMenu.tsx) */}
+      <header ref={topRef} className={"top" + (topFolded ? " folded" : "") + (topTight ? " tight" : "")}>
+        {/* the slim bar: where you are, what waits, what is wrong, Start. The rest is in the ⋯ menu (TopMenu.tsx).
+            The Personal | Agent governor switch left the bar (the owner, 2026-12-26: "no need of personal/Agent
+            governor toggle anymore"). A bar too narrow for its items keeps the menu button, ⋯ and the right panel
+            button; the middle goes into the ⋯ menu (topFit.ts) */}
         {topFolded && <button className="chip fold-top" aria-expanded={false} title="Show the top bar" aria-label="Show the top bar" onClick={() => setTopFolded(false)}>▾</button>}
         {keyNav && (
           <button className="chip menu-btn" aria-haspopup="dialog" title={`Every tab and action (${keyName("search")})`} onClick={() => window.dispatchEvent(new Event(MENU_EVENT))}>
             <span aria-hidden="true">☰</span> <b>{menuTabs.find((t) => t.id === tab)?.label ?? "Menu"}</b> <kbd>{keyName("search")}</kbd>
           </button>
         )}
-        {/* s3 (dec:732): the view switch takes the title's place; it stays on the folded top (dec:741) */}
-        <ViewSwitch view={view} onView={(v) => v !== view && switchView(v)} />
-        {personal ? (
-          <button className={needsYou ? "pill wait" : "pill"} onClick={() => setTab("home")}>{needsYou} need you</button>
-        ) : (
-          <button className={waiting ? "pill wait" : "pill"} onClick={() => { if (tab === "office" && !phone) split.setMode("split"); setTab("inbox"); }}>
-            {waiting} waiting for you
-          </button>
-        )}
-        {!topFolded && <>
-        {source.source === "none" && <span className="stat wait-fg" data-boxes="none">{noDataText(bridges.list)}</span>}
-        {source.source === "off" && (
-          <span className="stat wait-fg" data-boxes="off" title="No bridge answers: the page shows no data. It tries again by itself.">
-            every bridge is off ({source.boxes.map((b) => b.name || "the bridge").join(", ")}) · no data
-          </span>
-        )}
-        {source.source === "on" && source.boxes.some((b) => !b.up) && (
-          <span className="stat wait-fg" data-boxes="some" title="This box's bridge does not answer: none of its records are shown until it is back. The page tries again by itself.">
-            off: {source.boxes.filter((b) => !b.up).map((b) => b.name || "the bridge").join(", ")}
-          </span>
-        )}
-        {source.source === "on" && source.stuck.length > 0 && (
-          <span className="stat wait-fg" data-boxes="stuck" title="This box is on but has not answered a read: it is asked again every 5 s; the last data read from it stays.">
-            not answering a read: {source.stuck.join(", ")}
-          </span>
-        )}
+        {!topTight && <button className={waitCount ? "pill wait" : "pill"} onClick={openWaiting}>{waitLabel}</button>}
+        {!topFolded && !topTight && <>
+        {boxStats.map((x, i) => <Fragment key={i}>{x}</Fragment>)}
         {!personal && health.down.length > 0 && <HealthPill b={bridges} />}
         <button className="pill start-btn" title={personal ? `Start a personal task (also ${keyName("search")}, then type new)` : `Start a session or a plan (also ${keyName("search")}, then type start)`} aria-haspopup="dialog"
-          onClick={() => setStarting(!personal && tab === "plans" ? "plan" : "session")}>
-          {personal ? "+ New task" : "+ Start"}
+          onClick={openStart}>
+          {startLabel}
         </button>
         </>}
-        <TopMenu alert={!personal && (health.newCode.length > 0 || push === "off")}
-          lines={personal ? [
+        <TopMenu alert={(!personal && (health.newCode.length > 0 || push === "off")) || (topTight && (waitCount > 0 || boxStats.length > 0))}
+          lines={[...(topTight ? boxStats : []), ...(personal ? [
             <span className="stat">{myRunning} running</span>,
             <span className="stat muted">{lastSync ? "synced " + ago(lastSync) : "no sync yet"}</span>,
           ] : [
@@ -520,8 +528,11 @@ export function Dashboard() {
             ...(spendDays !== 1 ? [<span className="stat">{usage.length} days {num(month.tokens)} tok · {usd(month.cost)} est.</span>] : []),
             <span className="stat muted">{lastSync ? "synced " + ago(lastSync) : "no sync yet"}</span>,
             <HealthPill b={bridges} />,
-          ]}
+          ])]}
           items={[
+            // the bar's middle, when the bar is too narrow to hold it
+            ...(topTight ? [{ id: "waiting", label: waitLabel, run: openWaiting }] : []),
+            ...(topTight && !topFolded ? [{ id: "start", label: startLabel, run: openStart }] : []),
             { id: "split", label: split.mode === "off" ? "Split: Office + work" : "Back to one screen", run: () => split.setMode(toggleSplit(split.mode)) },
             { id: "fullscreen", label: "Office fullscreen", title: "Escape leaves", run: () => split.toggleFull() },
             ...(push && !personal ? [{ id: "push", label: PUSH_LABEL[push], disabled: push !== "off", title: "A push when a run needs your approval and when a run ends", run: turnOnPush }] : []),
