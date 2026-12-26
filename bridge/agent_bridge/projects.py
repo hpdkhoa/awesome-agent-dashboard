@@ -618,3 +618,93 @@ def reader_for(store, project: str, command: dict | None, session_id: str):
     if not get(store, project):
         return ("" if project == "?" else f"No project {project!r}.\n") + project_map(store)
     return Records(store, by=session_id, project=project)
+
+
+# -- A reporter inside one project, sent by a free session (the Report leader) ------------------------------------------
+# The owner (2026-12-24, review 3564e871, on the leader's ask): "User can ask the leader to ask for latest work report of
+# each project via spawn 1 sub-agent inside the specific project. Only 1 sub-agent spawn at one time"; 2026-12-25:
+# "Create the new bridge tool now". The inbox tool project_report (inbox.py) writes one start command inside the asked
+# project: a fresh session of that project (it gets the project's own records first, as every run of it does), told to
+# read and report only, started with no edit tools (readOnly, runs.py _start). Its last message is the report: the tool
+# reads it from the run's output file on this box, where every run's text stays (the owner, 2026-11-08: "the dashboard
+# only load the file stored on the PC"), so the reporter runs on the asker's box. One reporter at a time over the whole dashboard: a second ask is refused while one is going.
+
+REPORT_LIVE = ("new", "waiting", "running", "paused", "stopping")
+REPORT_Q = "What is the latest work of this project, and what is open?"
+REPORT_ONLY_FREE = ("Refused: only a free session (no plan, no project) sends a reporter into a project. This session "
+                    "works for a plan or a project, and real work on a project stays inside that project.")
+
+
+def report_prompt(name: str, question: str) -> str:
+    return (f"You are a reporter inside the project \"{name}\". The Report leader of this dashboard sent you, for the owner.\n\n"
+            "Rules of this run:\n"
+            "- Read-only. Change no file, start no build, no job and no other agent, write no record, post no card "
+            "(no inbox_result, inbox_ask, inbox_suggest, record_add, plan_start).\n"
+            "- Read this project's knowledge base with record_query(about=...), its plans with plan_get, and, when this "
+            "folder is a git checkout, its newest commits with a read-only git log.\n"
+            "- Report only what you read. Where nothing is recorded, write \"no record\". Never guess.\n"
+            "- Your last message is the report itself and nothing else: bullet points, one line each: the latest work "
+            "with its date, the open plans and their phase, what waits for the owner; the record id (dec:12) or the "
+            "commit id after each line it comes from. At most 30 lines. Then end the run.\n\n"
+            f"The question:\n{question.strip() or REPORT_Q}")
+
+
+def reports_going(store) -> list[dict]:
+    """The reporters not ended yet, over the whole dashboard (\"Only 1 sub-agent spawn at one time\")."""
+    return [c for st in REPORT_LIVE for c in store.where("commands", "status", st) if c.get("reportBy")]
+
+
+def report_folder(store, pid: str, fallback: str) -> str:
+    """Where the reporter runs: the folder of the project's newest plan that has one, else the asking session's."""
+    own = sorted((p for p in plans_of(store, pid) if p.get("cwd")), key=lambda p: str(p.get("updatedAt") or p.get("createdAt") or ""), reverse=True)
+    return str(own[0]["cwd"]) if own else fallback
+
+
+def start_report(store, session_id: str, command: dict | None, machine: str, cwd: str, project: str, question: str) -> str:
+    """Writes the reporter's start command and returns its id. ValueError with the reason when it is refused: the
+    asker is not free, the project is unknown (the reason carries the project map), or a reporter is going."""
+    import uuid
+
+    if not is_free(store, command, session_id):
+        raise ValueError(REPORT_ONLY_FREE)
+    p = get(store, project)
+    if not p:
+        raise ValueError(("" if project in ("", "?") else f"No project {project!r}.\n") + project_map(store))
+    going = reports_going(store)
+    if going:
+        g = going[0]
+        raise ValueError(f"Refused: one reporter at a time. Reporter {g['id']} is {g.get('status')} in project "
+                         f"{g.get('project')}; wait for it with project_report(id=\"{g['id']}\").")
+    c = command or {}
+    cid = uuid.uuid4().hex[:20]
+    q = " ".join(str(question or "").split())[:2000]
+    store.put_many({f"commands/{cid}": {
+        "id": cid, "action": "start", "machine": machine, "folder": report_folder(store, project, cwd),
+        "prompt": report_prompt(str(p.get("name") or project), q), "project": project, "readOnly": True,
+        "reportBy": session_id, "reportFor": str(c.get("id") or ""), "ownerText": f"Report: {q or REPORT_Q}"[:300],
+        **({"mode": c["permissionMode"]} if c.get("permissionMode") in ("auto", "manual") else {}),
+        **({k: c[k] for k in ("model", "effort") if c.get(k)}),
+        "status": "new", "createdAt": _now()}})
+    return cid
+
+
+def report_state(store, cid: str, out_dir=None) -> tuple[str, str]:
+    """(state, text) of a reporter: "going" with what it does now; "done" with its report; "failed" with why;
+    "none" when the id is no reporter."""
+    c = store.get(f"commands/{cid}") or {}
+    if not c.get("reportBy"):
+        return "none", f"No reporter {cid}."
+    st = str(c.get("status") or "")
+    if st in REPORT_LIVE:
+        return "going", f"Reporter {cid} is {st} in project {c.get('project')}" + (f": {(c.get('headline') or {}).get('now')}" if (c.get("headline") or {}).get("now") else ".")
+    text = ""
+    if out_dir is not None:
+        try:
+            from .runs import parse_result
+            r = parse_result((out_dir / f"{cid}.out").read_text(encoding="utf-8", errors="replace"))
+            text = "" if r.get("is_error") else str(r.get("result") or "")
+        except OSError:
+            text = ""
+    if st == "done" and text:
+        return "done", text
+    return "failed", f"Reporter {cid} ended ({st or 'no state'}) with no report" + (f": {c.get('error')}" if c.get("error") else ".")

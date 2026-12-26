@@ -533,6 +533,10 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   let freeTags: Record<string, HTMLElement | null> = {}, hallTag: HTMLElement | null = null, freeLive = 0;
   let shipTag: HTMLElement | null = null, leaderTag: HTMLElement | null = null;
   // the hall now (for the tags and the checks): where each project's avatar's head is, the leader's, which walls stand whole
+  // zones on the canvas in view units, read from the page twice a second: the open ask box (a name it covers is hidden)
+  // and the order dock (on a phone no dot, name or walker tag stands on it); the owner, 2026-12-25: "Hide covered names
+  // while the box is open", "Add the dock to the phone keep-out zone"
+  let coverZ: number[][] = [], dockZ: number[][] = [];
   let hallAt: Record<string, V3> = {}, leaderAt: V3 | null = null, leaderFt: V3 | null = null, hallWalls = "", hallOver = 0, hallOnFloor = 0, hallQuad: number[][] | null = null, hallPer: number[] = [];
   // the avatars' feet, and the hall on screen (its top edge, its bottom edge, its middle, in view units): the names stand
   // in rows outside the hall, the far side's above it and the near side's below it, each with a leader to its avatar
@@ -893,6 +897,11 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     // 2026-12-25: "C. Dots on the phone, names on tap"). The dots are placed first; the one opened name goes last, above them.
     const dots = cw < chh;
     if (dots) order.sort((a, b) => +(tags[a.h.t.id]?.dataset.open === "1") - +(tags[b.h.t.id]?.dataset.open === "1"));
+    if (fno % 30 === 1) { const c = cv.getBoundingClientRect(), host = cv.closest(".ow-world") ?? document;   // the ask box and the dock stand in the Office's outer box, beside the stage
+      const zone = (sel: string) => [...(host?.querySelectorAll<HTMLElement>(sel) ?? [])].filter((q) => q.offsetParent).map((q) => { const r = q.getBoundingClientRect(); return [(r.left - c.left) / cw * VW, (r.top - c.top) / chh * VH, (r.right - c.left) / cw * VW, (r.bottom - c.top) / chh * VH]; });
+      coverZ = zone(".oo-ask"); dockZ = zone(".oo-dock"); }
+    const covered = (x0: number, y0: number, x1: number, y1: number) => coverZ.some((q) => x0 < q[2] && q[0] < x1 && y0 < q[3] && q[1] < y1);
+    if (dots) placed.push(...dockZ);
     if (inHall && !dots) placed.push([0, 0, 620 / cw * VW, 72 / chh * VH], [0, VH - 86 / chh * VH, VW, VH]);   // the hall's corner chips and the dock: no name on them
     let onFloor = 0;
     for (const o of order) {
@@ -926,6 +935,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       if (rows && (out() || (side === "l" && x + w / 2 > p[0]) || (side === "r" && x - w / 2 < p[0]))) { side = ""; below = false; x = inX(p[0]); y = fit(x, p[1], false); }
       placed.push([x - w / 2 - mx, y - hh - my, x + w / 2 + mx, y + my]);
       if (rows && hallQuad) { const cy = y - hh / 2, sg = hallQuad.map((a, i) => { const b = hallQuad![(i + 1) % 4]; return (b[0] - a[0]) * (cy - a[1]) - (b[1] - a[1]) * (x - a[0]); }); if (sg.every((v) => v > 0) || sg.every((v) => v < 0)) onFloor++; }   // a name standing on the hall itself (checks read it: 0)
+      if (covered(x - w / 2, y - hh, x + w / 2, y)) { el.style.visibility = "hidden"; continue; }
       el.style.visibility = ""; el.style.left = (x / 12.8) + "%"; el.style.top = (y / 7.2) + "%";
       if (below !== (el.dataset.below === "1")) { if (below) el.dataset.below = "1"; else delete el.dataset.below; }
       if (side !== (el.dataset.side ?? "")) { if (side) el.dataset.side = side; else delete el.dataset.side; }
@@ -955,6 +965,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       const fitS = (y0: number, down: boolean) => { let yy = y0; for (let k = 0; k < 12 + H.length; k++) { const r = [x - w / 2 - 3, yy - hh - 2, x + w / 2 + 3, yy + 2]; const hit = placed.find((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]); if (!hit) break; yy = down ? hit[3] + hh + 4 : hit[1] - 2; } return yy; };
       y = under ? fitS(p[1] + hh + 6, true) : fitS(p[1], false); if (under && y > VH - 4) y = fitS(p[1], false);
       placed.push([x - w / 2 - 3, y - hh - 2, x + w / 2 + 3, y + 2]);
+      if (covered(x - w / 2, y - hh, x + w / 2, y)) { el.style.visibility = "hidden"; continue; }
       el.style.visibility = ""; el.style.left = (x / 12.8) + "%"; el.style.top = (y / 7.2) + "%";
       const lift = y > p[1] ? 0 : p[1] - y; el.style.setProperty("--lead", lift > 1 ? (lift / VH * chh) + "px" : "0px");
       el.style.setProperty("--lx", ((p[0] - x) / VW * cw) + "px");

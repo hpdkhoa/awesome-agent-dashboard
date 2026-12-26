@@ -366,3 +366,52 @@ def test_an_app_needs_a_name_a_kind_and_a_place_and_no_name_twice(store):
         projects.remove_app(store, a, "nothing")
     with pytest.raises(ValueError):
         projects.app_result(store, a, "nothing", 1)
+
+
+# -- a reporter inside one project (the owner, 2026-12-25: "Create the new bridge tool now") ----------------------------
+
+def test_a_free_session_sends_one_reporter_into_a_project(store, tmp_path):
+    projects.ensure(store)
+    store.put_many({"plans/p1": {**store.get("plans/p1"), "cwd": "K:/work/a", "updatedAt": "2026-12-20"}})
+    lead = {"id": "lead1", "action": "start", "permissionMode": "auto", "model": "claude-fable-5-2", "effort": "medium"}
+    cid = projects.start_report(store, "s-free", lead, "box", "K:/lead", "kai", "  what is the\nlatest work? ")
+    c = store.get(f"commands/{cid}")
+    assert (c["action"], c["status"], c["project"], c["machine"], c["folder"]) == ("start", "new", "kai", "box", "K:/work/a")
+    assert c["readOnly"] is True and c["reportBy"] == "s-free" and c["reportFor"] == "lead1"
+    assert (c["mode"], c["model"], c["effort"]) == ("auto", "claude-fable-5-2", "medium")
+    assert c["prompt"].startswith('You are a reporter inside the project "kai".') and c["prompt"].endswith("The question:\nwhat is the latest work?")
+    assert "Read-only." in c["prompt"] and c["ownerText"] == "Report: what is the latest work?"
+    assert not projects.is_free(store, c)  # the reporter itself works inside the project: it can send no reporter
+    assert projects.report_state(store, cid) == ("going", f"Reporter {cid} is new in project kai.")
+
+
+def test_one_reporter_at_a_time_and_only_from_a_free_session(store):
+    projects.ensure(store)
+    with pytest.raises(ValueError, match="only a free session"):
+        projects.start_report(store, "s1", {"id": "c1", "planId": "p1"}, "box", "K:/x", "kai", "q")
+    with pytest.raises(ValueError, match="No project 'gone'.\nProjects you can ask"):
+        projects.start_report(store, "s-free", {"id": "c1"}, "box", "K:/x", "gone", "q")
+    assert not store.find("commands")
+    cid = projects.start_report(store, "s-free", {"id": "c1"}, "box", "K:/x", "kai", "")
+    assert store.get(f"commands/{cid}")["folder"] == "K:/x" and store.get(f"commands/{cid}")["prompt"].endswith(projects.REPORT_Q)
+    for st in ("running", "paused"):
+        store.update(f"commands/{cid}", {"status": st})
+        with pytest.raises(ValueError, match=f"one reporter at a time. Reporter {cid} is {st} in project kai"):
+            projects.start_report(store, "s-other", {"id": "c2"}, "box", "K:/x", projects.HALL, "q")
+    store.update(f"commands/{cid}", {"status": "done"})
+    assert projects.start_report(store, "s-other", {"id": "c2"}, "box", "K:/x", projects.HALL, "q") != cid
+
+
+def test_the_report_is_read_from_the_runs_output_file(store, tmp_path):
+    projects.ensure(store)
+    cid = projects.start_report(store, "s-free", {"id": "c1"}, "box", "K:/x", "kai", "q")
+    store.update(f"commands/{cid}", {"status": "done"})
+    assert projects.report_state(store, cid, tmp_path)[0] == "failed"  # ended, no output file
+    (tmp_path / f"{cid}.out").write_text('{"type":"system"}\n{"type":"result","result":"- latest work 2026-12-25 (dec:1)"}\n', encoding="utf-8")
+    assert projects.report_state(store, cid, tmp_path) == ("done", "- latest work 2026-12-25 (dec:1)")
+    (tmp_path / f"{cid}.out").write_text('{"type":"result","is_error":true,"result":"Not logged in"}\n', encoding="utf-8")
+    assert projects.report_state(store, cid, tmp_path)[0] == "failed"
+    store.update(f"commands/{cid}", {"status": "failed", "error": "Not a registered folder on this machine."})
+    assert projects.report_state(store, cid, tmp_path) == ("failed", f"Reporter {cid} ended (failed) with no report: Not a registered folder on this machine.")
+    store.put_many({"commands/plain": {"id": "plain", "action": "start", "status": "done"}})
+    assert projects.report_state(store, "plain", tmp_path) == ("none", "No reporter plain.")

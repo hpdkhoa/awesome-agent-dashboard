@@ -1617,6 +1617,8 @@ class Runs:
         cmd = start_command(self.claude, prompt, sid, mode, model, effort, keep)
         if c.get("besideSettings"):  # a big job's part (bigjob.py): the write guard on the files of the parts beside it
             cmd += ["--settings", str(c["besideSettings"])]
+        if c.get("readOnly"):  # a reporter inside a project (projects.py start_report): it reads and answers, no edit tools
+            cmd += ["--disallowedTools", NO_EDITS]
         if c.get("forkPlan"):  # the fork's session: it drafts the plan and changes no file (forks.py)
             cmd += ["--disallowedTools", NO_EDITS]
             self.store.update(f"plans/{c['planId']}", {"sessionId": sid, "updatedAt": now_iso()})
