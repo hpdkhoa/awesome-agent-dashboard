@@ -55,7 +55,7 @@ export function RunWithPicker({ box, value, onChange, compact = false, fresh = f
   return (
     <span className={"run-with" + (compact ? " compact" : "")} title={fam ? "This thread keeps the model and effort of its first run" : "Model and effort for this run, from this bridge's own list; starts on its run setting"}>
       {fam === undefined ? <span className="muted small">loading the thread's model</span>
-        : fam ? <span className="family-kept small" data-family={fam.root}>{[fam.box, fam.runner === "claude" ? "Claude" : fam.runner, shortModel(fam.model), fam.effort].filter(Boolean).join(" · ")} · kept from the first run</span>
+        : fam ? <span className="family-kept small" data-family={fam.root}><BoxTag name={fam.box || box} /> {[fam.runner === "claude" ? "Claude" : fam.runner, shortModel(fam.model), fam.effort].join(" · ")} · kept from the first run</span>
         : <ClaudePicker box={box} value={value} onChange={onChange} compact={compact} />}
       {fresh && (
         <select value={value.fresh ?? "auto"} onChange={(e) => onChange({ ...value, fresh: e.target.value as Fresh })} aria-label="fresh session with a handoff"
