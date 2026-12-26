@@ -10,8 +10,10 @@ How it works:
   run of a thread is the root: its own pick (else the box setting, else the default) becomes the family.
 - A later run of the same thread (a message, an inbox answer, an ask back, a step of the plan, a fork, a fresh session
   with a handoff, a join, a check) finds its parent session (its sessionId, else its plan's session, else the session
-  it was started from) and takes that session's family whole. The Runs tab setting and the box setting never change a
-  running thread.
+  it was started from) and takes that session's family whole. The Runs tab setting, the box setting and a step's own
+  pick never change a running thread (the owner, 2026-12-27: "B. Family wins").
+- A run the owner sends to another box moves the family there: box and folder follow, model and effort stay (the
+  owner, 2026-12-27: "A. Move allowed, family follows"). Its command carries the family, for a box with its own database.
 - A thread run before this code has no `family` yet: its earliest run that names an exact model and effort stands in as
   the root, read from the stored rows, no old record is written.
 - The family names its runner ("claude", "ollama", "vllm"), so a thread started on a local model keeps its box, model
@@ -47,10 +49,11 @@ def of_session(store, sid: str, models=(), efforts=()) -> dict | None:
         return None
     rows = [r for r in store.where("commands", "sessionId", sid) if r.get("action") != "local" and runner_of(r) == "claude"]
     rows.sort(key=_when)
-    for r in rows:
-        f = r.get("family")
-        if isinstance(f, dict) and f.get("model"):
-            return dict(f)
+    fams = [r["family"] for r in rows if isinstance(r.get("family"), dict) and r["family"].get("model")]
+    if fams:
+        # model, effort and runner from the first run; the box and folder from the newest, so a thread the owner moved
+        # to another box stays there (the owner, 2026-12-27: "A. Move allowed, family follows")
+        return {**fams[0], "box": fams[-1].get("box") or fams[0].get("box") or "", "cwd": fams[-1].get("cwd") or fams[0].get("cwd") or ""}
     for r in rows:
         if r.get("model") in models and r.get("effort") in efforts:
             return make(r.get("machine") or "", "claude", r["model"], r["effort"], r.get("cwd") or r.get("folder") or "",

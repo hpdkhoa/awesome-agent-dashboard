@@ -326,7 +326,8 @@ class Chains:
                 live.append(sid)
                 continue
             side = only is not None or together(sid)
-            w = {k: own.get(k) or ch.get(k) for k in ("model", "effort", "fresh") if own.get(k) or ch.get(k)}
+            # model and effort come from the thread's family (family.py; the owner, 2026-12-27: "B. Family wins")
+            w = {k: own.get(k) or ch.get(k) for k in ("fresh",) if own.get(k) or ch.get(k)}
             if side:  # its own fresh session with a handoff; the plan keeps its session
                 w["fresh"] = "always"
             if w.get("fresh") == "auto":

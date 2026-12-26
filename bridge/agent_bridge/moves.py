@@ -143,10 +143,14 @@ def run_command(store, pid: str, sid: str, start: list[str], frm: dict, machine:
     text += (f" This run starts from {said}" + (", chosen by the owner." if kind == "continue" else
              f", as {frm['stepId']} run {frm.get('run')} did; that run's work is not in it.")
              + " Work of other branches is not part of it.")
+    from .family import of_session
+    from .runs import EFFORTS, MODELS
+
+    fam = of_session(store, frm.get("sessionId") or plan.get("sessionId", ""), MODELS, EFFORTS)
     return {"id": uuid.uuid4().hex[:20], "action": "message", "machine": box or plan.get("machine") or machine,
             "sessionId": frm.get("sessionId") or plan.get("sessionId", ""), "cwd": cwd or plan.get("cwd", ""), "prompt": text,
             "ownerText": text, "planId": pid, "stepId": sid, "status": "new", "createdAt": now_iso(), "fromResults": start,
-            "fresh": "always", **{k: own[k] for k in ("model", "effort") if own.get(k)},
+            "fresh": "always", **({"family": fam} if fam else {}),  # family.py: the thread's model and effort go with it
             **({"moveId": move["id"]} if move else {}), # on another box than the plan's: the plan keeps its session, whose log is on its own box
             **({"side": True} if kind == "again" or box and box != plan.get("machine") else {})}
 

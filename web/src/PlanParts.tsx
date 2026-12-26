@@ -821,7 +821,7 @@ function StepBar({ plan, rows, steps, runs, harness, picks }: {
       <label className="small" title="On: the bridge ticks the check command each session proposes, so a done report runs it with no question. Off (default): you tick each one, or answer the inbox question">
         <input type="checkbox" checked={!!picks?.autoTick} onChange={(e) => setAutoTick(plan.id, e.target.checked).catch(fail)} /> Auto-tick checks
       </label>
-      {w && <span className="small muted">{id}: Claude · {w.model} · {w.effort} · handoff {w.fresh}</span>}
+      {w && <span className="small muted">{id}: Claude · handoff {w.fresh}</span>}
       {chain && (on || ended) && (
         <span className={"status " + (on ? "running" : ended!.bad ? "failed" : "done")}>
           {on ? `${chain.failing ? `a step failed${chain.held?.length ? `, held: ${chain.held.join(", ")}` : ""}; running` : "running"} ${Object.keys(chain.running ?? {}).join(", ") || chain.stepId || ""}${chain.left ? ` · ${chain.left} left` : ""}` : ended!.text}
@@ -911,7 +911,7 @@ function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks:
   const saved = rows.filter((r) => picks?.steps?.[r.id]).length;
   const needs = needsOf(rows, picks?.steps);
   return (
-    <Section id="plan.steps.picks" title="Per-step picks" extra={`runner, model, effort, handoff, together, heavy, needs, optional · ${saved} of ${rows.length} set, the rest follow the Runs tab`} open={false}>
+    <Section id="plan.steps.picks" title="Per-step picks" extra={`runner, handoff, together, heavy, needs, optional · ${saved} of ${rows.length} set · model and effort are kept from the plan's first run`} open={false}>
       {/* P10 C (the owner, 2026-12-13: "I want to see only the title, the rest move to a "..." button when clicked then show
           a popup to config"): each step shows its whole title; its picks open in a popup from the … button */}
       <ul className="picks-list">
@@ -920,8 +920,8 @@ function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks:
           const own = !!picks?.steps?.[r.id];
           return (
             <li key={r.id} data-step={r.id}>
-              <span className="picks-title"><b>{r.id}</b> {r.title}{own ? "" : <span className="small muted"> · Runs tab</span>}</span>
-              <button type="button" className="picks-more" aria-label={`${r.id} picks`} title="Runner, model, effort, handoff, together, heavy, needs, optional"
+              <span className="picks-title"><b>{r.id}</b> {r.title}{own ? "" : <span className="small muted"> · not set</span>}</span>
+              <button type="button" className="picks-more" aria-label={`${r.id} picks`} title="Runner, handoff, together, heavy, needs, optional"
                 onClick={() => setOpen(r.id)}>…</button>
               {open === r.id && (
                 <Popup className="modal picks-pop" back="modal-back" quiet label={`${r.id} picks`} leave onClose={() => setOpen("")}>
@@ -931,17 +931,6 @@ function PicksTable({ plan, rows, picks }: { plan: Plan; rows: StepRow[]; picks:
                         <select autoFocus value="claude" aria-label={`${r.id} runner`} onChange={() => undefined}>
                           <option value="claude">Claude</option>
                           <option value="local" disabled>local model (needs agent stage)</option>
-                        </select>
-                      </label>
-                      <label>Model
-                        <select value={w.model} aria-label={`${r.id} model`} onChange={(e) => set(r.id, { model: e.target.value })}>
-                          {!claude.some((m) => m.name === w.model) && <option value={w.model}>{w.model} (not on {plan.machine})</option>}
-                          {claude.map((m) => <option key={m.name} value={m.name}>{m.name}</option>)}
-                        </select>
-                      </label>
-                      <label>Effort
-                        <select value={w.effort} aria-label={`${r.id} effort`} onChange={(e) => set(r.id, { effort: e.target.value })}>
-                          {(claude.find((m) => m.name === w.model)?.efforts ?? [w.effort]).map((k) => <option key={k} value={k}>{k}</option>)}
                         </select>
                       </label>
                       <label>Handoff

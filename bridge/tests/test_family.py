@@ -50,9 +50,26 @@ def test_a_step_of_a_plan_inherits_the_plan_session(tmp_path, monkeypatch):
     # a fork of the plan is a child: it keeps the family of the plan it came from
     store.put_many({"plans/p2": {"id": "p2", "forkOf": {"planId": "p1"}}})
     assert parent_session(store, {"id": "f", "action": "start", "planId": "p2", "forkPlan": True}) == sid
-    # held for the owner: a step's own per-step pick (a chain run) still wins, as built before
-    assert runs.run_with({"id": "y", "action": "message", "sessionId": sid, "chain": True, "model": "claude-haiku-5-5"}) \
-        == ("claude-haiku-5-5", "max")
+    # a step's own pick no longer wins (the owner, 2026-12-27: "B. Family wins")
+    assert runs.run_with({"id": "y", "action": "message", "sessionId": sid, "chain": True, "model": "claude-haiku-5-5"})         == ("claude-fable-5-2", "max")
+    assert runs.fam_fields["y"]["familyAsked"] == {"model": "claude-haiku-5-5"}
+
+
+def test_a_move_to_another_box_takes_the_family_along(tmp_path, monkeypatch):
+    # the owner, 2026-12-27: "A. Move allowed, family follows": the box and folder follow, model and effort stay
+    store, runs, work = setup(tmp_path, monkeypatch)
+    fam = {"box": "linux", "runner": "claude", "model": "claude-sonnet-5-5", "effort": "xhigh", "cwd": "/srv/x", "root": "r0"}
+    store.put_many({"meta/runs": {"permissionMode": "manual", "model": "claude-haiku-5-5", "effort": "low"}})
+    # the command carries the family (moves.run_command), for a box whose own database has no row of the thread
+    c = {"id": "mv", "action": "message", "sessionId": "far", "cwd": str(work), "family": fam}
+    assert runs.run_with(c) == ("claude-sonnet-5-5", "xhigh")
+    got = runs.fam_fields["mv"]["family"]
+    assert (got["box"], got["cwd"], got["root"]) == ("PC", str(work), "r0")
+    # the runs after it on this box read the moved family: first model and effort, newest box and folder
+    store.put_many({"commands/a": {"id": "a", "action": "message", "sessionId": "far", "family": fam, "startedAt": "2026-12-01T00:00:00Z"},
+                    "commands/b": {"id": "b", "action": "message", "sessionId": "far", "family": got, "startedAt": "2026-12-02T00:00:00Z"}})
+    f = of_session(store, "far")
+    assert (f["model"], f["effort"], f["box"], f["cwd"]) == ("claude-sonnet-5-5", "xhigh", "PC", str(work))
 
 
 def test_a_fresh_session_with_a_handoff_passes_the_family_on(tmp_path, monkeypatch):

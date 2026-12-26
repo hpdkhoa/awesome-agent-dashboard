@@ -795,17 +795,16 @@ class Runs:
         setting: one or per bridge": "A: per bridge"), else the older one setting for all (meta/runs model, effort),
         else claude-opus-5-5 and medium (the owner's picks, 2026-11-10: "Setting plus a choice on each message"; "I want
         exact option"). A name that is not one of MODELS, or an effort not in EFFORTS, falls to the next in that order.
-        Held (asked of the owner): a step's own pick in the plan's per-step picks (a chain run) still wins over the
-        family, as built before (2026-11-28, "choosing what runner and model and effort for each step when run")."""
+        A step's own pick no longer wins (the owner, 2026-12-27, "Clash 1: per-step picks": "B. Family wins"). A run on
+        another box than the family's moves the family there: the box and folder follow, model and effort stay (the
+        owner, 2026-12-27, "Clash 2: box move": "A. Move allowed, family follows")."""
         exact = lambda m: ALIASES.get(str(m or ""), str(m or ""))
         fam = self.families.inherited(c)
         own_m, own_e = exact(c.get("model")), c.get("effort")
         if fam and fam.get("runner", "claude") == "claude" and fam.get("model") in MODELS and fam.get("effort") in EFFORTS:
-            if c.get("chain") and (own_m in MODELS or own_e in EFFORTS):
-                model = own_m if own_m in MODELS else fam["model"]
-                effort = own_e if own_e in EFFORTS else fam["effort"]
-            else:
-                model, effort = fam["model"], fam["effort"]
+            model, effort = fam["model"], fam["effort"]
+            if fam.get("box") != self.machine:  # the owner moved the thread to this box: the family follows
+                fam = {**fam, "box": self.machine, "cwd": c.get("cwd") or c.get("folder") or fam.get("cwd") or ""}
             self._write_family(c, fam, (own_m, own_e), (model, effort))
             return model, effort
         prefs = self.prefs()

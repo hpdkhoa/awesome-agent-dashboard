@@ -43,7 +43,7 @@ def test_runs_the_steps_not_done_in_order_then_done():
     ch.resume()
     c = store.get("planChains/p1")
     run = store.get(f"commands/{c['runId']}")
-    assert c["stepId"] == "S2" and run["stepId"] == "S2" and run["sessionId"] == "s1" and run["model"] == "opus"
+    assert c["stepId"] == "S2" and run["stepId"] == "S2" and run["sessionId"] == "s1" and "model" not in run  # family.py: the thread's family decides
     assert run["prompt"] == "Work on step S2: step 2. Report it with step_update. Use only the approved harness items: h1 [tool] pytest. Not approved, left out: h2."
     assert ch.resume() == []  # the run is new: wait
     report(store, "S2", "done")
@@ -115,7 +115,7 @@ def test_the_button_command_starts_and_a_second_press_is_refused():
     store.put_many({"commands/b1": {"id": "b1", "action": "chain", "planId": "p1", "effort": "high"}})
     ch.start(store.get("commands/b1"))
     c = store.get("planChains/p1")
-    assert c["state"] == "on" and c["stepId"] == "S1" and store.get(f"commands/{c['runId']}")["effort"] == "high"
+    assert c["state"] == "on" and c["stepId"] == "S1" and "effort" not in store.get(f"commands/{c['runId']}")
     assert store.get("commands/b1")["status"] == "done"
     store.put_many({"commands/b2": {"id": "b2", "action": "chain", "planId": "p1"}})
     ch.start(store.get("commands/b2"))
@@ -157,7 +157,7 @@ def test_the_harness_note_matches_the_page_and_is_read_at_each_step():
     assert run["stepId"] == "S2" and run["prompt"].endswith("approved harness items: h1 [tool] pytest; h2 [check] build passes.")
 
 
-def test_each_step_runs_with_its_own_pick():
+def test_each_step_keeps_its_own_handoff_pick_and_the_family_decides_the_model():
     """Per-step picks (the owner's pick, 2026-11-16: "Bar + per-step picks table"): a step's own row wins over the
     chain's pick; a step with no row keeps the chain's pick; "auto" handoff sends nothing (the Runs tab rule)."""
     store = FakeStore()
@@ -168,17 +168,17 @@ def test_each_step_runs_with_its_own_pick():
     ch = Chains(store, "PC", Push())
     ch.resume()
     run = store.get(f"commands/{store.get('planChains/p1')['runId']}")
-    assert (run["stepId"], run["model"], run["effort"], run["fresh"]) == ("S1", "claude-sonnet-5-5", "high", "always")
+    assert (run["stepId"], run["fresh"]) == ("S1", "always") and "model" not in run and "effort" not in run
     report(store, "S1", "done")
     end(store, ch, "done")
     ch.resume()
     run = store.get(f"commands/{store.get('planChains/p1')['runId']}")
-    assert (run["stepId"], run["model"], run["effort"]) == ("S2", "opus", "low") and "fresh" not in run
+    assert run["stepId"] == "S2" and "model" not in run and "effort" not in run and "fresh" not in run
     report(store, "S2", "done")
     end(store, ch, "done")
     ch.resume()
     run = store.get(f"commands/{store.get('planChains/p1')['runId']}")
-    assert run["stepId"] == "S3" and run["model"] == "opus" and "effort" not in run
+    assert run["stepId"] == "S3" and "model" not in run and "effort" not in run
 
 
 def test_a_non_claude_runner_stops_the_chain():
