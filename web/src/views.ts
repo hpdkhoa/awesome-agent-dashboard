@@ -45,8 +45,6 @@ export const TABLE: [RowId, string, Where, Where][] = [
   ["projects", "Projects", "search", "yes"],
   ["records", "Records", "search", "yes"],
   ["office", "Office", "search", "yes"],
-  ["money", "Money", "yes", "search"],
-  ["rates", "Rates", "yes", "search"],
   ["storage", "Storage", "yes", "search"],
   ["settings", "Settings", "yes", "yes"],
   ["new-task", "+ New task", "yes", "no"],

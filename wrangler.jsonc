@@ -1,5 +1,5 @@
 {
-  // Cloudflare Workers: the built files in ./dist, plus worker/index.ts for /api/* (the Vietcombank rate route).
+  // Cloudflare Workers: the built files in ./dist, served by worker/index.ts (no /api route of its own).
   // (the build runs `npm run build`, then `npx wrangler deploy`, which reads this)
   "name": "awesome-agent-dashboard",
   "compatibility_date": "2026-10-01",

@@ -75,7 +75,7 @@ describe("two views: the switch key and each view's rows", () => {
   it("each view lists the rows of the table, the switch row on top with its chord", async () => {
     const { rowsFor } = await import("../web/src/views");
     expect(rowsFor("personal", "").map((r) => r.label)).toEqual(
-      ["Switch to Agent governor", "Home", "Plans", "Sessions", "Runs", "Money", "Rates", "Storage", "Settings", "+ New task"]);
+      ["Switch to Agent governor", "Home", "Plans", "Sessions", "Runs", "Storage", "Settings", "+ New task"]);
     expect(rowsFor("agent", "").map((r) => r.label)).toEqual(
       ["Switch to Personal", "Inbox", "Plans", "Sessions", "Runs", "Report", "Projects", "Records", "Office", "Settings", "+ Start"]);
     expect(rowsFor("personal", "")[0].chord).toBe("Ctrl + Shift + Space");
@@ -84,11 +84,11 @@ describe("two views: the switch key and each view's rows", () => {
   it("typing finds the other view's tab, marked with that view; hidden tabs never show", async () => {
     const { rowsFor, viewOf } = await import("../web/src/views");
     expect(rowsFor("personal", "inbox")).toEqual([{ id: "inbox", label: "Inbox", mark: "Agent governor" }]);
-    expect(rowsFor("agent", "mon")).toEqual([{ id: "money", label: "Money", mark: "Personal" }]);
+    expect(rowsFor("agent", "sto")).toEqual([{ id: "storage", label: "Storage", mark: "Personal" }]);
     expect(rowsFor("personal", "rec").map((r) => r.mark)).toEqual(["Agent governor"]);
     expect(rowsFor("personal", "home")).toEqual([{ id: "home", label: "Home" }]);
     expect(rowsFor("agent", "home")).toEqual([]);
-    expect(rowsFor("agent", "money", ["money"])).toEqual([]);
+    expect(rowsFor("agent", "storage", ["storage"])).toEqual([]);
     expect(viewOf("inbox", "personal")).toBe("agent");
     expect(viewOf("plans", "personal")).toBe("personal");
     expect(viewOf("storage", "agent")).toBe("personal");
@@ -100,8 +100,8 @@ describe("two views: the switch key and each view's rows", () => {
     expect(inView("personal", rows).map((r) => r.id)).toEqual(["b"]);
     expect(inView("agent", rows).map((r) => r.id)).toEqual(["a", "c"]); // Q13: personal work is hidden in Agent governor
     expect(firstTab("personal", "inbox")).toBe("home");
-    expect(firstTab("personal", "money")).toBe("money");
-    expect(firstTab("agent", "money")).toBe("inbox");
+    expect(firstTab("personal", "storage")).toBe("storage");
+    expect(firstTab("agent", "storage")).toBe("inbox");
     expect(firstTab("agent", "plans")).toBe("plans");
   });
 });

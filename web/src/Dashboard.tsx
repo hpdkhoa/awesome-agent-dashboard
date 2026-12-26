@@ -66,9 +66,6 @@ import { FREE_SECTION, useBigJobs, useProjectStats } from "./projectData";
 import { InboxList, InboxView, cancelPending, isWaiting, shownItem } from "./Inbox";
 import { WaitingCards } from "./WaitingCards";
 import { usePhone } from "./phone";
-import { useEntries, useFx, useGold } from "./moneyData";
-import { EntryForm, MoneyView } from "./Money";
-import { RatesReport, RatesSide } from "./Rates";
 import { StorageSide, StorageView } from "./Storage";
 import { dt, nf, ago } from "./fmt";
 import { BackToTop } from "./BackToTop";
@@ -165,8 +162,7 @@ export function Dashboard() {
   // s7 (Split.tsx): in Split and Present the body shows the work tab; with Office open that is the last other tab
   const split = useSplit(openTab);
   const tab = split.tab;
-  // local mode (local.ts): Money and Rates live on Firestore and the price routes, so they are not offered
-  const shownTab = (t: TabId) => !settings.hiddenTabs.includes(t) && !(isLocal() && (t === "money" || t === "rates"));
+  const shownTab = (t: TabId) => !settings.hiddenTabs.includes(t);
   useEffect(() => { if (!shownTab(tab)) setTab(viewFirstTab(view, settings.startTab)); }, [settings.hiddenTabs]);
   // s6 (dec:738): Ctrl + Shift + Space switches the view, anywhere
   useEffect(() => {
@@ -324,8 +320,6 @@ export function Dashboard() {
   const [runBox, setRunBox] = useState("");
   const onBox = (r: Run) => !runBox || r.machine === runBox;
   const bridgeSum = summary(bridges.list ?? [], bridges.states);
-  // Money data loads only while the Money or Rates tab is open.
-  const entries = useEntries(tab === "money");
   // Records (plan bf73af63 F1): loaded only while the Records tab is open
   const [pickedRecord, setPickedRecord] = useState<string | undefined>();
   // Projects (plan 54825b10 s4): its plans, projects and KB counts are read only while the Projects tab is open; the
@@ -363,8 +357,6 @@ export function Dashboard() {
     setTimeout(find, 150);
   };
   const bigJobs = useBigJobs(tab === "runs");
-  const fx = useFx(tab === "money" || tab === "rates");
-  const gold = useGold(tab === "money" || tab === "rates");
 
   // Plans, Sessions and Runs: Personal lists only personal work, Agent governor all of it (views.ts inView)
   const shown = useMemo(() => inView(view, sessions ?? []).filter((s) => wt === "all" || s.workType === wt), [sessions, wt, view]);
@@ -414,7 +406,7 @@ export function Dashboard() {
     { id: "projects", label: "Projects", title: "Projects above plans: each with its plans and its own KB records" },
     { id: "records", label: "Records", title: "Records with ids: decisions, attempts, lessons, rules, findings" },
     { id: "office", label: "Office", title: "The 2.5D office town: a tower per project, a floor per plan, a robot per role" },
-    ...(["money", "rates", "storage"] as const).filter(shownTab).map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1) })),
+    ...(["storage"] as const).filter(shownTab).map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1) })),
     { id: "settings", label: "Settings", title: "Font, size, theme and layout: this browser only" },
   ];
   const menuActions: MenuAction[] = [
@@ -580,10 +572,6 @@ export function Dashboard() {
           <ProjectsSide data={projectsData} recs={records} picked={pickedProject} onPick={setPickedProject} />
         ) : tab === "records" ? (
           <RecordsSide rows={records} picked={pickedRecord} onPick={setPickedRecord} />
-        ) : tab === "money" ? (
-          <EntryForm fx={fx} gold={gold} />
-        ) : tab === "rates" ? (
-          <RatesSide fx={fx} gold={gold} />
         ) : tab === "home" ? (
           keyNav ? <HomeSide /> : null /* Q10: the Ctrl + Backspace popup lists the tasks; a phone has them on Home itself */
         ) : tab === "runs" || tab === "report" ? (
@@ -640,7 +628,7 @@ export function Dashboard() {
       <div className="gutter gl" hidden={panes.leftHidden} onPointerDown={drag("left")} title="Drag to resize the left panel" />
 
       <main className="main" ref={mainRef} tabIndex={-1}>
-        {(source.source === "off" || source.source === "none") && tab !== "money" && tab !== "rates" && tab !== "settings" && (
+        {(source.source === "off" || source.source === "none") && tab !== "settings" && (
           <p className="bad" data-no-data>
             {source.source === "none" ? "No bridge is plugged in: there is no data to show, and an empty list here does not mean none exists. Plug one in under Bridge health."
               : `Every bridge is off (${source.boxes.map((b) => b.name || "the bridge").join(", ")}): there is no data to show, and an empty list here does not mean none exists.`}
@@ -667,10 +655,6 @@ export function Dashboard() {
             onOpenSession={(id) => { void openSession(id).then((ok) => ok && goTab("sessions")); }} />
         ) : tab === "records" ? (
           <RecordsView rows={records} picked={pickedRecord} onPick={setPickedRecord} />
-        ) : tab === "money" ? (
-          entries && fx && gold ? <MoneyView entries={entries} fx={fx} gold={gold} /> : <p className="muted">Loading</p>
-        ) : tab === "rates" ? (
-          fx && gold ? <RatesReport fx={fx} gold={gold} /> : <p className="muted">Loading</p>
         ) : tab === "runs" ? (
           <>
             {/* what runs comes first; the web search and the settings of a run are under the lists */}

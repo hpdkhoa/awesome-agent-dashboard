@@ -23,9 +23,9 @@ describe("browser settings", () => {
     expect(s.accent).toBe("");
     expect(normalize({ accent: "#12abEF" }).accent).toBe("#12abEF");
   });
-  it("only Money, Rates and Storage can hide, and a hidden start tab falls back to Inbox", () => {
-    const s = normalize({ hiddenTabs: ["money", "inbox", "plans"], startTab: "money" });
-    expect(s.hiddenTabs).toEqual(["money"]);
+  it("only Storage can hide (Money and Rates left the page: a saved money tab is dropped), and a hidden start tab falls back to Inbox", () => {
+    const s = normalize({ hiddenTabs: ["storage", "money", "inbox", "plans"], startTab: "money" });
+    expect(s.hiddenTabs).toEqual(["storage"]);
     expect(s.startTab).toBe("inbox");
   });
   it("only changes are saved", () => {

@@ -41,7 +41,7 @@ from the page, your phone or a desktop avatar.
 - **Runs and Sessions**: start, continue and stop your own Claude Code on any of your boxes.
 - **Office**: all work as a town (or a galaxy): a house per project, a floor per plan, a red ! where you are needed; start and stop work from its dock.
 - **Files**: open a run's files and pictures straight from your PC.
-- **Money and Rates**: VND, USD, EUR and gold, valued at rates you sync with one button.
+- **Money and Rates** moved out to the personal tools site (repo `hpdkhoa/personal-tools`).
 
 ## Keyboard first
 

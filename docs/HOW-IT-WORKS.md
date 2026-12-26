@@ -14,7 +14,6 @@ Pictures first. Every detail and setting: [GUIDE.md](GUIDE.md).
 | Runs, Sessions | start, message and stop Claude Code on any box |
 | Office | see all work as a town and drive it from the dock |
 | Files | open a run's files and pictures from your PC |
-| Money, Rates | VND, USD, EUR and gold at synced rates |
 
 ## 2. The parts
 
