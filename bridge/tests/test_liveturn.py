@@ -160,13 +160,15 @@ def test_a_turn_with_no_background_job_closes_input_and_the_process_ends(tmp_pat
     assert store.get("commands/c1")["exitCode"] == 0
 
 
-def test_a_message_with_another_model_waits_for_the_live_process(tmp_path, monkeypatch):
+def test_a_message_with_another_setting_waits_for_the_live_process(tmp_path, monkeypatch):
+    # family.py (the owner, 2026-12-27): another model on a message of the thread is not used, so the setting that
+    # differs here is the mode
     store, runs, work = setup(tmp_path, monkeypatch, bg="2")
     cmd(store, "c1", action="start", folder=str(work), prompt="bg x")
     runs.step()
     sid = store.get("commands/c1")["sessionId"]
     until(runs, lambda: store.get("commands/c1")["status"] == "done")
-    cmd(store, "m2", action="message", sessionId=sid, cwd=str(work), prompt="two", model="claude-haiku-5-5")
+    cmd(store, "m2", action="message", sessionId=sid, cwd=str(work), prompt="two", model="claude-haiku-5-5", mode="auto")
     runs.step()
     assert store.get("commands/m2")["status"] == "waiting" and store.get("commands/m2")["waitReason"] == "turn"
     until(runs, lambda: store.get("commands/m2")["status"] == "done", 30)  # after the process ended: its own process

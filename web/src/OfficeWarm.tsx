@@ -741,7 +741,7 @@ function SessionActs({ plan, run }: { plan: Plan; run: Run }) {
       </div>
       {askId && <p className="small" data-ask={ask?.answer ? "answered" : "waiting"}>{ask?.answer ? (ask.answer.text || ask.answer.error) : "Asking. A copy of the session reads the question and answers here; the run goes on."}</p>}
       <textarea rows={2} value={text} placeholder={`A message to this session (${sendKeyHint()})`} onChange={(e) => setText(e.target.value)} onKeyDown={onSendKey(msg, !text.trim())} />
-      <RunWithPicker box={run.machine} value={rw} onChange={setRw} compact />
+      <RunWithPicker box={run.machine} value={rw} onChange={setRw} compact session={run.sessionId} />
       <div className="of-acts"><button data-act="msg" disabled={!text.trim()} onClick={msg} title={sendKeyHint()}>Send a message</button></div>
       {note && <p className="muted small">{note}</p>}
     </div>

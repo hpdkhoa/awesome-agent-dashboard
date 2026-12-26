@@ -168,7 +168,7 @@ function GenerateBox({ plan, items, runs, versions }: { plan: Plan; items: Inbox
       </div>
       <textarea rows={2} value={note} placeholder="What it is for (optional), e.g. the delete flow, phone width" onChange={(e) => setNote(e.target.value)} />
       <div className="chips">
-        <RunWithPicker box={plan.machine} value={w} onChange={setW} fresh />{" "}
+        <RunWithPicker box={plan.machine} value={w} onChange={setW} fresh session={plan.sessionId} />{" "}
         <button className="primary" disabled={going || !!waiting || kinds.length === 0} onClick={() => generate(kinds, note, formats, base)}>{going ? "Sent" : waiting ? "Waiting" : "Generate"}</button>
         <button className="chip" disabled={!order} onClick={() => order && setC(checkGenerate(plan, order, items))}>Check</button>
       </div>

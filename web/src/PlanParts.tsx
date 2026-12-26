@@ -148,7 +148,7 @@ function PlanMessage({ plan }: { plan: Plan }) {
       ) : (
         <p className="muted small">It goes to the plan's session with the same wait rule as any message.</p>
       )}
-      <RunWithPicker box={plan.machine} value={w} onChange={setW} fresh />{" "}
+      <RunWithPicker box={plan.machine} value={w} onChange={setW} fresh session={plan.sessionId} />{" "}
       <button className="primary" disabled={busy} onClick={send} title={sendKeyHint()}>Send as {KIND_NAME[kind]}</button>
     </Section>
   );

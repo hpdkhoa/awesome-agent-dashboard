@@ -8,7 +8,7 @@
 // (Project, Plan, Bridge, Model, Effort) over the work side only, so the Office stays in view. The first message starts
 // a session on the picked bridge; the next ones go to that session; a new bridge, project or plan starts a new one.
 import { useEffect, useRef, useState } from "react";
-import { sendMessage, startRun, useOpenPlans, useProjects, useProjectSettings, useRunDoc, type Plan } from "./data";
+import { sendMessage, startRun, useOpenPlans, useProjects, useProjectSettings, useFamily, useRunDoc, type Plan } from "./data";
 import { LiveText, PcText } from "./FileView";
 import { otherPopupOpen } from "./keyNav";
 import { Popup } from "./Popup";
@@ -68,7 +68,11 @@ export function PresentWork() {
   const end = useRef<HTMLDivElement>(null);
 
   const why = t.why || (!folder ? `no work folder on ${t.box}: add one under Runs, or set WORK_ROOTS in its bridge's .env` : "");
-  const shown = [projects?.find((p) => p.id === project)?.name ?? project, plan ? plan.title : "no plan", t.box, shortModel(t.model), t.effort, folder]
+  // a message to the thread runs with the thread's family (bridge family.py, the owner, 2026-12-27): shown as it runs
+  const going = thread && sameThread(thread, t.box, project, plan?.id ?? "") ? thread.sessionId : undefined;
+  const fam = useFamily(going);
+  const shown = [projects?.find((p) => p.id === project)?.name ?? project, plan ? plan.title : "no plan", t.box,
+    fam ? `${shortModel(fam.model)} · ${fam.effort} (kept from the first run)` : shortModel(t.model), fam ? "" : t.effort, folder]
     .filter(Boolean).join(" · ");
 
   const openSheet = () => { if (!otherPopupOpen(document, sheet.current)) setOpen(true); };

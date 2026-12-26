@@ -374,6 +374,7 @@ export type Run = {
   permissionMode?: RunMode; // the setting the bridge read when this run went
   tel?: Tel; // the run's own numbers, written by the bridge when it ends (telemetry.ts; bridge runs.py run_tel)
   model?: string; effort?: string; // what the run went with: its own choice, else the setting in meta/runs (RunWith)
+  family?: Family; familyAsked?: { model?: string; effort?: string }; // the thread it keeps (bridge family.py)
   noSession?: boolean; // a one-off start: its session is never saved, so no messages can follow
   freshFrom?: string; contextTokens?: number; // the message went to a fresh session with a handoff from this one (handoff.py)
   // KB first (plan bf73af63 F1, bridge records.py gate_for_run): the records the run was given and the ones its report cited
@@ -927,6 +928,31 @@ export const addRoot = (machine: string, name: string, folder: string, onEnd: (o
     });
   });
 };
+// A thread's family (bridge family.py; the owner, 2026-12-27: "the child session/run inherit from the parent so no
+// change model effort for a thread of work"): the box, runner, model, effort and folder of its first run. Every run of
+// the thread after it (messages, inbox answers, steps, forks, fresh sessions) runs with it, never the Runs tab setting.
+export type Family = { box: string; runner: string; model: string; effort: string; cwd: string; root: string };
+const EXACT = (m?: string) => !!m && /^claude-/.test(m);
+export const familyOf = (rows: Run[]): Family | null => {
+  const own = rows.filter((r) => r.action !== "local").sort((a, b) => String(a.startedAt ?? a.createdAt ?? "").localeCompare(String(b.startedAt ?? b.createdAt ?? "")));
+  const f = own.find((r) => r.family?.model)?.family;
+  if (f) return f;
+  const r = own.find((x) => EXACT(x.model) && x.effort);
+  return r ? { box: r.machine ?? "", runner: "claude", model: r.model!, effort: r.effort!, cwd: r.cwd ?? r.folder ?? "", root: r.id } : null;
+};
+// read once when the place opens (no live read): undefined while loading, null for a thread with no run yet
+export function useFamily(sessionId?: string): Family | null | undefined {
+  const [got, setGot] = useState<{ sid: string; f: Family | null } | null>(null);
+  useEffect(() => {
+    if (!sessionId) return;
+    let on = true;
+    getDocs(query(collection(db, "commands"), where("sessionId", "==", sessionId))).then((s) => {
+      if (on) setGot({ sid: sessionId, f: familyOf(s.docs.map((d) => d.data() as Run)) });
+    }).catch(() => on && setGot({ sid: sessionId, f: null }));
+    return () => { on = false; };
+  }, [sessionId]);
+  return !sessionId ? null : got?.sid === sessionId ? got.f : undefined;
+}
 // A message to an existing session: the bridge resumes it with the message once it is closed.
 // mark: s5 Personal's continue box ({personal: true}) and its Fork ({personal: true, forkSession: true}, bridge runs.py
 // _fork_session)

@@ -10,7 +10,7 @@ import {
   useRunPrefs, type Fresh, type RunWith,
   type LocalModel, type Machine, type Run, type Session, type Job } from "./data";
 import { keepFolder } from "./codes";
-import { ClaudePicker, PlanSetupHints, RunTargetPicker, folderShort, useBridges, useRunTarget } from "./runTarget";
+import { ClaudePicker, PlanSetupHints, RunTargetPicker, folderShort, shortModel, useBridges, useRunTarget } from "./runTarget";
 import { postTo, registry } from "./bridge";
 import { boxFor } from "./eachBox";
 import { num, usd } from "./Dashboard";
@@ -19,7 +19,7 @@ import { LiveText, PcText, RunPictures } from "./FileView";
 import { MoreMenu } from "./MoreMenu";
 import { Section } from "./Section";
 import { onSendKey, sendKeyHint } from "./sendKey";
-import { useProjects, useProjectSettings } from "./data";
+import { useFamily, useProjects, useProjectSettings } from "./data";
 import { defaultOf } from "./projectData";
 import { AskProjects } from "./AskProjects";
 import IntentBox, { filledIntent, useIntent } from "./IntentBox";
@@ -46,11 +46,17 @@ the owner agrees. Only the owner closes a plan, on the page. Keep the whole plan
 // Claude session": "A: Claude only there"): the bridge is the session's, the provider Claude, the models that bridge's
 // own list. Untouched, it shows that bridge's run setting (the owner's pick, 2026-11-10: "Setting plus a choice on each
 // message"; exact names only, 2026-11-10: "I want exact option").
-export function RunWithPicker({ box, value, onChange, compact = false, fresh = false }: { box: string; value: RunWith; onChange: (w: RunWith) => void; compact?: boolean; fresh?: boolean }) {
+// A place on a thread that has run before (session: its session id) shows the thread's family instead (bridge family.py;
+// the owner, 2026-12-27: "the child session/run inherit from the parent so no change model effort for a thread of
+// work"): the bridge runs every message, answer and step of the thread with it, so the place offers no other pick.
+export function RunWithPicker({ box, value, onChange, compact = false, fresh = false, session }: { box: string; value: RunWith; onChange: (w: RunWith) => void; compact?: boolean; fresh?: boolean; session?: string }) {
   const prefs = useRunPrefs();
+  const fam = useFamily(session);
   return (
-    <span className={"run-with" + (compact ? " compact" : "")} title="Model and effort for this run, from this bridge's own list; starts on its run setting">
-      <ClaudePicker box={box} value={value} onChange={onChange} compact={compact} />
+    <span className={"run-with" + (compact ? " compact" : "")} title={fam ? "This thread keeps the model and effort of its first run" : "Model and effort for this run, from this bridge's own list; starts on its run setting"}>
+      {fam === undefined ? <span className="muted small">loading the thread's model</span>
+        : fam ? <span className="family-kept small" data-family={fam.root}>{[fam.box, fam.runner === "claude" ? "Claude" : fam.runner, shortModel(fam.model), fam.effort].filter(Boolean).join(" · ")} · kept from the first run</span>
+        : <ClaudePicker box={box} value={value} onChange={onChange} compact={compact} />}
       {fresh && (
         <select value={value.fresh ?? "auto"} onChange={(e) => onChange({ ...value, fresh: e.target.value as Fresh })} aria-label="fresh session with a handoff"
           title="A fresh session with a handoff keeps turns fast; auto follows the size rule on the Runs tab">
@@ -412,7 +418,7 @@ export function MessageBox({ s, runs }: { s: Session; runs: Run[] }) {
           setError("");
         }}
       />
-      <RunWithPicker box={s.machine} value={w} onChange={setW} fresh />
+      <RunWithPicker box={s.machine} value={w} onChange={setW} fresh session={s.id} />
       {error && <p className="bad small">{error}</p>}
       <p className="small">
         <StatusLine check={check} />{" "}
@@ -461,7 +467,7 @@ export function PlanFromSession({ s, runs }: { s: Session; runs: Run[] }) {
       <textarea rows={3} value={goal} placeholder="Goal for the new plan (optional). The session's record is read as data and the plan focuses on this goal."
         onChange={(e) => (setGoal(e.target.value), setError(""))} />
       <IntentBox id={`planfrom.${s.id}`} value={intent} set={setIntent} skip={["goal"]} />
-      <RunWithPicker box={s.machine} value={w} onChange={setW} />
+      <RunWithPicker box={s.machine} value={w} onChange={setW} session={s.id} />
       {error && <p className="bad small">{error}</p>}
       <button className="primary" disabled={going} onClick={() => planFromSession(s, goal, filledIntent(intent), w).then(() => (setGoal(""), clearIntent())).catch((e) => setError(String(e?.code ?? e)))}>
         {going ? "Reading" : "Plan from this session"}
