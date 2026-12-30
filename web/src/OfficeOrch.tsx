@@ -189,7 +189,8 @@ function PlanRow({ plan, steps, tower, onFloor }: { plan: Plan; steps: PlanStep[
  * agent which user can ask this leader to get the report from other projects"; 2026-12-25: "build the ask box"). One ask
  * starts one free session that reads the projects' records, read-only, and posts its report as a result card; the asks
  * sent from this browser stand under the box, each with its state and its answer. The same look and fields as Start. */
-export function AskSheet({ items, onClose, onOpenItem, onOpenSession }: { items: InboxItem[]; onClose: () => void; onOpenItem?: (id: string) => void; onOpenSession?: (id: string) => void }) {
+export function AskSheet({ items, onClose, onOpenItem, onOpenSession, onStatus }: { items: InboxItem[]; onClose: () => void; onOpenItem?: (id: string) => void; onOpenSession?: (id: string) => void;
+  /** PREVIEW the report flight: "start" on the press of Report on every project, "run" with its run id, "fail" */ onStatus?: (k: "start" | "run" | "fail", id?: string) => void }) {
   const { t, setRaw, bridges } = useRunTarget("", true);
   const [text, setText] = useDraft("ask.report");
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [folder, setFolder] = useState("");
@@ -198,14 +199,18 @@ export function AskSheet({ items, onClose, onOpenItem, onOpenSession }: { items:
   const path = folders.some((f) => f.path === folder) ? folder : folders[0]?.path || "";
   // fixed: the one-press status report (the owner, 2026-12-25: "box and report dialog to report the status or ask the leader to report")
   const go = async (fixed?: string) => {
+    // PREVIEW the report flight (the owner, 2026-12-31): the press of Report on every project starts it; check builds only:
+    // sessionStorage aad.office.rf.dry = 1 starts the flight with no run (the checks hold every write)
+    const flight = fixed === STATUS_ASK ? onStatus : undefined; let dry = false; try { dry = sessionStorage.getItem("aad.office.rf.dry") === "1"; } catch { /* no storage */ }
+    if (flight && dry) { flight("start"); flight("run", ""); return; }
     if (t.why) return setError(t.why);
     if (!(fixed ?? text).trim()) return setError("Write what you want to know first.");
     if (!path) return setError(`No work folder on ${t.box}. Add one in its bridge settings.`);
-    setBusy(true);
+    setBusy(true); flight?.("start");
     try {
-      const q = (fixed ?? text).trim(), id = await startRun(t.box, path, leaderPrompt(q), { model: t.model, effort: t.effort }, true, false, { ownerText: q });
+      const q = (fixed ?? text).trim(), id = await startRun(t.box, path, leaderPrompt(q), { model: t.model, effort: t.effort }, true, false, { ownerText: q }); flight?.("run", id);
       setAsked(askedAdd({ id, q, at: new Date().toISOString() })); announce("Asked the Report leader"); if (!fixed) setText("");
-    } catch (e) { setError(err(e)); }
+    } catch (e) { setError(err(e)); flight?.("fail"); }
     setBusy(false);
   };
   return (

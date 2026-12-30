@@ -38,6 +38,7 @@ import { FloorRows, WarmFloors, type Anchors } from "./OfficeFloorRows";
 import { GalaxyView } from "./OfficeGalaxy";
 import { AskSheet, UxAskSheet, NowPanel, OrderDock, PanelHead, RUN_AT_WORK, RUN_HELD, Row, RunStrip, runTime, useDraft, type Panel } from "./OfficeOrch";
 import { ProjectReport } from "./ProjectReport";
+import { FlightBar, TotalReport, type Flight, type FlightCtl } from "./ReportFlightUI";
 import { officeBack, type OfficeWhere } from "./officeNav";
 import { OfficeNavProvider, useOfficeNav, type OfficeNav, type Pane } from "./OfficePane";
 import { ItemPane } from "./OfficeItem";
@@ -70,7 +71,7 @@ type Where = OfficeWhere;
 /** The live town under every level (the owner, 2026-12-18: "zoom in will match the style and no glitch for user to see"):
  * the floor hands its robots to it through this link. */
 type Bots = { roles: RoleNow[]; onRole: (r: Role) => void } | null;
-type WorldLink = { setBots?: (b: Bots) => void; setLanded?: (at: string) => void; anchors?: Anchors; canvas?: () => HTMLCanvasElement | null };
+type WorldLink = { setBots?: (b: Bots) => void; setLanded?: (at: string) => void; anchors?: Anchors; canvas?: () => HTMLCanvasElement | null; flight?: FlightCtl };
 type Level = { kind: "town" | "street" | "cut" | "ship" | "ux"; id: string; n?: number; N?: number };
 const KEY = "aad.office.where";
 // the Office theme (the owner, 2026-12-17: "create this theme into my office to use as galaxy theme"): town or galaxy
@@ -277,6 +278,13 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
   // where the camera has landed ("street:<project>"): the building's front and floor list show only then
   const [landed, setLanded] = useState("");
   link.current.setLanded = setLanded;
+  // PREVIEW the report flight (the owner, 2026-12-31): from the press of Report on every project until the Total report opens
+  const [flight, setFlight] = useState<Flight | null>(null);
+  const onStatus = (k: "start" | "run" | "fail", id?: string) => {
+    if (k === "start") { const f = link.current.flight; if (!f?.start()) return; f.end(() => setFlight((x) => x && { ...x, done: true })); setPanel(null); setPanes([]); setWaitsOpen(false);
+      setFlight({ run: "", at: new Date().toISOString(), back: false, done: false }); }
+    else if (k === "run") setFlight((x) => x && { ...x, run: id ?? "" });
+    else { link.current.flight?.ret(true); setFlight((x) => x && { ...x, back: true }); } };
   const depth = depthOf(w);
   const wrapRef = useRef<HTMLDivElement>(null), oldRef = useRef<HTMLDivElement>(null), newRef = useRef<HTMLDivElement>(null);
   const tap = useRef<Box | null>(null); // the tapped thing, in the level's own coordinates
@@ -461,7 +469,9 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
       <BridgeChip b={bridges} onOpen={() => nav.open({ kind: "bridge" })} />
       {panel?.kind === "now" && <NowPanel names={sessionNames} show={panel.show} live={workRuns} free={freeLive} held={heldRuns} failed={failed24} plans={plans} steps={steps ?? []} towers={towers}
         onClose={() => setPanel(null)} onFloor={(project, id) => { setPanel(null); go({ at: "floor", project, plan: id, view: "office" }); }} onOpenSession={onOpenSession} />}
-      {panel?.kind === "ask" && w.at === "ship" && <AskSheet items={results ?? []} onClose={() => setPanel(null)} onOpenItem={onOpenItem} onOpenSession={onOpenSession} />}
+      {panel?.kind === "ask" && w.at === "ship" && <AskSheet items={results ?? []} onClose={() => setPanel(null)} onOpenItem={onOpenItem} onOpenSession={onOpenSession} onStatus={onStatus} />}
+      {flight && !flight.done && <FlightBar f={flight} ctl={link.current.flight} items={results ?? []} onBack={() => setFlight((x) => x && { ...x, back: true })} />}
+      {flight?.done && landed === "ship:" && w.at === "ship" && <TotalReport f={flight} items={results ?? []} onClose={() => setFlight(null)} onOpenItem={onOpenItem} />}
       {panel?.kind === "report" && w.at === "ship" && <ProjectReport project={panel.project} onClose={() => setPanel(null)} onOpenItem={onOpenItem}
         onWalk={(id) => { setPanel(null); go({ at: "building", project: id }); }} />}
       {panel?.kind === "uxask" && w.at === "ux" && <UxAskSheet projects={inUse(uxAskProjects ?? [])} items={results ?? []} onClose={() => setPanel(null)} onOpenItem={onOpenItem} onOpenSession={onOpenSession} />}
@@ -521,7 +531,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
           </div>
         )}
         {/* the hall inside the mothership: the corner only (≡, Back, the place), once the camera has landed */}
-        {w.at === "ship" && landed === "ship:" && (
+        {w.at === "ship" && landed === "ship:" && !(flight && !flight.done) && (
           <div className="ow-over ow-over-b ow-over-s" key="ship">
             <div className="ow-head ow-head-c">
               <OfficeMenu onWaits={() => showWaits(true)} items={open} stats={[["Projects", String(towers.length)]]} />
@@ -619,6 +629,7 @@ function Town({ towers, onPick, onShip, onUx, onUxAsk, onAsk, onReport, menu, le
     scene.current.uxTap(() => { if (!dragged.current) onUxRef.current?.(); }, () => { if (!dragged.current) onUxAskRef.current?.(); }, (pid) => { if (!dragged.current && towersRef.current.some((x) => x.id === pid)) pickRef.current(pid); });
     scene.current.shipTags(shipTag.current, leaderTag.current);
     (window as unknown as { __town?: unknown }).__town = scene.current; // read by the Office checks, as the galaxy's __galaxy
+    if (link) link.current.flight = scene.current.reportFlight;
     scene.current.land((k, id) => link?.current.setLanded?.(k + ":" + id));
     if (link) { link.current.anchors = (id, n, mx) => scene.current?.anchors(id, n, mx) ?? null; link.current.canvas = () => box.current?.querySelector("canvas") ?? null; }
     return scene.current;

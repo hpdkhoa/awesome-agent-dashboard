@@ -12,6 +12,7 @@ import type { RoleNow } from "./floorSim";
 import { avenuesOf, makeWalk, WALK, type FreeSess, type Hall } from "./freeWalk";
 import { grownTown, greenOf, chainsOf, type Grow } from "./grow";
 import { tagsAll, nearPx } from "./tagMode";
+import { makeReportFlight, type RfHouse } from "./reportFlight";
 export type TownFloor = { id: string; working: number; waits: number };
 /** slot: its number in the whole project list, archived ones counted, so a house stands where it stood when another is archived */
 export type TownTower = { id: string; name: string; colour: string; floors: TownFloor[]; slot?: number };
@@ -202,6 +203,8 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const { man, bin } = await assets;
   const FREE = !!(man as unknown as { free?: boolean }).free, HK = (man as unknown as { housek?: number }).housek ?? 1;
   const eng = st.eng; eng.set_mode(4);
+  // PREVIEW the report flight (reportFlight.ts): jets to every house, pods on the UI/UX-failed ones, back into the ship
+  const rf = makeReportFlight(eng as unknown as Parameters<typeof makeReportFlight>[0], base); let rfEnd: (() => void) | null = null;
   const id: Record<string, number> = {}, mesh: Record<string, M3> = {};
   for (const m of man.meshes) { mesh[m.name] = m; id[m.name] = eng.add_mesh(new Uint8Array(bin, m.v0, m.nv * 24), new Uint32Array(bin, man.vbytes + m.i0, m.ni)); }
   // PREVIEW (branch mothership-preview; the owner, 2026-12-24: "I want the mothership is a 3D like the city", "make the ship
@@ -690,7 +693,14 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       flyU = u; if (u >= 1) { fly = null; landT = now; landCb?.(focus.kind, focus.id); } }
     if (view.spin) { const u = Math.min(1, (now - view.spin.t0) / 450), e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2; view.yaw = view.spin.from + (view.spin.to - view.spin.from) * e; if (u >= 1) { view.yaw = view.spin.to; view.spin = null; } }
     const dt = lastNow ? Math.min(100, now - lastNow) : 16; lastNow = now;
-    if (fly || view.spin) syncGoal();
+    { const rc = rf.cam(); if (rc) { Object.assign(view, rc); fly = null;
+      // the flight's camera never sits in the ship's hull: with its eye in the hull's box (ship space, 2 units of margin) it
+      // comes nearer its target until the eye is out (not on the way out of the hall, which starts inside the ship)
+      const m = mesh.ship; if (ship && m) { const c = Math.cos(SHIP.yaw), sn = Math.sin(SHIP.yaw), K = SHIPK, lo = [m.lo[0] - 2, m.lo[1] - 2, m.lo[2] - 2], hi = [m.hi[0] + 2, m.hi[1] + 2, m.hi[2] + 2];
+        const loc = (p: number[]): number[] => { const dx = p[0] - SHIP.x, dy = p[1] - SHIP.y; return [(c * dx + sn * dy) / K, (-sn * dx + c * dy) / K, (p[2] - SHIP.zn) / K]; };
+        const hits = () => { const a = loc(eyeOf()); return a.every((v, q) => v > lo[q] && v < hi[q]); };
+        if (!rf.leaving(performance.now() / 1000)) for (let q = 0; q < 24 && hits(); q++) view.dist *= 0.9; } } }   // the report flight holds the camera
+    if (fly || view.spin || rf.active()) syncGoal();
     else { const a = 1 - Math.exp(-dt / 70); // 70 ms time constant: the view follows the hand, without the steps
       view.tx += (goal.tx - view.tx) * a; view.ty += (goal.ty - view.ty) * a; view.yaw += (goal.yaw - view.yaw) * a; view.pitch += (goal.pitch - view.pitch) * a;
       view.dist *= Math.pow(goal.dist / view.dist, a); }
@@ -813,22 +823,24 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
         for (let j = 0; j < 5; j++) { const o = (j - 2) * c.s * 0.62, w = c.s * (1 - 0.14 * Math.abs(j - 2)) * (j % 2 ? 0.8 : 1); put(puffId, trsS(x + o * Math.cos(c.k), y + o * Math.sin(c.k), c.z + (j % 2 ? 0.5 : 0) * c.s * 0.3, c.k, w, w * 0.8, w * 0.42)); } }
       // the circle's middle glides to the far side of the town from the camera; the ship flies the circle, nose first
       // in the hall view the ship stops where it is and comes level (lv 0 to 1); its circle's middle stays put
-      const inShip = focus.kind === "ship"; SHIP.lv += ((inShip ? 1 : 0) - SHIP.lv) * (1 - Math.exp(-dt / 220)); if (SHIP.lv > 0.999) SHIP.lv = 1; if (SHIP.lv < 0.001) SHIP.lv = 0;
-      if (!inShip) { SHIP.cx += (-7 * BK * Math.cos(view.yaw) - SHIP.cx) * 0.012; SHIP.cy += (-7 * BK * Math.sin(view.yaw) - SHIP.cy) * 0.012; }
-      const a = SHIP.hold ?? t * 0.07 + SHIP.off, cz = Math.cos(a), sz = Math.sin(a); SHIP.a = a; SHIP.x = SHIP.cx + SHIP.r * cz; SHIP.y = SHIP.cy + SHIP.r * sz; SHIP.yaw = a + Math.PI / 2;
+      const inShip = focus.kind === "ship", rfO = rf.hallOpen(t); SHIP.lv += ((inShip || rfO > 0 ? 1 : 0) - SHIP.lv) * (1 - Math.exp(-dt / 220)); if (SHIP.lv > 0.999) SHIP.lv = 1; if (SHIP.lv < 0.001) SHIP.lv = 0;
+      const rs = rf.ship();   // the report flight steers the ship
+      if (!inShip && !rs) { SHIP.cx += (-7 * BK * Math.cos(view.yaw) - SHIP.cx) * 0.012; SHIP.cy += (-7 * BK * Math.sin(view.yaw) - SHIP.cy) * 0.012; }
+      if (rs) { SHIP.x = rs.x; SHIP.y = rs.y; SHIP.yaw = rs.yaw; } else { const a = SHIP.hold ?? t * 0.07 + SHIP.off, cz = Math.cos(a), sz = Math.sin(a); SHIP.a = a; SHIP.x = SHIP.cx + SHIP.r * cz; SHIP.y = SHIP.cy + SHIP.r * sz; SHIP.yaw = a + Math.PI / 2; }
       // the ship's own matrix: turned to its heading, banked into its turn; every moving part rides on it
-      const z = SHIP.z + Math.sin(t * 0.35) * 0.3 * (1 - SHIP.lv), cy2 = Math.cos(SHIP.yaw), sy2 = Math.sin(SHIP.yaw), roll = -0.11 * (1 - SHIP.lv), cr = Math.cos(roll), sr = Math.sin(roll);
+      const z = SHIP.z + Math.sin(t * 0.35) * 0.3 * (1 - SHIP.lv), cy2 = Math.cos(SHIP.yaw), sy2 = Math.sin(SHIP.yaw), roll = rs ? rs.roll : -0.11 * (1 - SHIP.lv), cr = Math.cos(roll), sr = Math.sin(roll);
       const K = SHIPK, SM = [cy2 * K, sy2 * K, 0, 0, -sy2 * cr * K, cy2 * cr * K, sr * K, 0, sy2 * sr * K, -cy2 * sr * K, cr * K, 0, SHIP.x, SHIP.y, z, 1];
       SHIP.zn = z;
       // the cut: a level plane comes down from above the spires to the deck while the camera flies in (all above it goes,
       // the hull shows its inner side); then the hall rises from its floor; then its people stand in it
       const HMn = hallMan, A = HMn?.at ?? HALL_AT, cutZ = HMn?.cut ?? 1.73, topZ = (mesh.ship?.hi[2] ?? 20) + 0.5;
-      const open = inShip ? (fly ? smooth((flyU - 0.06) / 0.5) : 1) : 0, rise = inShip && HMn && SHIP.lv > 0.98 ? (fly ? smooth((flyU - 0.58) / 0.34) : 1) : 0;
+      // the report flight's way out: the hall sinks into its floor, then the deck closes over it (the way in, backwards)
+      const open = inShip ? (fly ? smooth((flyU - 0.06) / 0.5) : 1) : smooth(rfO / 0.7), rise = (inShip || rfO > 0) && HMn && SHIP.lv > 0.98 ? (inShip ? (fly ? smooth((flyU - 0.58) / 0.34) : 1) : smooth((rfO - 0.5) / 0.5)) : 0;
       const cutW = open > 0 ? z + K * (topZ + (cutZ - topZ) * open) : 0;
       put(id.ship, SM, 0, 0, 1, 1, 1, cutW); shipM = SM;
       hallAt = {}; hallFt = {}; hallScr = null; hallQuad = null; leaderAt = null; leaderFt = null; hallWalls = ""; hallOver = 0; hallPer = [];
       if (rise > 0 && HMn) {
-        const hid = (n: string) => id["shiphall|" + n], pk = HMn.pk * K, live = rise >= 1 && flyU > 0.9;
+        const hid = (n: string) => id["shiphall|" + n], pk = HMn.pk * K, live = (inShip ? rise >= 1 : rise > 0.97) && flyU > 0.9;
         // one hall, or two: the projects fill both evenly in the town's order, the first half in hall 1 (the owner's pick
         // "C. Split over both halls")
         const halls: { m: HallPart; n: string }[] = HMn.hall2 && hid("hall2") !== undefined ? [{ m: HMn, n: "hall" }, { m: HMn.hall2, n: "hall2" }] : [{ m: HMn, n: "hall" }];
@@ -873,6 +885,8 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       const shieldK = 1 - open, deckOnly = open > 0.5;
       // the void shield: 5 s on, 5 s off. On: the light runs from the bow to the stern in 0.9 s, then holds, with a slow
       // flicker and a ripple that runs down the hull every 1.7 s. Off: it folds back from the stern to the bow in 0.6 s.
+      // the report flight's camera inside the shield's egg sees it as a wash over the whole view: there it is not drawn
+      const eyeOut = (() => { if (!rf.active()) return 1; const dx = e[0] - SHIP.x, dy = e[1] - SHIP.y, lx = (cy2 * dx + sy2 * dy) / SHIPK + 0.6, ly = (-sy2 * dx + cy2 * dy) / SHIPK, lz = (e[2] - z) / SHIPK - SHZ; return (lx / SHA) ** 2 + (ly / SHB) ** 2 + (lz / SHC) ** 2 > 1.05 ? 1 : 0; })();
       if (shieldIds.length) { const ph = SHIELD.hold ?? (t % (S_ON + S_OFF)), SMs = mulM(SM, trs(-0.6, 0, SHZ)); SHIELD.on = ph < S_ON ? 1 : 0;
         const sm = (v: number) => { const c = Math.max(0, Math.min(1, v)); return c * c * (3 - 2 * c); };
         for (let b = 0; b < NB; b++) { const u = (b + 0.5) / NB; let g = 0;
@@ -881,7 +895,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
             if (ph < S_ON + S_OUT) g = sm((fq - u) / S_SOFT) * steady + (f < 1.3 ? 0.9 * Math.exp(-Math.pow((u - fq + S_SOFT / 2) * 5, 2)) * sm(f * 6) : 0); }
           else if (ph < S_ON) { const f = ph / S_IN; g = u < f ? steady + 2.2 * Math.exp(-Math.pow((u - f) * 10, 2)) : 0; }
           else if (ph < S_ON + S_OUT) { const f = 1 - (ph - S_ON) / S_OUT; g = u < f ? 0.62 + 2.6 * Math.exp(-Math.pow((u - f) * 10, 2)) : 0; }
-          if (view.tod !== "night") g *= SDAY; g *= shieldK; if (g > 0.004) put(shieldIds[b], SMs, 0, 0, g, g, g); } }
+          if (view.tod !== "night") g *= SDAY; g *= shieldK * eyeOut; if (g > 0.004) put(shieldIds[b], SMs, 0, 0, g, g, g); } }
       // the great turrets sweep slowly, each in its own time; the radar turns; the running lights pulse, the white ones flash
       // in the hall view only what stands on the deck stays (the turrets before the hall), nothing that stood on what is cut off
       for (const q of ship.turrets) if (!deckOnly || q[2] <= cutZ + 0.05) put(id["ship:turret"], mulM(SM, trs(q[0], q[1], q[2], q[4] * Math.PI / 180 + 0.5 * Math.sin(t * 0.22 + q[5]), 0, q[3])));
@@ -916,6 +930,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       ws.forEach((w, i) => { if (roomFile["core-bots"] !== "ok") return;
         person("core-bots|", LOOKS[w.look], w.x, w.y, 0.012, WK, w.face, poseOf("move", t, w.walked / WK, i));
         walkAt.push({ id: w.id, x: w.x, y: w.y, z: 0.012 + WK * (RIG.height + 0.04) }); }); }
+    rf.frame(t, dt / 1000, put, night === 1, e);
     if (view.wx !== "clear") {
       // drops keep their size on screen: a close view (a floor, a street) gets smaller drops in a smaller box round the camera
       const snow = view.wx === "snow", span = Math.min(26, view.dist * 0.7), ds = Math.max(0.12, Math.min(1, view.dist / 30)), zt = 14 * Math.max(0.3, ds);
@@ -937,7 +952,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     if (dots) order.sort((a, b) => +(tags[a.h.t.id]?.dataset.open === "1") - +(tags[b.h.t.id]?.dataset.open === "1"));
     if (fno % 30 === 1) { const c = cv.getBoundingClientRect(), host = cv.closest(".ow-world") ?? document;   // the ask box and the dock stand in the Office's outer box, beside the stage
       const zone = (sel: string, at: ParentNode = host) => [...at.querySelectorAll<HTMLElement>(sel)].filter((q) => q.getClientRects().length).map((q) => { const r = q.getBoundingClientRect(); return [(r.left - c.left) / cw * VW, (r.top - c.top) / chh * VH, (r.right - c.left) / cw * VW, (r.bottom - c.top) / chh * VH]; });
-      coverZ = zone(".oo-ask"); dockZ = zone(".oo-dock, .oo-hud"); cornerZ = [...zone(".ow-head-c > *"), ...zone(".split-leave", document)]; barZ = zone(".oo-strip:not(.oo-inline)"); }
+      coverZ = zone(".oo-ask"); dockZ = zone(".oo-dock, .oo-hud, .rf-bar"); cornerZ = [...zone(".ow-head-c > *"), ...zone(".split-leave", document)]; barZ = zone(".oo-strip:not(.oo-inline)"); }
     const covered = (x0: number, y0: number, x1: number, y1: number) => coverZ.some((q) => x0 < q[2] && q[0] < x1 && y0 < q[3] && q[1] < y1);
     if (dots || !inHall) placed.push(...dockZ);
     if (!inHall) placed.push(...cornerZ);   // no name under the corner's ≡ and "Town · North" chips (seen on the phone, 2026-12-27)
@@ -983,7 +998,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     // The ship's tag is the way into the hall, so it never leaves the canvas: with the ship past an edge it waits at that edge
     // (under the corner chips at the top), as long as the ship is before the camera
     // it takes its place before the houses' names, so it is never the one pushed away
-    if (ship && shipM) { const q = xf(shipM, [HALL_AT[0], 0, 7.4, 1]); stand({ el: shipTag, p: proj([q[0], q[1], q[2]]), on: focus.kind === "town", pin: true }); }
+    if (ship && shipM) { const q = xf(shipM, [HALL_AT[0], 0, 7.4, 1]); stand({ el: shipTag, p: proj([q[0], q[1], q[2]]), on: focus.kind === "town" && !rf.active(), pin: true }); }
     // a low canvas (a phone on its side, Present on a phone) has no free row left after the dots: there the leader's name goes first
     const leader: Stand = { el: leaderTag, p: leaderAt ? proj(dots && leaderFt ? leaderFt : leaderAt) : null, on: inHall, under: dots && !!leaderFt, key: true }, leadFirst = dots && inHall && chh < 480;
     if (leadFirst) stand(leader);
@@ -1423,7 +1438,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     layout: () => ({ houses: H.length, projects: T.length, grown: grownN, streets: L.segs.length, d: +D.toFixed(2), half: +HALF.toFixed(2), green: greenN, segs: L.segs.map((s) => [s.x0, s.y0, s.x1, s.y1]), at: H.map((h) => [h.t.id, +h.x.toFixed(3), +h.y.toFixed(3)]) }),
     /** the house under a point of the view (1280 x 720 units): the nearest box the ray enters */
     hit: (vx: number, vy: number) => {
-      if (focus.kind !== "town") return null;
+      if (focus.kind !== "town" || rf.active()) return null;
       const { o, d } = ray(vx, vy); let best: string | null = null, bt = 1e9;
       // the Free work hall answers as "__hall" (its own box, the lot's half size round it)
       const boxes: [string, number[], number[]][] = hall && mesh.hall ? [["__hall", [hall.x - hall.lot, hall.y - hall.lot, 0], [hall.x + hall.lot, hall.y + hall.lot, mesh.hall.hi[2] + 0.4]]] : [];
@@ -1456,10 +1471,10 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     weather: (w: Wx) => { view.wx = w; },
     state: () => ({ tod: view.tod, wx: view.wx }),
     /** drag: move the target over the ground (view units) */
-    pan: (dx: number, dy: number) => { if (focus.kind !== "town" || fly) return; const a = ground(VW / 2, VH / 2), b = ground(VW / 2 - dx, VH / 2 - dy); if (a && b) { goal.tx += b[0] - a[0]; goal.ty += b[1] - a[1]; clampGoal(); } },
+    pan: (dx: number, dy: number) => { if (focus.kind !== "town" || fly || rf.active()) return; const a = ground(VW / 2, VH / 2), b = ground(VW / 2 - dx, VH / 2 - dy); if (a && b) { goal.tx += b[0] - a[0]; goal.ty += b[1] - a[1]; clampGoal(); } },
     /** drag: turn and tilt round the target (the owner: "drag to change the angle view like the galaxy style") */
-    orbit: (dx: number, dy: number) => { if (focus.kind === "street" || fly) return; if (view.spin) { view.yaw = view.spin.to; view.spin = null; syncGoal(); } goal.yaw -= dx * 0.006; goal.pitch += dy * 0.005; clampGoal(); },
-    zoomAt: (f: number, vx: number, vy: number) => { if (fly) return; if (focus.kind === "cut" || focus.kind === "ship" || focus.kind === "ux") { goal.dist /= f; clampGoal(); return; } if (focus.kind !== "town") return; const g0 = ground(vx, vy); goal.dist /= f; if (g0) { const k = 1 - 1 / f; goal.tx += (g0[0] - goal.tx) * k; goal.ty += (g0[1] - goal.ty) * k; } clampGoal(); },
+    orbit: (dx: number, dy: number) => { if (focus.kind === "street" || fly || rf.active()) return; if (view.spin) { view.yaw = view.spin.to; view.spin = null; syncGoal(); } goal.yaw -= dx * 0.006; goal.pitch += dy * 0.005; clampGoal(); },
+    zoomAt: (f: number, vx: number, vy: number) => { if (fly || rf.active()) return; if (focus.kind === "cut" || focus.kind === "ship" || focus.kind === "ux") { goal.dist /= f; clampGoal(); return; } if (focus.kind !== "town") return; const g0 = ground(vx, vy); goal.dist /= f; if (g0) { const k = 1 - 1 / f; goal.tx += (g0[0] - goal.tx) * k; goal.ty += (g0[1] - goal.ty) * k; } clampGoal(); },
     fit: () => go({ ...WHOLE, dist: WHOLE.dist * wide() }),
     home: () => go({ ...HOME, dist: HOME.dist * wide() }),
     /** PREVIEW: the camera on the mothership (turn, tilt, distance), free of the town's limits; hold the ship at a point of its circle (null = fly) */
@@ -1489,6 +1504,23 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     uxHallNow: () => ({ file: !!uxMan, live: uxLive, apps: UXL.length, standing: uxHead.filter(Boolean).length, leader: !!uxLead, over: uxOver, rule: Object.fromEntries(Object.entries(uxS.rule).map(([k, v]) => [k, v.st + ":" + v.n])), at: uxS.at,
       cols: UXT.cols, shown: UXT.shown, hidden: UXT.hidden, cross: UXT.cross, k: UXHK, r: (uxMan?.out ?? 0) * UXHK, floor: UXHZ }),
     uxNow: () => ({ tower: !!tower, kind: UTK, k: UXK, x: TW.x, y: TW.y, top: tower ? tower.top * UXK : 0, lamp: tower ? tower.lamp[2] * UXK : 0, fx: !!uxFx, on: TW.on, state: TW.state, yaw: TW.yaw, apps: Object.keys(UXA).length, stops: uxStops().map((h) => h.t.id), tallest: Math.max(...H.map((h) => mesh["house:" + h.style]?.hi[2] ?? 0)) * HK, half: HALF, islr: ISLR, at: UXAT, tags: [TW.tag, TW.mark].map((e) => (e ? e.style.visibility + "|" + e.innerText : null)) }),
+    /** PREVIEW the report flight (the owner, 2026-12-31): start it from the Report hall (or the town, for the checks); ret()
+     *  when the report card came (fast for Skip); end(cb) is called when the camera starts its way back into the hall */
+    reportFlight: {
+      start: () => { if (!ship) return false;
+        const failed = new Set([...UXL.filter((x) => (x.walls ?? 0) > 0).map((x) => x.pid), ...Object.entries(UXA).filter(([, v]) => (v.fails ?? 0) > 0).map(([k]) => k)]);
+        const hs: RfHouse[] = H.map((h) => { const m = mesh["house:" + h.style]; return { id: h.t.id, x: h.x, y: h.y, top: (m?.hi[2] ?? 2) * HK, r: Math.max(m?.hi[0] ?? 1.3, m?.hi[1] ?? 1.3) * HK,
+          work: h.t.floors.some((f) => f.working > 0), waits: h.t.floors.some((f) => f.waits > 0), fail: failed.has(h.t.id) }; });
+        if (SHIP.hold === null) SHIP.hold = SHIP.a;
+        const cx = hs.reduce((a, h) => a + h.x, 0) / (hs.length || 1), cy = hs.reduce((a, h) => a + h.y, 0) / (hs.length || 1), ext = Math.max(12, ...hs.map((h) => Math.hypot(h.x - cx, h.y - cy) + h.r + 4));
+        const th = Math.tan(FOV / 2), asp = Math.max(0.45, Math.min(1.8, view.aspect)), over = { tx: cx, ty: cy, tz: 1, yaw: view.yaw, pitch: 0.62, dist: Math.min(ext / (th * Math.min(asp, 1.6)) * 1.1, HOME.dist * wide()) };   // the whole town, never farther than its home view (fog)
+        rf.onEnd(() => { focus = { kind: "town", id: "" }; api.focus("ship"); rfEnd?.(); });
+        rf.start(hs, { x: SHIP.x, y: SHIP.y, z: SHIP.z, yaw: SHIP.yaw, k: SHIPK }, camNow(), over, performance.now() / 1000, wide());
+        fly = null; focus = { kind: "town", id: "" }; lampKey = ""; return true; },
+      ret: (fast = false) => rf.ret(fast),
+      now: () => rf.now(),
+      end: (cb: (() => void) | null) => { rfEnd = cb; },
+    },
     stop: () => { alive = false; cancelAnimationFrame(raf); },
   };
   return api;
