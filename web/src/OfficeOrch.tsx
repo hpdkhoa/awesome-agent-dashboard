@@ -55,7 +55,7 @@ const runTitle = (r: Run, plans: Plan[], names: Map<string, string>) => {
   return (r.sessionId && names.get(r.sessionId)) || (r.ownerText || r.prompt || "Session").split(/\s+/).slice(0, 8).join(" ");
 };
 
-export type Panel = { kind: "now"; show: "live" | "held" | "failed" | "all" } | { kind: "ask" } | { kind: "uxask" } | { kind: "report"; project: string } | null;
+export type Panel = { kind: "now"; show: "live" | "held" | "failed" | "all" } | { kind: "ask" } | { kind: "uxask" } | { kind: "report"; project: string; back?: boolean } | null; // back: opened from the overall report, so closing it goes back there
 
 /** The order dock: + Session, + Plan, the live counts, Now; "–" folds it to one chip of counts. */
 export function OrderDock({ live, held, waits, failed, panel, setPanel, onWaits, waitsOpen, onStart }: { waitsOpen: boolean; onStart?: (plan: boolean) => void; live: number; held: number; waits: number; failed: number; panel: Panel;
@@ -188,8 +188,9 @@ function PlanRow({ plan, steps, tower, onFloor }: { plan: Plan; steps: PlanStep[
 /** The ask box of the Report leader, in the mothership's hall (the owner, 2026-12-24: "the leader will be the main interact
  * agent which user can ask this leader to get the report from other projects"; 2026-12-25: "build the ask box"). One ask
  * starts one free session that reads the projects' records, read-only, and posts its report as a result card; the asks
- * sent from this browser stand under the box, each with its state and its answer. The same look and fields as Start. */
-export function AskSheet({ items, onClose, onOpenItem, onOpenSession }: { items: InboxItem[]; onClose: () => void; onOpenItem?: (id: string) => void; onOpenSession?: (id: string) => void }) {
+ * sent from this browser stand under the box, each with its state and its answer. The same look and fields as Start.
+ * children: the numbers of all projects, over the box (ProjectReport.tsx OverallReport); they show first, with no ask. */
+export function AskSheet({ items, onClose, onOpenItem, onOpenSession, children }: { children?: React.ReactNode; items: InboxItem[]; onClose: () => void; onOpenItem?: (id: string) => void; onOpenSession?: (id: string) => void }) {
   const { t, setRaw, bridges } = useRunTarget("", true);
   const [text, setText] = useDraft("ask.report");
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [folder, setFolder] = useState("");
@@ -209,10 +210,12 @@ export function AskSheet({ items, onClose, onOpenItem, onOpenSession }: { items:
     setBusy(false);
   };
   return (
-    <Popup className="oo-panel oo-start oo-ask" label="Ask the Report leader" focus={false} onClose={onClose}>
-      <PanelHead title="Ask the Report leader" onClose={onClose} />
+    <Popup className="oo-panel oo-start oo-ask" label="Overall report" focus="box" onClose={onClose}>
+      <PanelHead title="Overall report" onClose={onClose} />
+      {children}
+      <h4 className="oo-sub">Ask the Report leader</h4>
       <div className="oo-box">
-        <textarea rows={3} autoFocus value={text} placeholder={`What do you want to know from your projects? (${sendKeyHint()})`}
+        <textarea rows={3} aria-label="Ask the Report leader" value={text} placeholder={`What do you want to know from your projects? (${sendKeyHint()})`}
           onKeyDown={onSendKey(() => go(), busy)} onChange={(e) => { setText(e.target.value); setError(""); }} />
         <div className="oo-tools">
           <RunsOn t={t} bridges={bridges} set={(r) => (setRaw(r), setError(""))} claudeOnly folders={folders} path={path} onFolder={setFolder} />

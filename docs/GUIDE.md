@@ -181,6 +181,8 @@ fullscreen); a phone was not measured:
 | 81 to 120 | 51 / 40 | a crowd of dots | too many: archive now |
 | over 120 | same as 120 | the town has 120 places: a project past them has no house | it works from the Projects tab only |
 
+- In the Report hall the Report leader opens the overall report: plans, steps done, running, failed and waiting over all
+  projects, then a row per project that opens its own report. No run is needed; the box to ask the leader stands under it.
 - The Report hall seats 32 projects; one past that has no avatar there.
 - The town never becomes a picture of itself. From far, only the houses with work or a question and the nearest ones keep
   their names (one name per 72 px of width: about 14 in Split, 25 on a full screen). The rest are dots: grey is quiet,

@@ -37,7 +37,7 @@ import type { RoleNow } from "./office3d/floorSim";
 import { FloorRows, WarmFloors, type Anchors } from "./OfficeFloorRows";
 import { GalaxyView } from "./OfficeGalaxy";
 import { AskSheet, UxAskSheet, NowPanel, OrderDock, PanelHead, RUN_AT_WORK, RUN_HELD, Row, RunStrip, runTime, useDraft, type Panel } from "./OfficeOrch";
-import { ProjectReport } from "./ProjectReport";
+import { OverallReport, ProjectReport } from "./ProjectReport";
 import { officeBack, type OfficeWhere } from "./officeNav";
 import { OfficeNavProvider, useOfficeNav, type OfficeNav, type Pane } from "./OfficePane";
 import { ItemPane } from "./OfficeItem";
@@ -418,6 +418,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
     const up = officeBack(w);
     if (closeLast()) { /* the top popup over the Office is closed */ }
     else if (pane) setPanes([]);
+    else if (panel?.kind === "report" && panel.back) setPanel({ kind: "ask" });
     else if (panel || waitsOpen) { setPanel(null); setWaitsOpen(false); }
     else if (up) go(up);
     else return;
@@ -461,8 +462,9 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
       <BridgeChip b={bridges} onOpen={() => nav.open({ kind: "bridge" })} />
       {panel?.kind === "now" && <NowPanel names={sessionNames} show={panel.show} live={workRuns} free={freeLive} held={heldRuns} failed={failed24} plans={plans} steps={steps ?? []} towers={towers}
         onClose={() => setPanel(null)} onFloor={(project, id) => { setPanel(null); go({ at: "floor", project, plan: id, view: "office" }); }} onOpenSession={onOpenSession} />}
-      {panel?.kind === "ask" && w.at === "ship" && <AskSheet items={results ?? []} onClose={() => setPanel(null)} onOpenItem={onOpenItem} onOpenSession={onOpenSession} />}
-      {panel?.kind === "report" && w.at === "ship" && <ProjectReport project={panel.project} onClose={() => setPanel(null)} onOpenItem={onOpenItem}
+      {panel?.kind === "ask" && w.at === "ship" && <AskSheet items={results ?? []} onClose={() => setPanel(null)} onOpenItem={onOpenItem} onOpenSession={onOpenSession}>
+        <OverallReport projects={towers.map((t) => t.id)} running={workRuns.length + freeLive.length} failed={failed24.length} waits={open.length} onReport={(project) => setPanel({ kind: "report", project, back: true })} /></AskSheet>}
+      {panel?.kind === "report" && w.at === "ship" && <ProjectReport project={panel.project} onClose={() => setPanel(panel.back ? { kind: "ask" } : null)} onOpenItem={onOpenItem}
         onWalk={(id) => { setPanel(null); go({ at: "building", project: id }); }} />}
       {panel?.kind === "uxask" && w.at === "ux" && <UxAskSheet projects={inUse(uxAskProjects ?? [])} items={results ?? []} onClose={() => setPanel(null)} onOpenItem={onOpenItem} onOpenSession={onOpenSession} />}
       {waitsOpen && <WaitsPanel items={waitsOpen === true ? open : open.filter((x) => waitsOpen.includes(x.planId ?? ""))} plans={plans} onOpen={onOpenItem} onClose={() => setWaitsOpen(false)} />}
@@ -718,7 +720,7 @@ function Town({ towers, onPick, onShip, onUx, onUxAsk, onAsk, onReport, menu, le
       </button>
       {/* the leader's tag opens his ask box (the owner, 2026-12-25: "build the ask box") */}
       <button ref={leaderTag} className="ow-label ow-tower-tag ow-free-tag ow-leader-tag" data-ship="leader" style={{ visibility: "hidden" }} onClick={(e) => { e.stopPropagation(); if (!dragged.current) onAsk?.(); }}
-        title="The Report leader: tap to ask him for a report from your projects">
+        title="The Report leader: tap for the overall report of your projects, and to ask him">
         <i className="ow-ship-dot" />Report · Leader<b className="ow-ask">Ask</b>
       </button>
       {bots && bots.roles.map((r) => (

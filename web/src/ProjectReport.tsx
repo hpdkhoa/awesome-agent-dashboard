@@ -59,6 +59,44 @@ const Tile = ({ n, label, cls = "" }: { n: number | string; label: string; cls?:
 const Bar = ({ steps }: { steps: Step[] }) => { const n = steps.length || 1;
   return <span className="pr-bar">{([["d", "done"], ["f", "failed"], ["n", "now"]] as const).map(([c, s]) => <i key={c} className={c} style={{ width: `${(cnt(steps, s) / n) * 100}%` }} />)}</span>; };
 
+/** Every project's numbers added up, and the projects in the order to read them: at work, then waiting for you, then the newest work. */
+export function overallOf(all: ProjectStatus[]) {
+  const steps = all.flatMap((p) => p.plans.flatMap((x) => x.steps)), at = (p: ProjectStatus) => p.plans.reduce((m, x) => (x.updated > m ? x.updated : m), p.newest?.at ?? "");
+  return { plans: all.reduce((n, p) => n + p.plans.length, 0), steps: steps.length, done: cnt(steps, "done"),
+    rows: [...all].sort((a, b) => (b.live.length - a.live.length) || (b.waits.length - a.waits.length) || at(b).localeCompare(at(a))) };
+}
+// each project's last answer, and whether the whole list is open: kept while a project's report is open over the overall one, and when one read fails
+const seen: Record<string, ProjectStatus> = {};
+let listOpen = false;
+/** The Report leader's own numbers: all projects together, then a row per project that opens its report. The same read as a
+ *  project's report, one per project; running, failed and waiting are the dock's counts, so work outside a project is in them. */
+export function OverallReport({ projects, running, failed, waits, onReport }: { projects: string[]; running: number; failed: number; waits: number; onReport: (id: string) => void }) {
+  const [lost, setLost] = useState<number>(), [all, setAll] = useState(listOpen), key = projects.join();
+  useEffect(() => {
+    let live = true, t: ReturnType<typeof setTimeout>;
+    const read = async () => { // the next pass starts after this one ended, so a slow bridge never gets two at once
+      const r = await Promise.all(key.split(",").filter(Boolean).map((id) => projectStatus<ProjectStatus>(id).then((s) => { if (s) seen[id] = s; return !!s; }, () => false)));
+      if (live) { setLost(r.filter((ok) => !ok).length); t = setTimeout(read, REFRESH_MS); } };
+    read(); return () => { live = false; clearTimeout(t); };
+  }, [key]);
+  const ok = projects.flatMap((id) => seen[id] ?? []), o = ok.length && (lost !== undefined || ok.length === projects.length) ? overallOf(ok) : null;
+  return <>
+    <div className="pr-part pr-now"><h4>All projects <em>{projects.length}</em></h4><div className="pr-tiles">
+      <Tile n={o ? o.plans : "–"} label="plans" /><Tile n={o?.steps ? `${o.done}/${o.steps}` : "–"} label="steps done" />
+      <Tile n={running} label="running" cls={running ? "now" : ""} /><Tile n={failed} label="failed 24 h" cls={failed ? "bad" : ""} />
+      <Tile n={waits} label="waiting for you" cls={waits ? "wait" : ""} /></div>
+      {!o && lost === undefined && <p className="pr-none">Reading the projects</p>}
+      {!!lost && <p className="pr-none">{o ? `${lost} of ${projects.length} projects did not answer now; plans and steps show their last numbers, if any.` : "No bridge answered. The report needs the bridge on."}</p>}</div>
+    {o && <div className="pr-part pr-plan"><h4>Projects <em>at work first, then waiting, then newest</em></h4>
+      {(all ? o.rows : o.rows.slice(0, 3)).map((p) => { const steps = p.plans.flatMap((x) => x.steps), bad = p.runs24.failed ?? 0; return (
+        <button key={p.project} className="pr-prow" data-project={p.project} onClick={() => onReport(p.project)}>
+          <span className="pr-pt"><b>{p.name}</b></span><span className="pr-num">{steps.length ? `${cnt(steps, "done")}/${steps.length}` : "no steps"}</span>
+          <span className="pr-m">{steps.length > 0 && <Bar steps={steps} />}<span>{p.plans.length} plan{p.plans.length === 1 ? "" : "s"}</span>{p.live.length > 0 && <span className="pr-at">● {p.live.length} running</span>}
+            {bad > 0 && <span className="bad">{bad} failed</span>}{p.waits.length > 0 && <span className="pr-wb">{p.waits.length} waiting for you</span>}</span></button>); })}
+      {o.rows.length > 3 && <button className="pr-more" onClick={() => setAll(listOpen = !all)}>{all ? "Fewer" : `All ${o.rows.length} projects`}</button>}</div>}
+  </>;
+}
+
 export function ProjectReport({ project, onClose, onWalk, onOpenItem }: { project: string; onClose: () => void; onWalk?: (id: string) => void; onOpenItem?: (id: string) => void }) {
   const [st, setSt] = useState<ProjectStatus | null | undefined>(undefined);
   const [nav, setNav] = useState<{ plan?: string; step?: string }>({});
@@ -125,5 +163,5 @@ export function ProjectReport({ project, onClose, onWalk, onOpenItem }: { projec
             : <p className="pr-none">none yet: made when this project's next run ends</p>}</div></>;
     }
   }
-  return <Popup className="oo-panel oo-start oo-ask pr-panel" label={`Report of ${st?.name ?? "the project"}`} focus={false} onClose={onClose}>{body}</Popup>;
+  return <Popup className="oo-panel oo-start oo-ask pr-panel" label={`Report of ${st?.name ?? "the project"}`} focus="box" onClose={onClose}>{body}</Popup>;
 }
