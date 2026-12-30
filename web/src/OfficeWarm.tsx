@@ -193,7 +193,7 @@ export function OfficeMenu({ items, stats, theme, onTheme, sky = true, onWaits }
             <button key={x} aria-pressed={wm === x} title="W" onClick={() => setWx(x)}>{wxWord(x)}</button>)}</span></div>}
           {/* house tags hidden until the camera comes close, All shows every one (the owner, 2026-12-29: "The default tag of building in office view is hide, the when move move closer the tag will hover close the building, has button to show all.") */}
           {sky && theme !== "galaxy" && <div className="ow-cm-r"><span>Tags</span><span className="ow-cm-seg">
-            <button aria-pressed={!tagAll} title="A house's tag shows when you come close to it" onClick={() => setTagsAll(false)}>Near</button>
+            <button aria-pressed={!tagAll} title="A house's tag shows when you come close to it or point at it" onClick={() => setTagsAll(false)}>Near</button>
             <button aria-pressed={tagAll} title="Show every house's tag" onClick={() => setTagsAll(true)}>All</button></span></div>}
           {stats.map(([k, v, tip]) => <div key={k} className="ow-cm-r" title={tip}><span className="muted">{k}</span><b>{v}</b></div>)}
           <div className="ow-cm-r">{n ? <><span><span className="ow-cm-hold">{n}</span> waiting for you</span><button onClick={() => { setOpen(false); onWaits(); }}>Answer</button></>
@@ -656,7 +656,11 @@ function Town({ towers, onPick, onShip, onUx, onUxAsk, onAsk, onReport, menu, le
   const panMode = useRef(false);
   const onPanel = (t: EventTarget) => !!(t as Element).closest(".oo-panel");
   const down = (e: React.PointerEvent) => { if (onPanel(e.target)) return; pts.current.set(e.pointerId, [e.clientX, e.clientY]); dragged.current = false; panMode.current = e.shiftKey || e.button === 2; if (pts.current.size === 2) { const [a, b] = [...pts.current.values()]; pinch.current = Math.hypot(a[0] - b[0], a[1] - b[1]); } };
+  // the mouse on a house shows its name, and on the name keeps it (a finger has no hover: there the dots open on a tap)
+  const hover = (e: React.PointerEvent) => { const t = e.target as HTMLElement, u = t.tagName === "CANVAS" && e.pointerType !== "touch" ? unit() : null;
+    scene.current?.hover((u ? scene.current.hit((e.clientX - u.r.left) * u.k, (e.clientY - u.r.top) * u.ky) : t.closest<HTMLElement>("[data-tower]")?.dataset.tower) ?? ""); };
   const move = (e: React.PointerEvent) => {
+    if (!pts.current.size) hover(e);
     const was = pts.current.get(e.pointerId), u = unit(); if (!was || !u) return;
     if (dragged.current) moved.current[here()] = true;
     if (pts.current.size >= 2) { const [a0, b0] = [...pts.current.values()]; pts.current.set(e.pointerId, [e.clientX, e.clientY]); const [a, b] = [...pts.current.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -674,7 +678,7 @@ function Town({ towers, onPick, onShip, onUx, onUxAsk, onAsk, onReport, menu, le
     el.addEventListener("wheel", wheel, { passive: false }); return () => el.removeEventListener("wheel", wheel);
   }, []);
   return (
-    <div ref={box} className="ow-fill ow-town" data-tod={tod} data-wx={wx} onContextMenu={(e) => e.preventDefault()} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+    <div ref={box} className="ow-fill ow-town" data-tod={tod} data-wx={wx} onContextMenu={(e) => e.preventDefault()} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => scene.current?.hover("")}>
       {menu && atTown && (
         <div className="ow-head-c ow-tc">
           {menu}

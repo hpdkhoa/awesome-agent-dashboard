@@ -554,6 +554,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   // and the order dock (on a phone no dot, name or walker tag stands on it); the owner, 2026-12-25: "Hide covered names
   // while the box is open", "Add the dock to the phone keep-out zone"
   let coverZ: number[][] = [], dockZ: number[][] = [], cornerZ: number[][] = [], barZ: number[][] = [];
+  let hoverId = "";   // the house under the mouse: its name shows, near or not
   let tagNear: { id: string; px: number; near: boolean; shown: boolean; waits: number }[] = [];   // the house tags' near rule now (the checks read it)
   let hallAt: Record<string, V3> = {}, leaderAt: V3 | null = null, leaderFt: V3 | null = null, hallWalls = "", hallOver = 0, hallOnFloor = 0, hallQuad: number[][] | null = null, hallPer: number[] = [];
   // the avatars' feet, and the hall on screen (its top edge, its bottom edge, its middle, in view units): the names stand
@@ -984,16 +985,16 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     if (leadFirst) stand(leader);
     // in the town (not as phone dots) a house's tag is hidden until the camera comes close: it shows when the house stands
     // at least nearPx() tall on screen, hides again under 85% of it; a house that waits on the owner keeps its tag and its !
-    // (the 2026-12-20 "!" order, held until the owner picks); the ≡ menu's "All" shows every tag
+    // (the 2026-12-20 "!" order, held until the owner picks), the one under the mouse shows its own; the ≡ menu's "All" shows every tag
     const nearOn = !dots && !inHall && focus.kind === "town" && !tagsAll(), NP = nearPx(), tn: typeof tagNear = [];
     for (const o of order) {
-      const el = tags[o.h.t.id]; if (!el) continue; const p = o.top;
+      const el = tags[o.h.t.id]; if (!el) continue; const p = o.top, over = o.h.t.id === hoverId;
       if (focus.kind !== "town" && !inHall) { el.style.visibility = "hidden"; continue; }
       if (!p || p[0] < -50 || p[0] > VW + 50 || p[1] < -50 || p[1] > VH + 50) { el.style.visibility = "hidden"; continue; }
       if (nearOn) { const px = o.base && o.foot ? (o.base[1] - o.foot[1]) / VH * chh : 0, was = el.dataset.near === "1", near = px >= (was ? NP * 0.85 : NP);
         if (near !== was) { if (near) el.dataset.near = "1"; else delete el.dataset.near; }
-        tn.push({ id: o.h.t.id, px: Math.round(px), near, shown: near || o.waits > 0, waits: o.waits });
-        if (!near && o.waits === 0) { el.style.visibility = "hidden"; continue; } }
+        tn.push({ id: o.h.t.id, px: Math.round(px), near, shown: near || over || o.waits > 0, waits: o.waits });
+        if (!near && !over && o.waits === 0) { el.style.visibility = "hidden"; continue; } }
       else if (el.dataset.near) delete el.dataset.near;
       const free = el.dataset.open !== "1" && !(el === document.activeElement && el.matches(":focus-visible")); let far = free && ++named > most;
       // no row left for its name: a dot, never a name cut at the edge or under the dock
@@ -1407,6 +1408,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     camAt: (x: number, y: number, z: number, yaw: number, pitch: number, dist: number) => { Object.assign(view, { tx: x, ty: y, tz: z, yaw, pitch, dist }); view.to = yaw; syncGoal(); }, islSpots: () => SPOTS,
     island: () => ({ on: ISL, widest: +(2 * ISLR).toFixed(1), narrowest: +(2 * Math.min(...coast)).toFixed(1), things: propN, moving: DYN.length }),
     layout: () => ({ houses: H.length, projects: T.length, grown: grownN, streets: L.segs.length, d: +D.toFixed(2), half: +HALF.toFixed(2), green: greenN, segs: L.segs.map((s) => [s.x0, s.y0, s.x1, s.y1]), at: H.map((h) => [h.t.id, +h.x.toFixed(3), +h.y.toFixed(3)]) }),
+    hover: (id: string) => { hoverId = id; },
     /** the house under a point of the view (1280 x 720 units): the nearest box the ray enters */
     hit: (vx: number, vy: number) => {
       if (focus.kind !== "town") return null;

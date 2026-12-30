@@ -1,4 +1,5 @@
-// House tags in the town: hidden at first, a house's tag shows when the camera comes close to it, a button shows all
+// House tags in the town: hidden at first, a house's tag shows when the camera comes close to it or the mouse is on the
+// house, a button shows all
 // (the owner, 2026-12-29: "The default tag of building in office view is hide, the when move move closer the tag will hover
 // close the building, has button to show all."). The pick stays in localStorage aad.office.tags ("all" or unset = near).
 const KEY = "aad.office.tags";
