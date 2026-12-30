@@ -1,9 +1,11 @@
-// PREVIEW (branch report-flight-preview): the page side of the report flight (office3d/reportFlight.ts). The owner,
+// The page side of the report flight (office3d/reportFlight.ts). The owner,
 // 2026-12-31: "This is an animation script to see the progress of the report status, then after all done, everything fly
 // back to the mothership and show the report in report hall with a report view show up." His pick "A": the flight plays
 // until the report run ends; the return starts when the report card arrives. Skip sends everything back at once.
 // FlightBar: the flight's state in a few words, Skip, and the watch on the leader's run and its card.
-// TotalReport: a placeholder of the report view ("Total report"); another builder makes the real view.
+// TotalReport: a placeholder of the report view ("Total report"); another builder makes the real view (branch total-report).
+// The owner's go, 2026-12-31: "done then push".
+// openTotalReport is the ONE call the hall makes at the flight's end: wire it to the real view's open helper there.
 import { useEffect, useRef, useState } from "react";
 import { Popup } from "./Popup";
 import { useRunById, type InboxItem } from "./data";
@@ -39,6 +41,8 @@ export function FlightBar({ f, ctl, items, onBack }: { f: Flight; ctl?: FlightCt
   );
 }
 
+/** the one call that opens the report view at the flight's end (today the placeholder below) */
+export function openTotalReport(p: { f: Flight; items: InboxItem[]; onClose: () => void; onOpenItem?: (id: string) => void }) { return <TotalReport {...p} />; }
 /** PLACEHOLDER of the report view: the card when it is in, else the wait with a running bar */
 export function TotalReport({ f, items, onClose, onOpenItem }: { f: Flight; items: InboxItem[]; onClose: () => void; onOpenItem?: (id: string) => void }) {
   const { card, run, ended } = useFlightCard(f.run, f.at, items);

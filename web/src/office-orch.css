@@ -305,7 +305,7 @@ section:first-child > .oo-sub { margin-top: 4px; }
 .oo-agents { margin: 0 0 8px; overflow-wrap: anywhere; }
 .oo-agents .small, .oo-agents .ag-st { font-size: 0.9em; }
 
-/* PREVIEW the report flight (ReportFlightUI.tsx): the flight's state over the town, and the Total report placeholder */
+/* the report flight (ReportFlightUI.tsx): the flight's state over the town, and the Total report placeholder */
 .rf-bar { position: absolute; z-index: 40; top: 74px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: calc(100% - 24px);
   padding: 8px 14px; border-radius: 12px; background: rgba(20, 24, 32, 0.82); color: #f4f1ea; font-size: 16px; line-height: 1.4; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35); }
 .rf-bar b { white-space: nowrap; color: #ffd98a; }

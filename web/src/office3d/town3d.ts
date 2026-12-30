@@ -203,7 +203,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const { man, bin } = await assets;
   const FREE = !!(man as unknown as { free?: boolean }).free, HK = (man as unknown as { housek?: number }).housek ?? 1;
   const eng = st.eng; eng.set_mode(4);
-  // PREVIEW the report flight (reportFlight.ts): jets to every house, pods on the UI/UX-failed ones, back into the ship
+  // the report flight (reportFlight.ts; the owner's go, 2026-12-31: "done then push"): jets to every house, pods on the UI/UX-failed ones, back into the ship
   const rf = makeReportFlight(eng as unknown as Parameters<typeof makeReportFlight>[0], base); let rfEnd: (() => void) | null = null;
   const id: Record<string, number> = {}, mesh: Record<string, M3> = {};
   for (const m of man.meshes) { mesh[m.name] = m; id[m.name] = eng.add_mesh(new Uint8Array(bin, m.v0, m.nv * 24), new Uint32Array(bin, man.vbytes + m.i0, m.ni)); }
@@ -1504,7 +1504,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     uxHallNow: () => ({ file: !!uxMan, live: uxLive, apps: UXL.length, standing: uxHead.filter(Boolean).length, leader: !!uxLead, over: uxOver, rule: Object.fromEntries(Object.entries(uxS.rule).map(([k, v]) => [k, v.st + ":" + v.n])), at: uxS.at,
       cols: UXT.cols, shown: UXT.shown, hidden: UXT.hidden, cross: UXT.cross, k: UXHK, r: (uxMan?.out ?? 0) * UXHK, floor: UXHZ }),
     uxNow: () => ({ tower: !!tower, kind: UTK, k: UXK, x: TW.x, y: TW.y, top: tower ? tower.top * UXK : 0, lamp: tower ? tower.lamp[2] * UXK : 0, fx: !!uxFx, on: TW.on, state: TW.state, yaw: TW.yaw, apps: Object.keys(UXA).length, stops: uxStops().map((h) => h.t.id), tallest: Math.max(...H.map((h) => mesh["house:" + h.style]?.hi[2] ?? 0)) * HK, half: HALF, islr: ISLR, at: UXAT, tags: [TW.tag, TW.mark].map((e) => (e ? e.style.visibility + "|" + e.innerText : null)) }),
-    /** PREVIEW the report flight (the owner, 2026-12-31): start it from the Report hall (or the town, for the checks); ret()
+    /** the report flight (the owner, 2026-12-31): start it from the Report hall (or the town, for the checks); ret()
      *  when the report card came (fast for Skip); end(cb) is called when the camera starts its way back into the hall */
     reportFlight: {
       start: () => { if (!ship) return false;

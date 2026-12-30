@@ -190,7 +190,7 @@ function PlanRow({ plan, steps, tower, onFloor }: { plan: Plan; steps: PlanStep[
  * starts one free session that reads the projects' records, read-only, and posts its report as a result card; the asks
  * sent from this browser stand under the box, each with its state and its answer. The same look and fields as Start. */
 export function AskSheet({ items, onClose, onOpenItem, onOpenSession, onStatus }: { items: InboxItem[]; onClose: () => void; onOpenItem?: (id: string) => void; onOpenSession?: (id: string) => void;
-  /** PREVIEW the report flight: "start" on the press of Report on every project, "run" with its run id, "fail" */ onStatus?: (k: "start" | "run" | "fail", id?: string) => void }) {
+  /** the report flight: "start" on the press of Report on every project, "run" with its run id, "fail" */ onStatus?: (k: "start" | "run" | "fail", id?: string) => void }) {
   const { t, setRaw, bridges } = useRunTarget("", true);
   const [text, setText] = useDraft("ask.report");
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [folder, setFolder] = useState("");
@@ -199,7 +199,7 @@ export function AskSheet({ items, onClose, onOpenItem, onOpenSession, onStatus }
   const path = folders.some((f) => f.path === folder) ? folder : folders[0]?.path || "";
   // fixed: the one-press status report (the owner, 2026-12-25: "box and report dialog to report the status or ask the leader to report")
   const go = async (fixed?: string) => {
-    // PREVIEW the report flight (the owner, 2026-12-31): the press of Report on every project starts it; check builds only:
+    // the report flight (the owner, 2026-12-31): the press of Report on every project starts it; check builds only:
     // sessionStorage aad.office.rf.dry = 1 starts the flight with no run (the checks hold every write)
     const flight = fixed === STATUS_ASK ? onStatus : undefined; let dry = false; try { dry = sessionStorage.getItem("aad.office.rf.dry") === "1"; } catch { /* no storage */ }
     if (flight && dry) { flight("start"); flight("run", ""); return; }

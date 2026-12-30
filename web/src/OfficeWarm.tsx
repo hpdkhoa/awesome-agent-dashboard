@@ -38,7 +38,7 @@ import { FloorRows, WarmFloors, type Anchors } from "./OfficeFloorRows";
 import { GalaxyView } from "./OfficeGalaxy";
 import { AskSheet, UxAskSheet, NowPanel, OrderDock, PanelHead, RUN_AT_WORK, RUN_HELD, Row, RunStrip, runTime, useDraft, type Panel } from "./OfficeOrch";
 import { ProjectReport } from "./ProjectReport";
-import { FlightBar, TotalReport, type Flight, type FlightCtl } from "./ReportFlightUI";
+import { FlightBar, openTotalReport, type Flight, type FlightCtl } from "./ReportFlightUI";
 import { officeBack, type OfficeWhere } from "./officeNav";
 import { OfficeNavProvider, useOfficeNav, type OfficeNav, type Pane } from "./OfficePane";
 import { ItemPane } from "./OfficeItem";
@@ -278,7 +278,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
   // where the camera has landed ("street:<project>"): the building's front and floor list show only then
   const [landed, setLanded] = useState("");
   link.current.setLanded = setLanded;
-  // PREVIEW the report flight (the owner, 2026-12-31): from the press of Report on every project until the Total report opens
+  // the report flight (the owner, 2026-12-31; his go: "done then push"): from the press of Report on every project until the Total report opens
   const [flight, setFlight] = useState<Flight | null>(null);
   const onStatus = (k: "start" | "run" | "fail", id?: string) => {
     if (k === "start") { const f = link.current.flight; if (!f?.start()) return; f.end(() => setFlight((x) => x && { ...x, done: true })); setPanel(null); setPanes([]); setWaitsOpen(false);
@@ -471,7 +471,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
         onClose={() => setPanel(null)} onFloor={(project, id) => { setPanel(null); go({ at: "floor", project, plan: id, view: "office" }); }} onOpenSession={onOpenSession} />}
       {panel?.kind === "ask" && w.at === "ship" && <AskSheet items={results ?? []} onClose={() => setPanel(null)} onOpenItem={onOpenItem} onOpenSession={onOpenSession} onStatus={onStatus} />}
       {flight && !flight.done && <FlightBar f={flight} ctl={link.current.flight} items={results ?? []} onBack={() => setFlight((x) => x && { ...x, back: true })} />}
-      {flight?.done && landed === "ship:" && w.at === "ship" && <TotalReport f={flight} items={results ?? []} onClose={() => setFlight(null)} onOpenItem={onOpenItem} />}
+      {flight?.done && landed === "ship:" && w.at === "ship" && openTotalReport({ f: flight, items: results ?? [], onClose: () => setFlight(null), onOpenItem })}
       {panel?.kind === "report" && w.at === "ship" && <ProjectReport project={panel.project} onClose={() => setPanel(null)} onOpenItem={onOpenItem}
         onWalk={(id) => { setPanel(null); go({ at: "building", project: id }); }} />}
       {panel?.kind === "uxask" && w.at === "ux" && <UxAskSheet projects={inUse(uxAskProjects ?? [])} items={results ?? []} onClose={() => setPanel(null)} onOpenItem={onOpenItem} onOpenSession={onOpenSession} />}

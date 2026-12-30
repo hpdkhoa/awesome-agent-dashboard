@@ -1,4 +1,4 @@
-// The report flight (PREVIEW, branch report-flight-preview). The owner, 2026-12-31: "when the report action called from
+// The report flight (the owner's go, 2026-12-31: "done then push"). The owner, 2026-12-31: "when the report action called from
 // leader in report hall, I want the screen to move back (zoom out to the town view) then aircraft fly toward the buildings
 // and circle or landing to see the progress as check the status, if a building is having UI/UX error marked by the UI/UX
 // Hall, the mothership will fly toward that building and drop pods to them." / "This is an animation script to see the
