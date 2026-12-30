@@ -220,7 +220,7 @@ export function AskSheet({ items, onClose, onOpenItem, onOpenSession }: { items:
         </div>
       </div>
       {error && <p className="oo-bad">{error}</p>}
-      <div className="ask-end"><button className="oo-b oo-st" disabled={busy} title={STATUS_ASK} onClick={() => go(STATUS_ASK)}>Report on every project</button></div>
+      <div className="ask-end"><button className="oo-b oo-go2" disabled={busy} title={STATUS_ASK} onClick={() => go(STATUS_ASK)}>Status report of every project</button></div>
       <em className="guide">One run reads the projects' records, read-only; the report comes as a card</em>
       {asked.length > 0 && <h4 className="oo-sub">Asked before<i className="oo-n">{asked.length}</i></h4>}
       {asked.slice(0, 5).map((a) => <AskRow key={a.id} a={a} items={items} onOpenItem={onOpenItem} onOpenSession={onOpenSession} />)}
