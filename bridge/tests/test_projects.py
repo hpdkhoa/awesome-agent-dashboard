@@ -514,6 +514,19 @@ def test_status_answers_plans_steps_agents_runs_and_waits_in_one_read(store):
         projects.status(store, "gone")
 
 
+def test_many_answers_every_projects_status_in_one_call_and_a_bad_one_in_its_place(store):
+    """The Total report reads every project's status in one round trip (the owner, 2026-12-31: "this page can select
+    plan/project report details as change channel in the machine screen")."""
+    from agent_bridge.dataapi import DataApi
+
+    _busy(store)
+    api = DataApi(store, sleep=lambda x: None)
+    got = api.answer({"op": "many", "calls": [{"op": "projectStatus", "project": "kai"}, {"op": "projectStatus", "project": "gone"},
+                                              {"op": "count", "coll": "plans"}]})["results"]
+    assert len(got) == 3 and got[0]["status"]["project"] == "kai" and [p["id"] for p in got[0]["status"]["plans"]] == ["p1"]
+    assert "No project" in got[1]["error"] and got[2]["count"] == 3
+
+
 def test_a_runs_end_sends_no_reporter_and_the_panel_gets_the_direct_report(store):
     # the owner, 2026-12-29: "no run sub agent for all plans"; before, a project's last run sent one reporter per hour
     _busy(store)

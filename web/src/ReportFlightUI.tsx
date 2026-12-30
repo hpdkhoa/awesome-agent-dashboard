@@ -36,23 +36,8 @@ export function FlightBar({ f, ctl, items, onBack }: { f: Flight; ctl?: FlightCt
     <div className="rf-bar" role="status" data-rf={ph}>
       <b>{PHASE[ph] ?? ph}</b>
       <span>{facts.join(" · ")}</span>
+      {ph === "wait" && !card && <i className="rf-prog" aria-label="the report is running" />}
       {!f.back && ph !== "back" && <button className="oo-b oo-st" title="Send every jet and pod back to the mothership now" onClick={() => { ctl?.ret(true); onBack(); }}>Skip</button>}
     </div>
-  );
-}
-
-/** the one call that opens the report view at the flight's end (today the placeholder below) */
-export function openTotalReport(p: { f: Flight; items: InboxItem[]; onClose: () => void; onOpenItem?: (id: string) => void }) { return <TotalReport {...p} />; }
-/** PLACEHOLDER of the report view: the card when it is in, else the wait with a running bar */
-export function TotalReport({ f, items, onClose, onOpenItem }: { f: Flight; items: InboxItem[]; onClose: () => void; onOpenItem?: (id: string) => void }) {
-  const { card, run, ended } = useFlightCard(f.run, f.at, items);
-  return (
-    <Popup className="oo-panel oo-start rf-total" label="Total report" focus={false} onClose={onClose}>
-      <PanelHead title="Total report" onClose={onClose} />
-      {card ? <div className="rf-card"><b>{card.title}</b>{onOpenItem && <button className="oo-b oo-st" onClick={() => onOpenItem(card.id)}>Open the report</button>}</div>
-        : <div className="rf-wait"><span>{!f.run ? "The report was not started" : ended ? "The run ended with no report card" : "Waiting for the report card"}</span>{f.run && !ended && <i className="rf-prog" aria-label="running" />}
-          {run?.headline?.now && <em>{run.headline.now}</em>}</div>}
-      <em className="guide">Placeholder of the report view</em>
-    </Popup>
   );
 }

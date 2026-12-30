@@ -38,7 +38,8 @@ import { FloorRows, WarmFloors, type Anchors } from "./OfficeFloorRows";
 import { GalaxyView } from "./OfficeGalaxy";
 import { AskSheet, UxAskSheet, NowPanel, OrderDock, PanelHead, RUN_AT_WORK, RUN_HELD, Row, RunStrip, runTime, useDraft, type Panel } from "./OfficeOrch";
 import { ProjectReport } from "./ProjectReport";
-import { FlightBar, openTotalReport, type Flight, type FlightCtl } from "./ReportFlightUI";
+import { FlightBar, type Flight, type FlightCtl } from "./ReportFlightUI";
+import { TotalReport, onTotalReport, openTotalReport } from "./TotalReport";
 import { officeBack, type OfficeWhere } from "./officeNav";
 import { OfficeNavProvider, useOfficeNav, type OfficeNav, type Pane } from "./OfficePane";
 import { ItemPane } from "./OfficeItem";
@@ -201,6 +202,8 @@ export function OfficeMenu({ items, stats, theme, onTheme, sky = true, onWaits }
             : <span className="muted">Nothing waits</span>}</div>
           {/* the frontoffice panes the backoffice tabs had (the owner, 2026-12-30: G11 to G14 "A. Build in the Office") */}
           {nav && <>
+            {/* the Total report (the owner, 2026-12-31: "C. Both": this row and the chip in the Report hall corner) */}
+            <div className="ow-cm-r"><span>▣ Total report</span><button data-menu="total" onClick={() => { setOpen(false); nav.open({ kind: "total" }); }}>Open</button></div>
             <div className="ow-cm-r"><span>Projects</span><button data-menu="projects" onClick={() => { setOpen(false); nav.open({ kind: "projects" }); }}>Open</button></div>
             <div className="ow-cm-r"><span>Records</span><button data-menu="records" onClick={() => { setOpen(false); nav.open({ kind: "records" }); }}>Open</button></div>
             <div className="ow-cm-r"><span>Cost{cost ? <> · <b>{cost}</b></> : null}</span><button data-menu="cost" onClick={() => { setOpen(false); nav.open({ kind: "cost" }); }}>Open</button></div>
@@ -247,6 +250,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
     toFloor: (project, plan) => { setPanes([]); go({ at: "floor", project, plan, view: "office" }); },
     toHouse: (project) => { setPanes([]); go({ at: "building", project }); },
   };
+  useEffect(() => onTotalReport(() => openPane({ kind: "total" })), []); // openTotalReport() from anywhere in the page
   const onOpenItem = full || !outItem ? nav.openItem : outItem;
   const onOpenSession = full || !outSession ? nav.openSession : outSession;
   const paneOf = (p: Pane) => {
@@ -261,6 +265,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
       case "records": return <RecordsPane key={k} q={p.q} onClose={close} onBack={back} />;
       case "cost": return <CostPane key={k} onClose={close} onBack={back} />;
       case "bridge": return bridges ? <BridgePane key={k} onClose={close} onBack={back} b={bridges} /> : null;
+      case "total": return <TotalReport key={k} projects={projects} onClose={close} />;
     }
   };
   const plans = all ?? [];
@@ -285,6 +290,8 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
       setFlight({ run: "", at: new Date().toISOString(), back: false, done: false }); }
     else if (k === "run") setFlight((x) => x && { ...x, run: id ?? "" });
     else { link.current.flight?.ret(true); setFlight((x) => x && { ...x, back: true }); } };
+  // the flight's end, back in the hall: the real Total report opens (TotalReport.tsx, its page-wide open call)
+  useEffect(() => { if (flight?.done && landed === "ship:" && w.at === "ship") { openTotalReport(); setFlight(null); } }, [flight?.done, landed, w.at]); // eslint-disable-line react-hooks/exhaustive-deps
   const depth = depthOf(w);
   const wrapRef = useRef<HTMLDivElement>(null), oldRef = useRef<HTMLDivElement>(null), newRef = useRef<HTMLDivElement>(null);
   const tap = useRef<Box | null>(null); // the tapped thing, in the level's own coordinates
@@ -471,7 +478,6 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
         onClose={() => setPanel(null)} onFloor={(project, id) => { setPanel(null); go({ at: "floor", project, plan: id, view: "office" }); }} onOpenSession={onOpenSession} />}
       {panel?.kind === "ask" && w.at === "ship" && <AskSheet items={results ?? []} onClose={() => setPanel(null)} onOpenItem={onOpenItem} onOpenSession={onOpenSession} onStatus={onStatus} />}
       {flight && !flight.done && <FlightBar f={flight} ctl={link.current.flight} items={results ?? []} onBack={() => setFlight((x) => x && { ...x, back: true })} />}
-      {flight?.done && landed === "ship:" && w.at === "ship" && openTotalReport({ f: flight, items: results ?? [], onClose: () => setFlight(null), onOpenItem })}
       {panel?.kind === "report" && w.at === "ship" && <ProjectReport project={panel.project} onClose={() => setPanel(null)} onOpenItem={onOpenItem}
         onWalk={(id) => { setPanel(null); go({ at: "building", project: id }); }} />}
       {panel?.kind === "uxask" && w.at === "ux" && <UxAskSheet projects={inUse(uxAskProjects ?? [])} items={results ?? []} onClose={() => setPanel(null)} onOpenItem={onOpenItem} onOpenSession={onOpenSession} />}
@@ -537,6 +543,9 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
               <OfficeMenu onWaits={() => showWaits(true)} items={open} stats={[["Projects", String(towers.length)]]} />
               <button className="ow-cm-t" title="Back to the town from the mothership (Esc)" onClick={() => go({ at: "town" })}><span aria-hidden="true">‹{" "}</span>Back (Esc)</button>
               <span className="ow-cm-t ow-tc-t" title="The hall of the Report mothership: one avatar per project, the Report leader on the dais. Tap a project's name to go to its house.">Report · hall</span>
+              {/* the Total report chip (the owner, 2026-12-31: "C. Both"; on a phone it takes a second line under the corner) */}
+              <i className="ow-tr-br" aria-hidden="true" />
+              <button className="ow-cm-t ow-tr-chip" data-act="total" title="The Total report: every project and plan on the machine screen" onClick={() => nav.open({ kind: "total" })}>▣ Total report</button>
             </div>
           </div>
         )}

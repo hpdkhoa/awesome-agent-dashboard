@@ -17,7 +17,8 @@ export type Pane =
   | { kind: "projects"; id?: string } // G11: the projects, or one project
   | { kind: "records"; q?: string } // G12: the KB records
   | { kind: "cost" } // G13: today's cost and the Report numbers
-  | { kind: "bridge" }; // G14: bridge health
+  | { kind: "bridge" } // G14: bridge health
+  | { kind: "total" }; // the Total report: every project and plan on the machine screen (TotalReport.tsx)
 
 /** opens a pane; inside the Office every Open goes here (G1), so nothing lands on a hidden tab */
 export type OfficeNav = {

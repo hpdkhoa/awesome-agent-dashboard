@@ -157,6 +157,14 @@
 @media (prefers-reduced-motion: reduce) { .ow-over-b { animation: none; } }
 .ow-over-b > .ow-head-c { right: 0; }
 .ow-head-c .ow-cm-t.ow-tc-t { padding-block: 0; }
+/* the Total report chip in the Report hall corner; on a phone the corner row is full, so the chip takes a second line
+   (the owner, 2026-12-31: "C. Both") */
+.ow-head-c .ow-tr-br { display: none; }
+@media (max-width: 600px) { .ow-head-c:has(.ow-tr-chip) { flex-wrap: wrap; } .ow-head-c .ow-tr-br { display: block; flex-basis: 100%; height: 0; } }
+/* the wider hall corner keeps the bridge chip (office-b2.css .ob2-chip, top centre) off the Total report chip: on a wide
+   screen it moves to the corner row's right end (the hall names stay under that row), on a phone under the second line */
+.ow-world:has(.ow-tr-chip) .ob2-chip { top: 12px; left: auto; right: 12px; transform: none; max-width: max(180px, calc(100% - 640px)); }
+@media (max-width: 900px) { .ow-world:has(.ow-tr-chip) .ob2-chip { top: 124px; left: 50%; right: auto; transform: translateX(-50%); max-width: calc(100% - 24px); } }
 .ow-head-c .ow-tc-t { cursor: default; line-height: 34px; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .ow-head-c > :not(.ow-tc-t) { flex-shrink: 0; }
 /* a narrow Office: "‹ Back" and the hall's title stay clear of the Fullscreen button */
 @container office (max-width: 699px) { .ow-head-c .ow-cm-t { padding: 4px 12px; } }

@@ -348,6 +348,32 @@ export async function projectStatus<T extends { plans: unknown[] }>(project: str
   const ok = got.flatMap((g) => (g.status === "fulfilled" && g.value.status ? [g.value.status] : []));
   return ok.sort((a, b) => b.plans.length - a.plans.length)[0] ?? null;
 }
+// Every project's status for the Total report (the owner, 2026-12-31: "make me wow with this total report page and this
+// page can select plan/project report details as change channel in the machine screen"): one "many" per box with every
+// project in it (40 a call). A bridge older than projectStatus-in-many answers fewer results: then each project is asked
+// alone. Per project the answer with the most plans wins, as in projectStatus. null: no box could answer.
+export async function projectStatuses<T extends { plans: unknown[] }>(projects: string[]): Promise<Record<string, T> | null> {
+  const list = await ups();
+  if (!list.length || !projects.length) return list.length ? {} : null;
+  const one = (b: Live, project: string) => callBox<{ status?: T }>(b, { op: "projectStatus", project }).then((r) => r.status ?? null, () => null);
+  const fromBox = async (b: Live): Promise<(T | null)[]> => {
+    const out: (T | null)[] = [];
+    for (let i = 0; i < projects.length; i += MANY) {
+      const part = projects.slice(i, i + MANY);
+      // a box that does not answer is out (its error goes up); a short answer is an older bridge: ask one by one
+      const r = await callBox<{ results?: { status?: T; error?: string }[] }>(b, { op: "many", calls: part.map((project) => ({ op: "projectStatus", project })) });
+      if (Array.isArray(r.results) && r.results.length === part.length) out.push(...r.results.map((x) => x.status ?? null));
+      else out.push(...(await Promise.all(part.map((p) => one(b, p)))));
+    }
+    return out;
+  };
+  const got = await Promise.allSettled(list.map(fromBox));
+  const boxes = got.flatMap((g) => (g.status === "fulfilled" ? [g.value] : []));
+  if (!boxes.length) return null;
+  const res: Record<string, T> = {};
+  projects.forEach((p, k) => { const best = boxes.map((x) => x[k]).filter((x): x is T => !!x).sort((a, b) => b.plans.length - a.plans.length)[0]; if (best) res[p] = best; });
+  return res;
+}
 export async function getCountFromServer(c: CollRef) {
   const list = await ups();
   const got = await Promise.allSettled(list.map((b) => callBox<{ count: number }>(b, { op: "count", coll: c.name })));

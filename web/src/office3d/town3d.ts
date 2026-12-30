@@ -5,6 +5,7 @@
 // river and harbour) and exported as meshes (public/town3d/city.bin + city.json). Here: a free camera (drag turns and
 // tilts, Shift or right drag pans, wheel or pinch zooms), cars on the rings and avenues, robots walking, the Ferris wheel,
 // the carousel and the globe turning, noon and night (lamps on), rain and snow. One house per project, nothing else.
+import { scenesHeld } from "./hold";
 import type { Stage } from "./stage";
 import { styleOf, type Tod } from "./styles";
 import { makeFloor, ROLE_RGB, RIG, poseOf, type CutMan, type Nav } from "./cutFloor";
@@ -683,6 +684,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   let raf = 0, alive = true;
   const frame = (now: number) => {
     if (!alive) return;
+    if (scenesHeld()) { raf = requestAnimationFrame(frame); return; } // a full-screen view (the Total report) lies on top
     const t = now / 1000;
     if (fly) { const u = Math.min(1, (now - fly.t0) / fly.ms), k = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2, f = fly.from, g = fly.to;
       view.tx = f.tx + (g.tx - f.tx) * k; view.ty = f.ty + (g.ty - f.ty) * k; view.tz = f.tz + (g.tz - f.tz) * k;

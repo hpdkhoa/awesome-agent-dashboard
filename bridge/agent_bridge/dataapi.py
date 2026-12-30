@@ -20,7 +20,7 @@ sign-in checked there. One JSON body per call:
   {"op": "bump", "key": "run:...", "least"}               -> {"n": n}       the next run number of a step (results.py)
   {"op": "changes", "since", "wait"}                      -> {"seq": n, "changes": [{"path", "coll", "op"}]}
         waits up to `wait` seconds (25 at most) for a change after `since`: the page's live updates, one open call.
-  {"op": "many", "calls": [...]}                          -> {"results": [...]}   several reads in one round trip
+  {"op": "many", "calls": [...]}                          -> {"results": [...]}   several reads in one round trip (projectStatus too: the Total report)
   {"op": "projectStatus", "project": id}                  -> {"status": {...}}    a project's report panel (projects.status)
   {"op": "env_keys"}                                      -> {"keys": [{"name", "group", "kind", "secret", "risky", "when",
                                                                "hint", "set", "last4" (secret) | "value" (plain)}]}
@@ -316,8 +316,21 @@ class DataApi:
         if op == "purge":
             return self.purge(str(body.get("id") or ""))
         if op == "many":
-            calls = [c for c in body.get("calls") or [] if isinstance(c, dict) and c.get("op") in READS and c.get("op") != "changes"][:40]
-            return {"results": [self.answer(c) for c in calls]}
+            # projectStatus rides along too: the Total report reads every project's status in one round trip (the owner,
+            # 2026-12-31: "this page can select plan/project report details as change channel in the machine screen");
+            # a project that fails answers {"error": ...} in its own place, the others still come back
+            calls = [c for c in body.get("calls") or [] if isinstance(c, dict)
+                     and (c.get("op") in READS or c.get("op") == "projectStatus") and c.get("op") != "changes"][:40]
+            out = []
+            for c in calls:
+                if c.get("op") != "projectStatus":
+                    out.append(self.answer(c))
+                    continue
+                try:
+                    out.append(self.answer(c))
+                except ValueError as e:
+                    out.append({"error": str(e)})
+            return {"results": out}
         if op == "batch":
             writes = [w for w in (body.get("writes") or [])[:400] if isinstance(w, dict) and w.get("op") in ("set", "update", "delete")]
             # the batch's deletes of trash documents go to one entry together; a delete with a trash id (a record's

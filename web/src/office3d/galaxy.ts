@@ -14,6 +14,7 @@
 // Movement (the owner's picks B and D, 2026-12-17): Drone, the arrows rise, fall and turn, W A S D fly level, R F tilt, the
 // horizon stays level, a held key speeds up; the Navigator panel (map, compass, Prev Next In Out) hides at the side until asked. Tags follow the owner's tag rule (lessons/CORE.md): at most
 // 6 words, in two columns outside the scene with leader lines, each a button; all, alerts or off; search, hide, pin.
+import { scenesHeld } from "./hold";
 import { plainKeyFor } from "../keyNav";
 import { BGFS, PFS, QVS } from "./galaxyShaders";
 import { PH as PHS, PHI, PICKS, PICK_WHY, phenomenaGL } from "./phenomena";
@@ -574,6 +575,7 @@ export function runGalaxy(root: HTMLElement, data0: GData, hooks: GHooks) {
   }
   function frame(now: number) {
     if (gone) return;
+    if (scenesHeld()) { lastNow = now; raf = requestAnimationFrame(frame); return; } // a full-screen view (the Total report) lies on top
     const dt = Math.min(0.05, (now - lastNow) / 1000); lastNow = now; if (!paused && !hover && !sel) simT += dt; const t = RM ? 20 : now / 1000; if (!paused && !sel) GA += dt * 0.004;
     for (const s of systems) { const c = Math.cos(GA), sn = Math.sin(GA); s.pos = [s.base[0] * c - s.base[2] * sn, s.base[1], s.base[0] * sn + s.base[2] * c]; }
     { const c = Math.cos(GA), sn = Math.sin(GA), b = cloud.base; cloud.pos = [b[0] * c - b[2] * sn, b[1], b[0] * sn + b[2] * c]; }

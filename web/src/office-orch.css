@@ -305,13 +305,12 @@ section:first-child > .oo-sub { margin-top: 4px; }
 .oo-agents { margin: 0 0 8px; overflow-wrap: anywhere; }
 .oo-agents .small, .oo-agents .ag-st { font-size: 0.9em; }
 
-/* the report flight (ReportFlightUI.tsx): the flight's state over the town, and the Total report placeholder */
+/* the report flight (ReportFlightUI.tsx): the flight's state over the town; a running bar while it waits for the report */
 .rf-bar { position: absolute; z-index: 40; top: 74px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: calc(100% - 24px);
   padding: 8px 14px; border-radius: 12px; background: rgba(20, 24, 32, 0.82); color: #f4f1ea; font-size: 16px; line-height: 1.4; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35); }
 .rf-bar b { white-space: nowrap; color: #ffd98a; }
 .rf-bar span { color: #e3e6ea; }
-.rf-total .rf-card, .rf-total .rf-wait { display: flex; flex-direction: column; gap: 10px; padding: 8px 0; }
-.rf-prog { display: block; height: 8px; border-radius: 4px; background: linear-gradient(90deg, transparent 0, #ffd98a 50%, transparent 100%) 0 0 / 40% 100% no-repeat, rgba(255, 255, 255, 0.15);
+.rf-prog { display: block; flex: none; width: 90px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, transparent 0, #ffd98a 50%, transparent 100%) 0 0 / 40% 100% no-repeat, rgba(255, 255, 255, 0.15);
   animation: rf-run 1.4s linear infinite; }
 @keyframes rf-run { from { background-position: -40% 0, 0 0; } to { background-position: 140% 0, 0 0; } }
 @media (max-width: 600px) { .rf-bar { top: 112px; flex-wrap: wrap; gap: 4px 10px; font-size: 15px; } }
