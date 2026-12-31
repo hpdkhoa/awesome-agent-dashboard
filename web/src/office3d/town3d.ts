@@ -294,6 +294,9 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   // PREVIEW (branch mh-people): each MPFB person's own joints and furniture fit, from the bots file ("rigs"); else RIG
   const rigsOf: Record<string, Record<string, Rig>> = {};
   let NOSHADOW = false; try { NOSHADOW = sessionStorage.getItem("aad.office.noshadow") === "1"; } catch { /* no storage */ }
+  // PREVIEW check knob (branch mh-people): sessionStorage aad.office.near = the near plane (default 0.3), so the eye check can come
+  // close enough to a face to read its pupils (the owner, 2026-12-31: "make the eyes with pupil too, last time I check eyes are pale")
+  let NEAR0 = 0.3; try { const q = parseFloat(sessionStorage.getItem("aad.office.near") ?? ""); if (q > 0) NEAR0 = q; } catch { /* no storage */ }
   const rigOf = (prefix: string, role: string): Rig => rigsOf[prefix.slice(0, -1)]?.[role] ?? RIG;
   let peopleNow: { role: string; x: number; y: number; z: number; face: number; k: number; h: number; state: string; dz: number; th: number }[] = [];   // the HQ check reads it
   const loadRoom = (name: string) => {
@@ -726,7 +729,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     // of its circle stood outside a dome of 300 and was not seen at all (found 2026-12-25): the dome and the far plane
     // now reach past the ship's circle at any distance
     const SKYR = ship ? Math.max(300, view.dist * Math.cos(view.pitch) + 20 * BK + 45) : 300;
-    VP = mul(persp(FOV, view.aspect, Math.max(0.3, (e[2] - (ship ? 38 : 15)) * 0.5), Math.max(FAR, SKYR * 1.25 + e[2])), look(e, [view.tx, view.ty, view.tz]));
+    VP = mul(persp(FOV, view.aspect, Math.max(NEAR0, (e[2] - (ship ? 38 : 15)) * 0.5), Math.max(FAR, SKYR * 1.25 + e[2])), look(e, [view.tx, view.ty, view.tz]));
     // a floor stands in the middle of what is free between the run bar and the dock, not of the whole canvas (on a phone the bar covered half the room)
     { const top = Math.max(0, ...barZ.filter((q) => q[0] < VW / 2 && q[2] > VW / 2).map((q) => q[3])), bot = Math.min(VH, ...dockZ.map((q) => q[1]));
       lensY += ((focus.kind === "cut" && top ? Math.max(-0.6, Math.min(0.6, 1 - (top + bot) / VH)) : 0) - lensY) * (1 - Math.exp(-dt / 200)); }
@@ -1240,9 +1243,12 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     if (P.dx) { x += k * P.dx * c; y += k * P.dx * s; }   // a step forward (a short person stands nearer the desk)
     const at3 = (lx: number, ly: number, lz: number): V3 => [x + k * (c * lx - s * ly), y + k * (s * lx + c * ly), zf + k * lz];
     put(id[w + "body"], trs(x, y, zf + k * dz, face, 0, k));
+    if (id[w + "hair"] !== undefined) put(id[w + "hair"], trs(x, y, zf + k * dz, face, 0, k));   // round 2: the hair (cap and locks) on the body's frame
+    const held = !!P.hold && id[w + "faRh"] !== undefined;   // round 2: the right hand on its prop (the hold variant's forearm and the prop, one rigid piece)
     for (const [sd, sg, n] of [["L", 1, 0], ["R", -1, 1]] as const) {
       const [sx, sy, sz] = RIG.sh, ps = at3(sx, sg * sy, sz + dz); put(id[w + "ua" + sd], trs(ps[0], ps[1], ps[2], face, P.ua[n], k));
-      const pe = at3(sx - RIG.ua * Math.sin(P.ua[n]), sg * sy, sz + dz - RIG.ua * Math.cos(P.ua[n])); put(id[w + "fa" + sd], trs(pe[0], pe[1], pe[2], face, P.fa[n], k));
+      const pe = at3(sx - RIG.ua * Math.sin(P.ua[n]), sg * sy, sz + dz - RIG.ua * Math.cos(P.ua[n])), fm = trs(pe[0], pe[1], pe[2], face, P.fa[n], k);
+      if (sd === "R" && held) { put(id[w + "faRh"], fm); put(id[w + "prop"], fm); } else put(id[w + "fa" + sd], fm);
       const [hx, hy, hz] = RIG.hip, ph = at3(hx, sg * hy, hz + dz); put(id[w + "th" + sd], trs(ph[0], ph[1], ph[2], face, P.th[n], k));
       const pk = at3(hx - RIG.th * Math.sin(P.th[n]), sg * hy, hz + dz - RIG.th * Math.cos(P.th[n])); put(id[w + "sh" + sd], trs(pk[0], pk[1], pk[2], face, P.sh[n], k));
     }
@@ -1270,11 +1276,16 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     c.floor.useNav(navOf[`${st}-${roomPick[st] ?? 0}`], spotsOf[`${st}-${roomPick[st] ?? 0}`]); // this visit's walk map and spots (no route lines, the owner 2026-12-19)
     const f = c.floor.tick(t);
     const at: { role: string; x: number; y: number; z: number }[] = []; peopleNow = [];
-    f.bots.forEach((b, bi) => { const x = ox + k * b.x, y = oy + k * b.y, z = zf + k * b.lift;
+    // PREVIEW check knob (branch mh-people): sessionStorage aad.office.lineup = "state,x,face,t" stands the five people in a row
+    // across the room at x (room units), all facing face (rad), posed in state at time t: the same view on every run (eyes, hair, holds)
+    let LU: string[] | null = null; try { const q = sessionStorage.getItem("aad.office.lineup"); if (q) LU = q.split(","); } catch { /* no storage */ }
+    f.bots.forEach((b0, bi) => { const b = LU ? { ...b0, x: +(LU[1] ?? 0.95), y: -0.6 + 0.3 * bi, face: +(LU[2] ?? 0), state: LU[0], walked: +(LU[3] ?? 0) * 0.3, lift: 0, moving: false } : b0, tq = LU ? +(LU[3] ?? 0) : t;
+      const x = ox + k * b.x, y = oy + k * b.y, z = zf + k * b.lift;
       const wb = id[rb + "w:" + b.role + ":body"];
       if (wb !== undefined) {
         // a person: body, then each limb at its joint; a joint's place follows its parent part's swing
-        const R = rigOf(rb, b.role), P = poseOf(b.state, t, b.walked, bi, R), dz = P.dz;
+        const R = rigOf(rb, b.role), P = poseOf(b.state, tq, b.walked, bi, R), dz = P.dz;
+        if (b.state === "work" && id[rb + "w:" + b.role + ":propd"] !== undefined) put(id[rb + "w:" + b.role + ":propd"], trs(x, y, zf, b.face, 0, k));   // round 2: the prop set down on the desk while typing
         person(rb, b.role, x, y, zf, k, b.face, P); peopleNow.push({ role: b.role, x, y, z: zf, face: b.face, k, h: R.height, state: b.state + (b.moving ? ":moving" : ""), dz: +P.dz.toFixed(4), th: +P.th[0].toFixed(3) });
         let top = R.height + 0.04 + dz;
         if (b.failed) {
