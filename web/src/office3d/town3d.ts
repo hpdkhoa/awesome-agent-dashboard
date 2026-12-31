@@ -1279,7 +1279,8 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     // PREVIEW check knob (branch mh-people): sessionStorage aad.office.lineup = "state,x,face,t" stands the five people in a row
     // across the room at x (room units), all facing face (rad), posed in state at time t: the same view on every run (eyes, hair, holds)
     let LU: string[] | null = null; try { const q = sessionStorage.getItem("aad.office.lineup"); if (q) LU = q.split(","); } catch { /* no storage */ }
-    f.bots.forEach((b0, bi) => { const b = LU ? { ...b0, x: +(LU[1] ?? 0.95), y: -0.6 + 0.3 * bi, face: +(LU[2] ?? 0), state: LU[0], walked: +(LU[3] ?? 0) * 0.3, lift: 0, moving: false } : b0, tq = LU ? +(LU[3] ?? 0) : t;
+    const LD = LU && LU[1] === "desk" ? spotsOf[`${st}-${roomPick[st] ?? 0}`]?.desks : undefined;   // "work,desk,0,t": each person at desk spot i (the typing check)
+    f.bots.forEach((b0, bi) => { const b = LU ? (LD ? { ...b0, x: LD[bi % LD.length][0], y: LD[bi % LD.length][1], face: LD[bi % LD.length][2], state: LU[0], walked: 0, lift: 0, moving: false } : { ...b0, x: +(LU[1] ?? 0.95), y: -0.6 + 0.3 * bi, face: +(LU[2] ?? 0), state: LU[0], walked: +(LU[3] ?? 0) * 0.3, lift: 0, moving: false }) : b0, tq = LU ? +(LU[3] ?? 0) : t;
       const x = ox + k * b.x, y = oy + k * b.y, z = zf + k * b.lift;
       const wb = id[rb + "w:" + b.role + ":body"];
       if (wb !== undefined) {
