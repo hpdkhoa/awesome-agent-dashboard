@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { bridgePostEach } from "./bridge";
 import type { TelRun } from "./telemetry";
 
-export const OLD_BRIDGE = "This bridge is older than the Report tab: restart it with Update under Bridge health, then open Report again.";
+export const OLD_BRIDGE = "This bridge is older than the Report tab: restart it with Update in the Resource manager, then open Report again.";
 const AGAIN_MS = 60_000;
 
 export function mergeReport(answers: { box: string; got?: { runs?: TelRun[] }; error?: string }[]): { runs: TelRun[] | null; error: string } {

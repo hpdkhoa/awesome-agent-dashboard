@@ -41,7 +41,7 @@
 <text x="755.0" y="303" fill="#00e5ff" font-size="16" font-weight="bold" text-anchor="middle">7 · setup-box (one script)</text>
 <text x="755.0" y="327" fill="#cfe" font-size="13" text-anchor="middle">installs the bridge, signs you in, makes the SQLite file,</text>
 <text x="755.0" y="346" fill="#cfe" font-size="13" text-anchor="middle">adds the inbox to Claude Code, starts the service,</text>
-<text x="755.0" y="365" fill="#cfe" font-size="13" text-anchor="middle">waits until the box shows under Bridge health</text>
+<text x="755.0" y="365" fill="#cfe" font-size="13" text-anchor="middle">waits until the box shows in the Resource manager</text>
 <line x1="250" y1="340" x2="283" y2="340" stroke="#9ab" stroke-width="2" marker-end="url(#a)"/>
 <line x1="505" y1="340" x2="538" y2="340" stroke="#9ab" stroke-width="2" marker-end="url(#a)"/>
 <text x="30" y="452" fill="#c77dff" font-size="15" text-anchor="start">Optional</text>

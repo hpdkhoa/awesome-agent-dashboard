@@ -466,6 +466,25 @@ def test_the_direct_report_goes_from_running_to_latest_to_idle_and_leaves_archiv
     assert not [c for c in store.find("commands") if c.get("reportBy")]
 
 
+def test_usage_at_90_percent_sends_no_reporter(store):
+    # the owner, 2026-12-31: "if usage is 90% then every report task just read log without sub agent swamp"
+    _running(store)
+    full = lambda: {"windows": [{"key": "five_hour", "label": "5-hour window", "percent": 40.0},
+                                {"key": "seven_day", "label": "weekly, all models", "percent": 90.0}]}
+    with pytest.raises(ValueError, match=r"^Usage cap: the weekly, all models window is at 90%") as e:
+        projects.start_report(store, "s-free", {"id": "c1"}, "box", "K:/x", "kai", "q", usage=full)
+    assert "- Note: read from the dashboard's data and run log" in str(e.value)
+    with pytest.raises(ValueError, match=r"^Usage cap:") as e:                                  # "all": no reporter call named
+        projects.start_report(store, "s-free", {"id": "c1"}, "box", "K:/x", "all", "q", usage=full)
+    assert "Ask it with" not in str(e.value) and "Direct report of" in str(e.value)
+    assert not [c for c in store.find("commands") if c.get("reportBy")]
+    under = lambda: {"windows": [{"key": "five_hour", "label": "5-hour window", "percent": 89.9}]}
+    def broken():
+        raise ValueError("no Claude sign-in found on this PC")
+    assert projects.usage_high(under) is None and projects.usage_high(broken) is None and projects.usage_high(None) is None
+    assert projects.start_report(store, "s-free", {"id": "c1"}, "box", "K:/x", "kai", "q", usage=under)   # under the cap: sent
+
+
 def test_the_report_is_read_from_the_runs_output_file(store, tmp_path):
     _running(store)
     cid = projects.start_report(store, "s-free", {"id": "c1"}, "box", "K:/x", "kai", "q")

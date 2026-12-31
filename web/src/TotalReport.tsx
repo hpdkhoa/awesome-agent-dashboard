@@ -23,10 +23,13 @@ export const TOTAL_REPORT_EVENT = "aad:total-report";
 export function openTotalReport() { window.dispatchEvent(new Event(TOTAL_REPORT_EVENT)); }
 export function onTotalReport(cb: () => void): () => void { window.addEventListener(TOTAL_REPORT_EVENT, cb); return () => window.removeEventListener(TOTAL_REPORT_EVENT, cb); }
 
-export type Look = "green" | "amber" | "red";
-export const LOOKS: [Look, string][] = [["green", "Green phosphor"], ["amber", "Amber"], ["red", "Red alert gothic"]];
+// the 4th look, Plain panel: the report part of fork PR #17 by thinhdangst (its OverallReport: number tiles, then a row per
+// project that opens that project), in the dashboard's own dark panel colours, with no machine screen (the owner,
+// 2026-12-31, on the preview: "push it and create PR to target hpdkhoast")
+export type Look = "green" | "amber" | "red" | "plain";
+export const LOOKS: [Look, string][] = [["green", "Green phosphor"], ["amber", "Amber"], ["red", "Red alert gothic"], ["plain", "Plain panel"]];
 const LOOK_KEY = "aad.office.totallook";
-export function savedLook(): Look { try { const v = localStorage.getItem(LOOK_KEY); return v === "amber" || v === "red" ? v : "green"; } catch { return "green"; } }
+export function savedLook(): Look { try { const v = localStorage.getItem(LOOK_KEY); return v === "amber" || v === "red" || v === "plain" ? v : "green"; } catch { return "green"; } }
 
 type Step = ProjectStatus["plans"][number]["steps"][number];
 /** one project on the screen: its status, every step of its open plans, its latest work */
@@ -94,6 +97,7 @@ export function TotalReport({ projects, onClose }: { projects: Project[] | null 
     return () => { m.destroy(); engine.current = null; };
   }, []);
   useEffect(() => { engine.current?.setData(data); }, [data]);
+  useEffect(() => { engine.current?.rest(look === "plain"); }, [look]); // the machine sleeps (no opening, no keys) under the Plain panel
   useEffect(() => { holdScenes(true); return () => holdScenes(false); }, []); // the 3D scene under the view rests while it is open
   const pick = (l: Look) => { setLook(l); try { localStorage.setItem(LOOK_KEY, l); } catch { /* no storage */ } engine.current?.burst(200); };
   return (
@@ -105,7 +109,7 @@ export function TotalReport({ projects, onClose }: { projects: Project[] | null 
         <span className="tr-seg" role="group" aria-label="Look">
           {LOOKS.map(([k, name]) => <button key={k} data-look={k} aria-pressed={look === k} onClick={() => pick(k)}>{name}</button>)}
         </span>
-        <button className="tr-btn" data-act="replay" onClick={() => engine.current?.brief()}>Replay the opening</button>
+        {look !== "plain" && <button className="tr-btn" data-act="replay" onClick={() => engine.current?.brief()}>Replay the opening</button>}
         <button className="tr-btn" data-act="read" onClick={() => setReadN((n) => n + 1)} title="Read every project's status again">Read again</button>
       </header>
       <div className="tr-machine">
@@ -139,9 +143,57 @@ export function TotalReport({ projects, onClose }: { projects: Project[] | null 
           <p className="tr-help tr-desk-only">Keys: ▲▼ change channel · → or Enter go in · ← or Esc go back · type a number (5, 05, 5.2) to tune · wheel on the dial</p>
         </aside>
       </div>
+      {look === "plain" && <PlainReport data={data} />}
     </Popup>
   );
 }
+/** The Plain panel look (fork PR #17 by thinhdangst, OverallReport): all projects in five tiles, then the projects (at
+ *  work first, then waiting, then newest; three, then All), a row opens that project's tiles, its cards waiting for you and
+ *  its plans; ‹ Overall, ✕ or Esc goes back. The same read as the machine looks. */
+function PlainReport({ data }: { data: Data }) {
+  const [open, setOpen] = useState<string | null>(null), [all, setAll] = useState(false);
+  const P = Array.isArray(data) ? data : [], p = open ? P.find((x) => x.project === open) : undefined;
+  useEffect(() => { // Esc in a project goes back to all projects, before the view's own Esc closes it
+    if (!p) return;
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(null); } };
+    window.addEventListener("keydown", k, true); return () => window.removeEventListener("keydown", k, true);
+  }, [p]);
+  const Tiles = ({ plans, steps, live, f24, waits }: { plans: number; steps: Step[]; live: number; f24: number; waits: number }) => (
+    <div className="tr-p-tiles"><PTile n={plans} label="plans" /><PTile n={steps.length ? `${cnt(steps, "done")}/${steps.length}` : "–"} label="steps done" />
+      <PTile n={live} label="running" cls={live ? "now" : ""} /><PTile n={f24} label="failed 24 h" cls={f24 ? "bad" : ""} /><PTile n={waits} label="waiting for you" cls={waits ? "wait" : ""} /></div>);
+  let body: React.ReactNode;
+  if (data === "loading") body = <p className="tr-p-none">Reading the projects</p>;
+  else if (!Array.isArray(data)) body = <p className="tr-p-none">No bridge answered. The report needs the bridge on.</p>;
+  else if (p) { const f = p.runs24.failed ?? 0;
+    body = <>
+      <h2 className="tr-p-h"><span>Report of {p.name}<small>one project · from all projects</small></span>
+        <span className="tr-p-hb"><button className="tr-p-back" onClick={() => setOpen(null)}>‹ Overall</button><button className="tr-p-x" aria-label="Back to all projects" onClick={() => setOpen(null)}>✕</button></span></h2>
+      <div className="tr-p-part"><h4>Now</h4><Tiles plans={p.plans.length} steps={p.steps} live={p.live.length} f24={f} waits={p.waits.length} /></div>
+      {p.waits.length > 0 && <div className="tr-p-part tr-p-wait"><h4>Waiting for you <em>{p.waits.length}</em></h4>
+        {p.waits.map((w, i) => <div key={w.id ?? i} className="tr-p-line"><i className="tr-p-dot" /><span>{w.title || w.kind || "card"}</span></div>)}</div>}
+      <div className="tr-p-part"><h4>Plans <em>{p.plans.length}</em></h4>
+        {p.plans.length ? p.plans.map((x) => <div key={x.id} className="tr-p-line tr-p-plan"><span><b>{x.title || x.id}</b><span className="tr-p-m"><PBar steps={x.steps} /><span>{cnt(x.steps, "done")}/{x.steps.length} steps</span></span></span>
+          <span className="tr-p-num">{(x.updated ?? "").slice(0, 10)}</span></div>) : <p className="tr-p-none">no plans</p>}</div>
+    </>; }
+  else { const T = trTotals(P);
+    body = <>
+      <h2 className="tr-p-h"><span>All projects <em>{P.length}</em></span></h2>
+      <div className="tr-p-part"><h4>Now</h4><Tiles plans={T.plans} steps={P.flatMap((x) => x.steps)} live={T.live} f24={T.f24} waits={T.waits} /></div>
+      <div className="tr-p-part"><h4>Projects <em>at work first, then waiting, then newest</em></h4>
+        {(all ? P : P.slice(0, 3)).map((x) => { const f = x.runs24.failed ?? 0; return (
+          <button key={x.project} className="tr-p-row" data-project={x.project} onClick={() => setOpen(x.project)}>
+            <span className="tr-p-pt"><b>{x.name}</b></span><span className="tr-p-num">{x.steps.length ? `${cnt(x.steps, "done")}/${x.steps.length}` : "no steps"}</span>
+            <span className="tr-p-m">{x.steps.length > 0 && <PBar steps={x.steps} />}<span>{x.plans.length} plan{x.plans.length === 1 ? "" : "s"}</span>
+              {x.live.length > 0 && <span className="tr-p-at">● {x.live.length} running</span>}{f > 0 && <span className="tr-p-bad">{f} failed</span>}
+              {x.waits.length > 0 && <span className="tr-p-wb">{x.waits.length} waiting for you</span>}</span></button>); })}
+        {P.length > 3 && <button className="tr-p-more" onClick={() => setAll(!all)}>{all ? "Fewer" : `All ${P.length} projects`}</button>}</div>
+    </>; }
+  return <div className="tr-plain" data-plain={p ? "project" : "all"}><div className="tr-p-panel">{body}</div></div>;
+}
+const PTile = ({ n, label, cls = "" }: { n: number | string; label: string; cls?: string }) => <div className={"tr-p-tile" + (cls ? " tr-p-" + cls : "")}><b>{n}</b><span>{label}</span></div>;
+const PBar = ({ steps }: { steps: Step[] }) => { const n = steps.length || 1;
+  return <span className="tr-p-bar">{([["d", "done"], ["f", "failed"], ["n", "now"]] as const).map(([c, s]) => <i key={c} className={"tr-p-" + c} style={{ width: `${(cnt(steps, s) / n) * 100}%` }} />)}</span>; };
+
 const Cog = () => (
   <svg viewBox="0 0 40 40"><path fill="var(--head)" d="M20 3l3 5 6-2 0 6 6 1-3 5 4 4-5 3 2 6-6 0-1 6-5-3-5 3-1-6-6 0 2-6-5-3 4-4-3-5 6-1 0-6 6 2z" />
     <circle cx="20" cy="20" r="6" fill="var(--m2)" /><circle cx="20" cy="20" r="2.5" fill="var(--head)" /></svg>
@@ -369,8 +421,11 @@ class Machine {
       if (c) return this.tune(c);
       const el = this.q<HTMLElement>("[data-osd]"); if (el) el.textContent = "NO SIGNAL"; this.burst(220); this.later(900, () => { const x = this.q<HTMLElement>("[data-osd]"); if (x) x.textContent = "CH " + label(this.cur); }); }, 900);
   }
+  private resting = false;
+  /** the Plain panel look is up: the opening stops and the machine hears no key (the panel's buttons and the view's Esc work) */
+  rest(on: boolean) { this.resting = on; if (on && this.briefing) this.end(); }
   private key(e: KeyboardEvent) {
-    if (e.ctrlKey || e.metaKey || e.altKey || !this.alive) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || !this.alive || this.resting) return;
     const k = e.key, stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (this.briefing) { if (k === "Escape") { stop(); this.close(); } else if (k !== "Shift" && k !== "Tab") { stop(); this.end(); } return; }
     if (k === "ArrowUp" || k === "PageUp") { stop(); this.step(-1); }

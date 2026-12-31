@@ -51,7 +51,7 @@ powershell -ExecutionPolicy Bypass -File bridge\setup-box.ps1 -Url https://<box 
 ```
 
 - Add `--dry-run` (`-DryRun`) to see what it would do.
-- Done when the box shows under Bridge health.
+- Done when the box shows in the Resource manager.
 
 Optional:
 

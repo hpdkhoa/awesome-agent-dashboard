@@ -108,7 +108,7 @@ class Health:
             "newCode": bool(repo and self.commit and repo != self.commit), "lastSync": self.last_sync,
             "runsGoing": going, "errors": log_errors(self.data / "bridge.log", now),
             "lastRestart": last_restart(self.data / "restarts.log"), "at": _iso(now),
-            "resources": self.resources(), "temps": self.temps(), "ollama": self.ollama(),
+            "resources": self.resources(), "usage": self.usage(), "temps": self.temps(), "ollama": self.ollama(),
             "hostBoxes": self.hostboxes.listed(),
         }
 
@@ -136,6 +136,15 @@ class Health:
             roots = [p for _, p in getattr(self.runs, "roots", []) or []]
             m = measure([*roots, str(self.data), str(Path.home())])
             return {**m, "low": low(m)}
+        except Exception as e:
+            return {"error": str(e)[:200]}
+
+    def usage(self) -> dict:
+        """What the box, this bridge and each run use now (resources.py usage), for the page's status bar."""
+        from .resources import usage
+        try:
+            procs = list((getattr(self.runs, "procs", None) or {}).items())
+            return usage({cid: p.pid for cid, p in procs if getattr(p, "pid", None)})  # a search or local run is a thread
         except Exception as e:
             return {"error": str(e)[:200]}
 

@@ -8,6 +8,8 @@ low(): the readings under their limits, each as a line with its number and its l
 
 Limits, in GB, from the environment: AAD_MIN_DISK_GB (default 5), AAD_MIN_RAM_GB (default 2), AAD_MIN_GPU_GB
 (default 0: GPU shown, not gated, since a Claude run uses no GPU). 0 turns a check off.
+
+usage(): what the box, this bridge and each of its runs use now, for the page's status bar; shown only, never a limit.
 """
 
 from __future__ import annotations
@@ -15,12 +17,17 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
 GB = 1 << 30
 GPU_CACHE_SECONDS = 30
 _gpu: tuple[float, list[dict]] = (0.0, [])
+USAGE_FRESH = 2  # s: a second page asking right after the first gets the same answer
+USAGE_OLD = 60  # s: CPU is measured between two readings; an older first one would give the mean of all that time
+_usage_lock = threading.Lock()
+_usage: dict = {"at": 0.0, "box": (0.0, 0.0), "cpu": {}, "answer": None}  # cpu: a row's first process (pid, start time) -> the CPU seconds of its tree so far
 
 
 def limits() -> dict:
@@ -100,3 +107,79 @@ def low(m: dict) -> list[str]:
 def run_paths(folder: str, data: Path | None) -> list[str]:
     """Where a run writes: its folder, the bridge's data folder (its .out), the user folder (Claude Code's logs)."""
     return [folder, str(data) if data else "", str(Path.home())]
+
+
+def _tree(pid: int) -> list:
+    """The process and everything it started; [] when it is gone."""
+    import psutil
+    try:
+        p = psutil.Process(pid)
+        return [p, *p.children(recursive=True)]
+    except (psutil.Error, OSError):
+        return []
+
+
+def _box_cpu() -> tuple[float, float]:
+    """The box's CPU seconds so far, busy and in all. Not psutil.cpu_percent: it keeps its last reading per thread, and
+    each request is a new thread, so it would say 0."""
+    import psutil
+    t = psutil.cpu_times()
+    total = sum(t) - getattr(t, "guest", 0.0) - getattr(t, "guest_nice", 0.0)  # Linux counts guests in user already
+    return total - t.idle - getattr(t, "iowait", 0.0), total
+
+
+def _read(groups: list[tuple[list[str], int]]) -> list[dict]:
+    """Each group's processes now: their CPU seconds so far and their memory. The first group that has a process keeps
+    it, so a run's own processes are not counted again under the bridge that started them.
+    A child that ended is in its parent's children_user and _system, so a run's many short processes (a build, a test
+    suite) count. Not for the bridge itself: a run that ends would land on its row.
+    shortcut: Linux only, psutil gives 0 there on Windows and macOS; needs the system's own job accounting to be exact."""
+    import psutil
+    out, taken = [], set()
+    for ids, pid in groups:
+        key, cpu, ram, count = None, 0.0, 0, 0
+        for p in _tree(pid):
+            if p.pid in taken:
+                continue
+            taken.add(p.pid)
+            try:
+                with p.oneshot():
+                    t = p.cpu_times()
+                    key = key or (p.pid, p.create_time())
+                    cpu += t.user + t.system + (t.children_user + t.children_system if ids else 0.0)
+                    ram += p.memory_info().rss
+                    count += 1
+            except (psutil.Error, OSError):  # ended meanwhile, or another user's
+                continue
+        if key:
+            out.append({"runs": ids, "key": key, "cpu": cpu, "ram": ram, "count": count})
+    return out
+
+
+def usage(run_pids: dict[str, int]) -> dict:
+    """What the box, the bridge and each run use now. CPU is a share of the whole box (all cores = 100), so the rows
+    add up to at most the box's own number; memory is resident memory, pages shared by two processes count twice.
+    procs: the bridge first (runs []), then one row per run process, the most memory first; one process may serve several runs."""
+    import psutil
+
+    by_pid: dict[int, list[str]] = {}
+    for cid, pid in run_pids.items():
+        by_pid.setdefault(pid, []).append(cid)
+    groups = [*((ids, pid) for pid, ids in by_pid.items()), ([], os.getpid())]
+    with _usage_lock:
+        now = time.monotonic()
+        if _usage["answer"] and now - _usage["at"] < USAGE_FRESH:
+            return _usage["answer"]
+        if not _usage["answer"] or now - _usage["at"] > USAGE_OLD:
+            _usage.update(at=now, box=_box_cpu(), cpu={g["key"]: g["cpu"] for g in _read(groups)})
+            time.sleep(0.25)
+        box, was = _box_cpu(), _usage["box"]
+        rows, now = _read(groups), time.monotonic()
+        before, span = _usage["cpu"], (now - _usage["at"]) * (psutil.cpu_count() or 1)
+        # a run seen for the first time started since the last reading: all its CPU time is new
+        procs = [{"runs": g["runs"], "cpuPct": round(min(100.0, 100 * max(0.0, g["cpu"] - before.get(g["key"], 0.0)) / span), 1),
+                  "ramGB": round(g["ram"] / GB, 3), "count": g["count"]} for g in rows]
+        procs.sort(key=lambda r: (bool(r["runs"]), -r["ramGB"]))
+        answer = {"cpuPct": round(min(100.0, max(0.0, 100 * (box[0] - was[0]) / ((box[1] - was[1]) or 1))), 1), "cores": psutil.cpu_count() or 1, "procs": procs}
+        _usage.update(at=now, box=box, cpu={g["key"]: g["cpu"] for g in rows}, answer=answer)
+        return answer

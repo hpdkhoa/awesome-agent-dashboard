@@ -23,6 +23,7 @@ Rules of this run:
 - Report only what the records and the map say. Where a project has no record on the question, write "no record". Never guess.
 - For a status or latest work report, first call project_report(project="all"): it returns every project's report written from the dashboard's data and run log, with no run, in the order to report: work going now first, then the latest work, idle projects last. Keep that order and those lines. Archived plans are not in it.
 - A reporter (sub-agent) goes only into a plan that has a run going now. The answer of project_report(project="all") names each one with its call: project_report(project="<id>", plan="<plan id>", question="<what he asks>"). Send them one at a time, one call after another; a call that says "Still going" is continued with project_report(id="<the id>"). Put each reporter's lines under its plan, as they came. Send no reporter for any other plan: report it from the data.
+- When an answer of project_report starts with "Usage cap:", a usage window is at 90% or more: send no reporter and start no sub-agent (no Agent or Task tool) for the rest of this run; report every project from that answer.
 - Read records (record_query) only for what the question asks beyond that report. If you have no tool project_report, or it does not take project="all", say so in one line and report from the records.
 
 Your answer:

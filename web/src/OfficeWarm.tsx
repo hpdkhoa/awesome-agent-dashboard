@@ -66,6 +66,8 @@ const viewOf = (sc: HTMLElement | null) => (sc ? sc.getBoundingClientRect() : { 
 const scrollBy = (sc: HTMLElement | null, dy: number) => { if (!dy) return; if (sc) sc.scrollTop += dy; else window.scrollBy(0, dy); };
 import { officeDemo as demoRun, onDemo, setDemoCtx, type DemoCtx, type DemoState } from "./officeDemo";
 import "./office-warm.css";
+import "./office-neo.css";
+import { STYLES, saveStyle, savedStyle } from "./officeStyle";
 
 // "ship": the hall inside the Report mothership (the owner, 2026-12-25: "The hall inside the ship, the Report tag, tap and fly-in on the ship" / "do it")
 // "ux": the gate hall inside the UI/UX Hall watchtower (the owner, 2026-12-25: "the UI/UX tower and hall is not here, apply it", "B. Build and push straight")
@@ -162,54 +164,112 @@ function WaitsPanel({ items, plans, onClose, onOpen }: { items: InboxItem[]; pla
 }
 
 /** The bare corner (the owner's pick C, 2026-12-17: "Bare: title + ≡ menu", note "do the same with building screen"): only ≡
- * and the title show; ≡ opens the theme switch, the counts and what waits for you; a dot on ≡ counts what waits. */
-export function OfficeMenu({ items, stats, theme, onTheme, sky = true, onWaits }: { items: InboxItem[]; stats: ([string, string] | [string, string, string])[]; onWaits: () => void;
-  theme?: "town" | "galaxy"; onTheme?: (t: "town" | "galaxy") => void; sky?: boolean }) {
+ * and the title show; ≡ opens a two-tab menu (Menu: counts, waits and Office panes; Display: theme, style, sky and tags);
+ * a dot on ≡ counts what waits. */
+export function OfficeMenu({ items, stats, theme, onTheme, sky = true, tags, onWaits }: { items: InboxItem[]; stats: ([string, string] | [string, string, string])[]; onWaits: () => void;
+  theme?: "town" | "galaxy"; onTheme?: (t: "town" | "galaxy") => void; sky?: boolean; tags?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<"menu" | "display">("menu");
   // time and weather sit in ≡ (the owner, 2026-12-20: "move weather and time button to top left hamburger button"); T and W still work
   // each row has Auto (the owner, 2026-12-27: "still keep the manual to override it", "A. Until you press Auto"): Auto shows what it reads now
   const [, redraw] = useState(0);
   useEffect(() => onSky(() => redraw((x) => x + 1)), []);
   useEffect(() => onTags(() => redraw((x) => x + 1)), []);
   const tagAll = tagsAll();
+  const [style, setStyle] = useState(savedStyle), galaxy = theme === "galaxy";
+  useLayoutEffect(() => { document.documentElement.dataset.owStyle = galaxy ? "soft" : style; }, [style, galaxy]);
   const tod = todNow(), wx = wxNow(), tm = todMode(), wm = wxMode(), pl = skyPlace();
   const wxWord = (x: Wx) => (x === "clear" ? "Clear" : x === "rain" ? "Rain" : "Snow");
   const box = useRef<HTMLDivElement>(null), menuBtn = useRef<HTMLButtonElement>(null);
   const n = items.length;
   const nav = useOfficeNav(), cost = useCostLine();
+  const showSky = sky && !galaxy;
+  const showTags = showSky && (tags ?? theme === "town");
+  const hasDisplay = !!onTheme || !galaxy;
+  const activeTab = hasDisplay ? tab : "menu";
+  const toggleOpen = () => { if (!open) setTab("menu"); setOpen(!open); };
+  const tabKey = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const next = activeTab === "menu" ? "display" : "menu";
+    setTab(next);
+    e.currentTarget.parentElement?.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus();
+  };
   return (
     <div className="ow-cm" ref={box} data-waits={n}>
-      <button ref={menuBtn} className="ow-cm-b" aria-expanded={open} aria-haspopup="true" aria-label={n ? `Office menu, ${n} waiting for you` : "Office menu"} title="Theme, counts and what waits for you"
-        onClick={() => setOpen(!open)}>≡{n > 0 && <i>{n}</i>}</button>
+      <button ref={menuBtn} className="ow-cm-b" aria-expanded={open} aria-haspopup="dialog" aria-label={n ? `Office menu, ${n} waiting for you` : "Office menu"} title="Office menu and display settings"
+        onClick={toggleOpen}>≡{n > 0 && <i>{n}</i>}</button>
       {open && (
-        <Popup className="ow-cm-p" role="menu" label="Office menu" leave outside="pointer" within={box} returnTo={menuBtn} escape="capture" onClose={() => setOpen(false)}>
-          {onTheme && <div className="ow-cm-r"><span>Theme</span><span className="ow-cm-seg">{(["town", "galaxy"] as const).map((t) =>
-            <button key={t} aria-pressed={theme === t} onClick={() => { setOpen(false); onTheme(t); }}>{t === "town" ? "Town" : "Galaxy"}</button>)}</span></div>}
-          {sky && theme !== "galaxy" && <div className="ow-cm-r"><span>Time</span><span className="ow-cm-seg">
-            <button aria-pressed={tm === "auto"} title={pl === "ok" ? "By the sun where you are" : "By the clock (6 to 18 is noon)"} onClick={() => setTod("auto")}>Auto{tm === "auto" ? (tod === "noon" ? " ☀" : " ☾") : ""}</button>
-            {(["noon", "night"] as const).map((t) =>
-            <button key={t} aria-pressed={tm === t} title="T" onClick={() => setTod(t)}>{t === "noon" ? "☀ Noon" : "☾ Night"}</button>)}</span></div>}
-          {sky && theme !== "galaxy" && <div className="ow-cm-r"><span>Weather</span><span className="ow-cm-seg">
-            <button aria-pressed={wm === "auto"} title={pl === "ok" ? "The real weather where you are, read each 30 min" : pl === "no" ? "No place: the browser did not give it, so Clear" : pl === "err" ? "The weather service did not answer, so Clear" : "Asks the browser for your place"}
-              onClick={() => setWx("auto")}>Auto{wm === "auto" ? " · " + (pl === "ok" ? wxWord(wx) : "no place") : ""}</button>
-            {(["clear", "rain", "snow"] as const).map((x) =>
-            <button key={x} aria-pressed={wm === x} title="W" onClick={() => setWx(x)}>{wxWord(x)}</button>)}</span></div>}
-          {/* house tags hidden until the camera comes close, All shows every one (the owner, 2026-12-29: "The default tag of building in office view is hide, the when move move closer the tag will hover close the building, has button to show all.") */}
-          {sky && theme !== "galaxy" && <div className="ow-cm-r"><span>Tags</span><span className="ow-cm-seg">
-            <button aria-pressed={!tagAll} title="A house's tag shows when you come close to it" onClick={() => setTagsAll(false)}>Near</button>
-            <button aria-pressed={tagAll} title="Show every house's tag" onClick={() => setTagsAll(true)}>All</button></span></div>}
-          {stats.map(([k, v, tip]) => <div key={k} className="ow-cm-r" title={tip}><span className="muted">{k}</span><b>{v}</b></div>)}
-          <div className="ow-cm-r">{n ? <><span><span className="ow-cm-hold">{n}</span> waiting for you</span><button onClick={() => { setOpen(false); onWaits(); }}>Answer</button></>
-            : <span className="muted">Nothing waits</span>}</div>
-          {/* the frontoffice panes the backoffice tabs had (the owner, 2026-12-30: G11 to G14 "A. Build in the Office") */}
-          {nav && <>
-            {/* the Total report (the owner, 2026-12-31: "C. Both": this row and the chip in the Report hall corner) */}
-            <div className="ow-cm-r"><span>▣ Total report</span><button data-menu="total" onClick={() => { setOpen(false); nav.open({ kind: "total" }); }}>Open</button></div>
-            <div className="ow-cm-r"><span>Projects</span><button data-menu="projects" onClick={() => { setOpen(false); nav.open({ kind: "projects" }); }}>Open</button></div>
-            <div className="ow-cm-r"><span>Records</span><button data-menu="records" onClick={() => { setOpen(false); nav.open({ kind: "records" }); }}>Open</button></div>
-            <div className="ow-cm-r"><span>Cost{cost ? <> · <b>{cost}</b></> : null}</span><button data-menu="cost" onClick={() => { setOpen(false); nav.open({ kind: "cost" }); }}>Open</button></div>
-            <div className="ow-cm-r"><span>Bridges</span><button data-menu="bridge" onClick={() => { setOpen(false); nav.open({ kind: "bridge" }); }}>Open</button></div>
-          </>}
+        <Popup className="ow-cm-p" role="dialog" label="Office menu" leave outside="pointer" within={box} returnTo={menuBtn} escape="capture" onClose={() => setOpen(false)}>
+          {hasDisplay && (
+            <div className="ow-cm-tabs" role="tablist" aria-label="Office menu sections">
+              <button type="button" role="tab" data-tab="menu" aria-selected={activeTab === "menu"} onClick={() => setTab("menu")} onKeyDown={tabKey}>Menu</button>
+              <button type="button" role="tab" data-tab="display" aria-selected={activeTab === "display"} onClick={() => setTab("display")} onKeyDown={tabKey}>Display</button>
+            </div>
+          )}
+          {activeTab === "menu" ? (
+            <div className="ow-cm-body" role="tabpanel" aria-label="Menu">
+              {stats.length > 0 && (
+                <div className="ow-cm-stats">
+                  {stats.map(([k, v, tip], i) => (
+                    <span key={k} className="ow-cm-stat" title={tip}>
+                      {i > 0 && <span className="ow-cm-dot" aria-hidden="true">·</span>}
+                      <span>{k}</span> <b>{v}</b>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {n > 0 && (
+                <button type="button" className="ow-cm-wait" data-menu="waits" onClick={() => { setOpen(false); onWaits(); }}>
+                  <span className="ow-cm-wait-l"><span className="ow-cm-hold">{n}</span><span>waiting for you</span></span>
+                  <span className="ow-cm-chev" aria-hidden="true">›</span>
+                </button>
+              )}
+              {/* the frontoffice panes the backoffice tabs had (the owner, 2026-12-30: G11 to G14 "A. Build in the Office") */}
+              {nav ? (
+                <div className="ow-cm-nav">
+                  {/* the Total report (the owner, 2026-12-31: "C. Both": this row and the chip in the Report hall corner) */}
+                  <button type="button" className="ow-cm-item" data-menu="total" onClick={() => { setOpen(false); nav.open({ kind: "total" }); }}>
+                    <span>▣ Total report</span><span className="ow-cm-chev" aria-hidden="true">›</span>
+                  </button>
+                  <button type="button" className="ow-cm-item" data-menu="projects" onClick={() => { setOpen(false); nav.open({ kind: "projects" }); }}>
+                    <span>Projects</span><span className="ow-cm-chev" aria-hidden="true">›</span>
+                  </button>
+                  <button type="button" className="ow-cm-item" data-menu="records" onClick={() => { setOpen(false); nav.open({ kind: "records" }); }}>
+                    <span>Records</span><span className="ow-cm-chev" aria-hidden="true">›</span>
+                  </button>
+                  <button type="button" className="ow-cm-item" data-menu="cost" onClick={() => { setOpen(false); nav.open({ kind: "cost" }); }}>
+                    <span>Cost</span>
+                    <span className="ow-cm-end">{cost ? <b className="ow-cm-val">{cost}</b> : null}<span className="ow-cm-chev" aria-hidden="true">›</span></span>
+                  </button>
+                  <button type="button" className="ow-cm-item" data-menu="bridge" onClick={() => { setOpen(false); nav.open({ kind: "bridge" }); }}>
+                    <span>Bridges</span><span className="ow-cm-chev" aria-hidden="true">›</span>
+                  </button>
+                </div>
+              ) : n === 0 ? <p className="ow-cm-note">Nothing waits</p> : null}
+            </div>
+          ) : (
+            <div className="ow-cm-body" role="tabpanel" aria-label="Display">
+              {onTheme && <div className="ow-cm-r"><span>Theme</span><span className="ow-cm-seg">{(["town", "galaxy"] as const).map((t) =>
+                <button type="button" key={t} aria-pressed={theme === t} onClick={() => { setOpen(false); onTheme(t); }}>{t === "town" ? "Town" : "Galaxy"}</button>)}</span></div>}
+              {!galaxy && <div className="ow-cm-r"><span>Style</span><span className="ow-cm-seg">{STYLES.map(([k, name]) =>
+                <button type="button" key={k} data-style={k} aria-pressed={style === k} onClick={() => { setStyle(k); saveStyle(k); }}>{name}</button>)}</span></div>}
+              {showSky && <div className="ow-cm-r"><span>Time</span><span className="ow-cm-seg">
+                <button type="button" aria-pressed={tm === "auto"} title={pl === "ok" ? "By the sun where you are" : "By the clock (6 to 18 is noon)"} onClick={() => setTod("auto")}>Auto{tm === "auto" ? (tod === "noon" ? " ☀" : " ☾") : ""}</button>
+                {(["noon", "night"] as const).map((t) =>
+                <button type="button" key={t} aria-pressed={tm === t} title="T" onClick={() => setTod(t)}>{t === "noon" ? "☀ Noon" : "☾ Night"}</button>)}</span></div>}
+              {showSky && <div className="ow-cm-r"><span>Weather</span><span className="ow-cm-seg">
+                <button type="button" aria-pressed={wm === "auto"} title={pl === "ok" ? "The real weather where you are, read each 30 min" : pl === "no" ? "No place: the browser did not give it, so Clear" : pl === "err" ? "The weather service did not answer, so Clear" : "Asks the browser for your place"}
+                  onClick={() => setWx("auto")}>Auto{wm === "auto" ? " · " + (pl === "ok" ? wxWord(wx) : "no place") : ""}</button>
+                {(["clear", "rain", "snow"] as const).map((x) =>
+                <button type="button" key={x} aria-pressed={wm === x} title="W" onClick={() => setWx(x)}>{wxWord(x)}</button>)}</span></div>}
+              {/* house tags hidden until the camera comes close, All shows every one (the owner, 2026-12-29); town only (town3d.ts) */}
+              {showTags && <div className="ow-cm-r"><span>Tags</span><span className="ow-cm-seg">
+                <button type="button" aria-pressed={!tagAll} title="A house's tag shows when you come close to it" onClick={() => setTagsAll(false)}>Near</button>
+                <button type="button" aria-pressed={tagAll} title="Show every house's tag" onClick={() => setTagsAll(true)}>All</button></span></div>}
+              {showSky && <p className="ow-cm-hint">Shortcuts: T time · W weather</p>}
+            </div>
+          )}
         </Popup>
       )}
     </div>

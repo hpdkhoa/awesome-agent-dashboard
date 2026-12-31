@@ -36,6 +36,6 @@ export function sumOf(answers: FromBox<{ today: Counts }>[], k: keyof Counts): {
 export function boxFor(list: Box[], machine: string): Box {
   const b = list.find((x) => x.name === machine);
   if (!b) throw new Error(`${machine} has not registered a bridge address: its files cannot be listed.`);
-  if (b.plugged === false) throw new Error(`${machine} is unplugged: plug it in under Bridge health.`);
+  if (b.plugged === false) throw new Error(`${machine} is unplugged: plug it in in the Resource manager.`);
   return b;
 }

@@ -252,7 +252,7 @@ function EverythingLine({ project }: { project: string }) {
 // list: every session of the project, 10 a page (it replaces the short list of the newest ones)
 function StatBlock({ stat, days, onOpenSession, list }: { stat: ProjectStat | null | undefined; days: number; onOpenSession?: (id: string) => void; list?: ReactNode }) {
   if (stat === undefined) return <p className="muted small" aria-busy="true" data-stat>Sessions and runs loading</p>;
-  if (stat === null) return <p className="muted small" data-stat>Sessions and runs are not counted yet: press Update on the bridge under Bridge health.</p>;
+  if (stat === null) return <p className="muted small" data-stat>Sessions and runs are not counted yet: press Update on the bridge in the Resource manager.</p>;
   return (
     <>
       <p className="small pj-stat" data-stat>{statLine(stat, days)}{stat.lastAt ? ` · last run ${ago(stat.lastAt + "Z")}` : ""}</p>

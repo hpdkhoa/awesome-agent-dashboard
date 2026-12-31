@@ -686,6 +686,31 @@ REPORT_ONLY_FREE = ("Refused: only a free session (no plan, no project) sends a 
 PLAN_ARCHIVED = "archived"   # a plan's status beside open, closed and done: kept, shown in no report
 ALL = ("all", "*")           # project_report(project="all"): every project's direct report in one answer
 
+# -- The usage cap on reporters (the owner, 2026-12-31) ------------------------------------------------------------------
+# "for the report task in office view, if usage is 90% then every report task just read log without sub agent swamp".
+# start_report reads the Claude account's limit windows (usage.claude_usage, the same read as the spend panel) before it
+# sends a reporter; when any window (5-hour or weekly) is at USAGE_CAP or more, no reporter is sent and the answer is the
+# direct report from the data and the run log. A window that cannot be read (no sign-in, offline) does not stop a reporter.
+USAGE_CAP = 90.0
+
+
+def usage_high(read) -> dict | None:
+    """The fullest limit window when it is at USAGE_CAP or more ({"label", "percent", "resetsAt"}), else None.
+    read: a callable returning usage.claude_usage's answer; None, or a read that fails, gives None."""
+    if read is None:
+        return None
+    try:
+        ws = [w for w in (read() or {}).get("windows") or [] if isinstance(w, dict) and w.get("percent") is not None]
+    except Exception:  # noqa: BLE001 - an unreadable window never stops the report
+        return None
+    top = max(ws, key=lambda w: float(w["percent"]), default=None)
+    return top if top and float(top["percent"]) >= USAGE_CAP else None
+
+
+def _usage_note(w: dict) -> str:
+    return (f"Usage cap: the {w.get('label') or 'limit'} window is at {float(w['percent']):.0f}% (cap {USAGE_CAP:.0f}%), "
+            "so no reporter and no sub agent is sent; every report is read from the data and the run log.")
+
 
 def _one(text, n: int = 110) -> str:
     return " ".join(str(text or "").split())[:n]
@@ -774,9 +799,10 @@ def direct_report(store, pid: str, cmds: list[dict] | None = None, inbox: list[d
     return "\n".join(out)
 
 
-def direct_all(store) -> str:
+def direct_all(store, capped: dict | None = None) -> str:
     """Every project's direct report in one answer: the projects with a run going now first, then by their latest
-    work, down to the idle ones; under each running plan the call that sends its reporter. An archived project is not in it."""
+    work, down to the idle ones; under each running plan the call that sends its reporter. An archived project is not in it.
+    capped: the window over the usage cap (usage_high); then the answer opens with the cap note and names no reporter call."""
     blocks = []
     for p in all_projects(store):
         if p.get("archivedAt"):
@@ -789,13 +815,15 @@ def direct_all(store) -> str:
         at = max([str(c.get("createdAt") or "") for c in cmds] + [_card_at(i) for i in inbox] + [r["at"] for r in rows] + [""])
         text = f"## {pid}: {p.get('name') or pid} · last work {at[:10] or 'never'}\n" + direct_report(store, pid, cmds, inbox)
         for r in live:
-            text += (f"\nRunning now: plan \"{_one(r['plan'].get('title'), 70)}\". Ask it with "
-                     f"project_report(project=\"{pid}\", plan=\"{r['plan']['id']}\").")
+            text += (f"\nRunning now: plan \"{_one(r['plan'].get('title'), 70)}\"." + ("" if capped else " Ask it with "
+                     f"project_report(project=\"{pid}\", plan=\"{r['plan']['id']}\")."))
         blocks.append(((1 if live or any(c.get("status") in RUN_LIVE for c in cmds) else 0, at), text))
     blocks.sort(key=lambda b: b[0], reverse=True)
     going = sum(b[0][0] for b in blocks)
-    return (f"Direct report of {len(blocks)} projects, read from the data and the run log, no reporter run; {going} with work "
-            "going now. Latest work first, idle projects last. A reporter is sent only into a plan with a run going now.\n\n"
+    return ((_usage_note(capped) + "\n" if capped else "")
+            + f"Direct report of {len(blocks)} projects, read from the data and the run log, no reporter run; {going} with work "
+            "going now. Latest work first, idle projects last. "
+            + ("" if capped else "A reporter is sent only into a plan with a run going now.") + "\n\n"
             + "\n\n".join(b[1] for b in blocks))
 
 
@@ -831,20 +859,24 @@ NO_RUNNING = "No plan of this project has a run going now, so no reporter is sen
 
 
 def start_report(store, session_id: str, command: dict | None, machine: str, cwd: str, project: str, question: str,
-                 plan: str = "") -> str:
+                 plan: str = "", usage=None) -> str:
     """Writes the start command of a reporter for one plan that has a run going now (plan: its id; empty: the
     project's running plan with the newest work) and returns its id. ValueError with the answer when no reporter is
-    sent: the asker is not free, the project is unknown (the project map), no plan of it runs now or the named plan
-    does not (the direct report, read from the data), or a reporter is going."""
+    sent: the asker is not free, the project is unknown (the project map), a usage window is at USAGE_CAP or more
+    (usage: a callable returning usage.claude_usage's answer; the direct report), no plan of it runs now or the named
+    plan does not (the direct report, read from the data), or a reporter is going."""
     import uuid
 
     if not is_free(store, command, session_id):
         raise ValueError(REPORT_ONLY_FREE)
     if project in ALL:
-        raise ValueError(direct_all(store))
+        raise ValueError(direct_all(store, usage_high(usage)))
     p = get(store, project)
     if not p:
         raise ValueError(("" if project in ("", "?") else f"No project {project!r}.\n") + project_map(store))
+    capped = usage_high(usage)
+    if capped:
+        raise ValueError(_usage_note(capped) + " The project's report:\n" + direct_report(store, project))
     live = running_plans(store, project)
     row = next((r for r in live if not plan or r["plan"]["id"] == plan), None)
     if not row:

@@ -120,10 +120,10 @@ textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset:
    phone style rule: system font, 17 px, line height 1.3, raised dark layer #1C1C1E, 44 px touch targets (Apple HIG).
    Text boxes are 17 px: iOS zooms the page in on any box under 16 px. */
 @media (max-width: 560px) {
-  .app.phone-list > .main, .app.phone-list > .usage { display: none; }
+  .app.phone-list > .main { display: none; }
   .app.phone-list > .side { max-height: none; }
   .app.phone-list .list .row { min-height: 56px; }
-  .app.phone-item > .top, .app.phone-item > .side, .app.phone-item > .usage, .app.phone-item > .gutter { display: none; }
+  .app.phone-item > .top, .app.phone-item > .side { display: none; }
   /* visible: the window scrolls, so the sticky Back and the bottom bar stick to the screen */
   .app.phone-item > .main { overflow: visible; padding: 0 0.75rem 0.75rem; font-family: var(--font-phone, -apple-system, system-ui, sans-serif); font-size: 1.0625rem; line-height: var(--lh-phone, 1.3); }
   .app.phone-item h1 { font-size: 1.375rem; line-height: 1.25; margin: 0.25rem 0 0.5rem; }
@@ -290,8 +290,8 @@ span[data-state], b[data-state], p[data-state], .board-feat[data-state] .board-k
 .rec-id { display: inline-block; border: 2px solid; border-radius: 0.4rem; padding: 0 0.35rem; font-size: 0.75rem; font-weight: bold; margin-right: 0.4rem; white-space: nowrap; }
 .records-side select { width: 100%; margin: 0.3rem 0; }
 .rec-versions li { margin-bottom: 0.4rem; }
-/* the question inside a record (Records.tsx AskFold) */
-.ask-q, .ask-a { border-left: 4px solid var(--accent, #5aa9e6); padding: 0.2rem 0.7rem; margin: 0.4rem 0; border-radius: 0 0.4rem 0.4rem 0; background: rgba(90, 169, 230, 0.1); overflow-wrap: anywhere; }
+/* the question inside a record (Records.tsx AskFold); the Office has an .ask-q of its own (TurnRow.tsx) */
+.ask-q[data-ask-question], .ask-a { border-left: 4px solid var(--accent, #5aa9e6); padding: 0.2rem 0.7rem; margin: 0.4rem 0; border-radius: 0 0.4rem 0.4rem 0; background: rgba(90, 169, 230, 0.1); overflow-wrap: anywhere; }
 .ask-a { border-left-color: #7bd389; background: rgba(123, 211, 137, 0.1); }
 .ask-label { font-size: 0.8125rem; letter-spacing: 0.06em; text-transform: uppercase; color: #5aa9e6; }
 .ask-a .ask-label { color: #7bd389; }
@@ -434,7 +434,7 @@ span[data-state], b[data-state], p[data-state], .board-feat[data-state] .board-k
    need you to check and add word wrap in there"). A long word with no space (a path, a link, a command) breaks inside
    its box on every screen. The step card also shrinks to its column. Tables keep their own rule (whole words, the
    table scrolls sideways), and a code block in markdown still scrolls sideways. */
-.main, .side, .usage, .modal { overflow-wrap: break-word; }
+.main, .side, .res-pop, .modal { overflow-wrap: break-word; }
 .step-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); }
 .step-card { min-width: 0; overflow-wrap: break-word; }
 .board-box, .run-report, .result-report, .stepcheck, .src-open, .file-change { overflow-wrap: break-word; }
@@ -517,7 +517,7 @@ textarea, input, select { max-width: 100%; }
 .run-pic figcaption { overflow-wrap: anywhere; margin-top: 0.25rem; }
 
 /* A bridge's colour and shown name (look.ts): the tag on runs, sessions and inbox items; the dot on a box chip; the
-   editor in Bridge health; the underline of an Office worker's name. */
+   editor in the Resource manager; the underline of an Office worker's name. */
 .box-tag { display: inline-flex; align-items: center; gap: 0.3125rem; white-space: nowrap; vertical-align: baseline; }
 .box-tag i, .box-dot { display: inline-block; width: 0.625rem; height: 0.625rem; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.35); flex: none; }
 .box-dot { margin-right: 0.3125rem; }
@@ -591,8 +591,8 @@ aside.side:focus { outline: none; }
    too big"; pick 2026-12-14: "A: panels 22 px"): on desktop both side panels draw at 22 px (30 x 0.733), padding with
    them; the middle column keeps the 30 px body wall. Phones keep 17 px. */
 @media (min-width: 561px) {
-  aside.side, section.usage { zoom: 0.733; }
-  aside.side .sec-body, section.usage .sec-body { padding: 0 0.5rem 0.5rem; }
+  aside.side, .res-pop { zoom: 0.733; }
+  aside.side .sec-body, .res-pop .sec-body { padding: 0 0.5rem 0.5rem; }
 }
 
 /* s10 (the owner, 2026-12-14). D3 "Keep 4, fix text size": a text box takes the text size of the place it sits in (22 px
@@ -651,7 +651,6 @@ aside.side.items-pop { border-right: 1px solid var(--line); }
 .load-more-btn { width: 100%; }
 /* s11 ("I want the top can be fold to focus on the body work"; "Strip + waiting count") */
 .top.folded { padding: 0.25rem 1rem; gap: 0.75rem; }
-.top.folded .pr { margin-left: auto; } /* Sign out is folded away: the right toggle keeps the right end */
 .fold-top { padding: 0 0.5rem; font-size: 1rem; line-height: 1.2; }
 /* dec:738 "Found and marked": the chip naming the other view of a row found by search; the switch row's key */
 .view-mark { margin-left: 0.5rem; padding: 0 0.5rem; border: 1px solid var(--accent); border-radius: 999px; color: var(--fg); background: var(--accent-bg); font-size: 0.8125rem; }
@@ -741,11 +740,8 @@ aside.side.items-pop { border-right: 1px solid var(--line); }
 .top-notification-mark { display: grid; place-items: center; background: var(--wait); color: var(--wait-fg); font-size: 0.25rem; font-weight: 700; line-height: 1; }
 .push-error { max-width: min(24rem, calc(100vw - 8rem)); overflow-wrap: anywhere; }
 .top.folded .top-more { margin-left: auto; }
-.top.folded .pr { margin-left: 0; }
-/* a bar too narrow for its items (topFit.ts; the owner, 2026-12-26): the menu button, ⋯ and the right panel button on one
-   row; the middle is in the ⋯ menu */
+/* a bar too narrow for its items (topFit.ts; the owner, 2026-12-26): the menu button and ⋯ on one row; the middle is in the ⋯ menu */
 .top.tight .top-more { margin-left: auto; }
-.top.tight .pr { margin-left: 0; }
 .top.tight .menu-btn { min-width: 0; flex: 0 1 auto; }
 .top-more { position: relative; flex: none; }
 .top-more-btn { position: relative; font-weight: 700; }

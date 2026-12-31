@@ -71,7 +71,7 @@ export function startCounting(): void {
   document.addEventListener("click", (e) => {
     const el = (e.target as Element | null)?.closest?.(PRESSED);
     if (!el) return;
-    const area = el.closest("aside.side") ? "left" : el.closest("section.usage") ? "right" : el.closest("header") ? "top" : el.closest("dialog") ? "popup" : "middle";
+    const area = el.closest("aside.side") ? "left" : el.closest(".res-pop, .foot-bar") ? "bottom" : el.closest("header") ? "top" : el.closest("dialog") ? "popup" : "middle";
     countUse(nameOf(el, area, tab));
   }, true);
   setInterval(() => void flush(), 60_000);

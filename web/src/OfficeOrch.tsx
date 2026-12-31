@@ -49,7 +49,7 @@ export type FreeLive = { id: string; t: string };
 export const runTime = (r: Run, word: string = r.status) => (r.endedAt ? `${word} ${ago(r.endedAt)}` : `${word}, started ${ago(r.startedAt ?? r.createdAt)}`);
 const err = (e: unknown) => String((e as { code?: string })?.code ?? e);
 // a run is named by its plan and step, else by its session's title (which follows the last work), never by a notice's text
-const runTitle = (r: Run, plans: Plan[], names: Map<string, string>) => {
+export const runTitle = (r: Run, plans: Plan[], names: Map<string, string>) => {
   const p = r.planId ? plans.find((x) => x.id === r.planId) : undefined;
   if (p) return p.title;
   return (r.sessionId && names.get(r.sessionId)) || (r.ownerText || r.prompt || "Session").split(/\s+/).slice(0, 8).join(" ");

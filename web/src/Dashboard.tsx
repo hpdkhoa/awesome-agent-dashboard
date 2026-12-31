@@ -5,7 +5,6 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useEndLoad } from "./endLoad";
 import { SelectAsk } from "./SelectAsk";
 import { QUOTE_EVENT, type QuoteAsk } from "./quote";
-import { DEFAULT_LAYOUT, fit, gridColumns, loadLayout, maxWidth, MIN_PANEL, saveLayout, type Layout } from "./layout";
 import { SettingsSide, SettingsView } from "./Settings";
 import { OfficeTab } from "./OfficeTab";
 import type { OfficeStart } from "./OfficeWarm";
@@ -33,7 +32,9 @@ import { doc, getDoc, useSource } from "./fs";
 import { UsageCheck } from "./UsageCheck";
 import { noDataText, summary } from "./bridgeHealth";
 import { ReportView } from "./Report";
-import { HealthPanel, HealthPill, useBridges } from "./Health";
+import { HealthPill, useBridges } from "./Health";
+import { StatusBar, type FootPanel } from "./StatusBar";
+import { runTitle } from "./OfficeOrch";
 import { MoreMenu } from "./MoreMenu";
 import { MENU_EVENT, TabMenu, type MenuAction, type TabEntry } from "./TabMenu";
 import type { CodeCtx } from "./CodePane";
@@ -83,6 +84,7 @@ import { pinnedFirst, usePins } from "./pins";
 import { DEMO_FULL_EVENT } from "./officeDemo";
 
 const ACTIVE_MS = 5 * 60 * 1000;
+const EST = "list-price estimate; your plan is a subscription, not this bill";
 
 export const num = (n: number) =>
   n >= 1e9 ? (n / 1e9).toFixed(2) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
@@ -230,21 +232,13 @@ export function Dashboard() {
     window.addEventListener(QUOTE_EVENT, go);
     return () => window.removeEventListener(QUOTE_EVENT, go);
   }, []);
-  // the left and right panels: drag to resize, hide and show each (layout.ts), remembered in this browser
-  const [layout, setLayout] = useState<Layout>(loadLayout);
-  useEffect(() => saveLayout(layout), [layout]);
-  const resetLayout = () => setLayout({ ...DEFAULT_LAYOUT });
-  // what is drawn for this window (layout.ts fit): panels fold when the window is narrow, widths are cut to what fits
   const [winW, setWinW] = useState(() => window.innerWidth);
   useEffect(() => { const f = () => setWinW(window.innerWidth); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
-  const rootPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16; // widths are base px (layout.ts)
-  const panes = fit(layout, winW, rootPx);
   // s11 (the owner, 2026-12-14: "the left panel can access via keyboard only"; "Phone as now"): wider than 900 px the
   // left panel is never drawn beside the body; its tab's list opens as the item popup (Ctrl + Space, pick a tab; or
   // Ctrl + Backspace). 900 px and narrower keep the panel as before.
   const keyNav = winW > STACK_AT;
   const [itemsOpen, setItemsOpen] = useState(false);
-  const shownPanes = { ...panes, ...(keyNav ? { leftHidden: true } : {}) };
   // s11 (the owner: "I want the top can be fold to focus on the body work"; "Strip + waiting count"): kept in this browser
   const [topFolded, setTopFolded] = useState(() => localStorage.getItem("aad.topFolded") === "1");
   useEffect(() => localStorage.setItem("aad.topFolded", topFolded ? "1" : "0"), [topFolded]);
@@ -313,27 +307,6 @@ export function Dashboard() {
     document.addEventListener("keyup", up, true);
     return () => { document.removeEventListener("keydown", down, true); document.removeEventListener("keyup", up, true); };
   }, []);
-  // show or hide a panel; showing one the narrow window folded pins it, and the other one folds instead
-  const togglePanel = (side: "left" | "right") => setLayout((l) => {
-    const hiddenKey = side === "left" ? "leftHidden" : "rightHidden", pinKey = side === "left" ? "leftPinned" : "rightPinned";
-    const otherPin = side === "left" ? "rightPinned" : "leftPinned";
-    const isShown = side === "left" ? !panes.leftHidden : !panes.rightHidden;
-    return isShown ? { ...l, [hiddenKey]: true, [pinKey]: false } : { ...l, [hiddenKey]: false, [pinKey]: panes.folded.includes(side), [otherPin]: false };
-  });
-  const drag = (side: "left" | "right") => (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    // the drag starts from the width as drawn, so the edge follows the pointer 1:1 from the first move
-    const startX = e.clientX, start = panes[side], max = maxWidth(panes, side, window.innerWidth, rootPx);
-    const move = (ev: PointerEvent) => {
-      const dx = ((ev.clientX - startX) * 16) / rootPx;
-      const want = side === "left" ? start + dx : start - dx;
-      // both widths are stored as drawn, so the other panel's cut width does not scale this one back down
-      setLayout((l) => ({ ...l, left: panes.left, right: panes.right, [side]: Math.round(Math.max(MIN_PANEL, Math.min(max, want))) }));
-    };
-    const up = () => (window.removeEventListener("pointermove", move), window.removeEventListener("pointerup", up));
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
   const [store, setStore] = useState("inbox");
   const [pickedItem, setPickedItem] = useState<string | null>(opened.get("item"));
   // step i7, "Full screen, Back to list": on a phone the inbox is a list screen and an item screen; a link with ?item=
@@ -343,10 +316,10 @@ export function Dashboard() {
   const pickItem = (id: string) => (setPickedItem(id), setPhoneOpen(true), window.scrollTo(0, 0));
   const [push, togglePush, pushError, pushBusy] = usePush();
   const bridges = useBridges();
+  const [foot, setFoot] = useState<FootPanel>(null); // the panel open over the bar at the bottom (StatusBar.tsx)
   // Runs tab box filter (the owner, 2026-12-02, "Box chips + count"); "" is every box
   const [runBox, setRunBox] = useState("");
   const onBox = (r: Run) => !runBox || r.machine === runBox;
-  const bridgeSum = summary(bridges.list ?? [], bridges.states);
   // Records (plan bf73af63 F1): loaded only while the Records tab is open
   const [pickedRecord, setPickedRecord] = useState<string | undefined>();
   // Projects (plan 54825b10 s4): its plans, projects and KB counts are read only while the Projects tab is open; the
@@ -495,6 +468,8 @@ export function Dashboard() {
     { id: "split", label: "Split: Office + work", run: () => split.setMode(toggleSplit(split.mode)) },
     { id: "present", label: "Present", run: () => split.setMode(togglePresent(split.mode)) },
     { id: "fullscreen", label: "Office fullscreen", run: () => split.toggleFull() },
+    { id: "resources", label: "Resource manager", run: () => setFoot("resources") },
+    { id: "usage", label: "Usage and spend", run: () => setFoot("usage") },
   ];
   // the popup rows (views.ts rowsFor)
   // Q4 (the owner, 2026-12-15, on "Typing 'plan' no longer finds a start action": "bring back two rows"): the + Start row
@@ -569,13 +544,12 @@ export function Dashboard() {
   );
 
   return (
-    <div className={(phone && tab === "inbox" ? (phoneOpen && item ? "app phone-item" : "app phone-list") : "app") + splitClass(split.mode)}
-      style={{ gridTemplateColumns: gridColumns(shownPanes) }}>
+    <div className={(phone && tab === "inbox" ? (phoneOpen && item ? "app phone-item" : "app phone-list") : "app") + splitClass(split.mode)}>
       <header ref={topRef} className={"top" + (topFolded ? " folded" : "") + (topTight ? " tight" : "")}>
         {/* the slim bar: where you are, what waits, what is wrong, Start. The rest is in the ⋯ menu (TopMenu.tsx).
             The Personal | Agent governor switch left the bar (the owner, 2026-12-26: "no need of personal/Agent
-            governor toggle anymore"), then the Personal view itself ("B. Remove the Personal view"). A bar too narrow for its items keeps the menu button, ⋯ and the right panel
-            button; the middle goes into the ⋯ menu (topFit.ts) */}
+            governor toggle anymore"), then the Personal view itself ("B. Remove the Personal view"). A bar too narrow for its items keeps the menu button and ⋯;
+            the middle goes into the ⋯ menu (topFit.ts) */}
         {topFolded && <button className="chip fold-top" aria-expanded={false} title="Show the top bar" aria-label="Show the top bar" onClick={() => setTopFolded(false)}>▾</button>}
         {keyNav && (
           <button className="chip menu-btn" aria-haspopup="dialog" title={`Every tab and action (${keyName("search")})`} onClick={() => window.dispatchEvent(new Event(MENU_EVENT))}>
@@ -611,16 +585,15 @@ export function Dashboard() {
         <span id="push-status" className={pushError ? "stat bad push-error" : "sr-only"} role="status" aria-live="polite">
           {pushError ?? (pushBusy ? "Updating notifications" : push === "on" ? "Notifications on" : push === "off" ? "Notifications off" : push === "denied" ? "Notifications blocked by browser settings" : push ? PUSH_LABEL[push] : "Checking notification status")}
         </span>
-        <TopMenu alert={health.newCode.length > 0 || (topTight && (waitCount > 0 || boxStats.length > 0))}
+        <TopMenu alert={(!keyNav && health.newCode.length > 0) || (topTight && (waitCount > 0 || boxStats.length > 0))}
           lines={[...(topTight ? boxStats : []),
             <span className="stat">{sessions.filter(isActive).length} active</span>,
-            <span className="stat" title="list-price estimate; your plan is a subscription, not this bill">
-              today {num(todayUse?.total ?? 0)} tok · {usd(todayUse?.costUsd ?? 0)} est.
-            </span>,
+            // wider than 900 px the bar at the bottom shows today's spend and the bridges
+            ...(keyNav ? [] : [<span className="stat" title={EST}>today {num(todayUse?.total ?? 0)} tok · {usd(todayUse?.costUsd ?? 0)} est.</span>]),
             // D5 (the owner, 2026-12-14: "Show once"): with the range at one day it is the same line as today's
             ...(spendDays !== 1 ? [<span className="stat">{usage.length} days {num(month.tokens)} tok · {usd(month.cost)} est.</span>] : []),
             <span className="stat muted">{lastSync ? "synced " + ago(lastSync) : "no sync yet"}</span>,
-            <HealthPill b={bridges} />,
+            ...(keyNav ? [] : [<HealthPill b={bridges} />]),
           ]}
           items={[
             // the bar's middle, when the bar is too narrow to hold it
@@ -628,6 +601,7 @@ export function Dashboard() {
             ...(topTight && !topFolded ? [{ id: "start", label: startLabel, run: openStart }] : []),
             { id: "split", label: split.mode === "off" ? "Split: Office + work" : "Back to one screen", run: () => split.setMode(toggleSplit(split.mode)) },
             { id: "fullscreen", label: "Office fullscreen", title: "Escape leaves", run: () => split.toggleFull() },
+            ...(keyNav ? [] : [{ id: "resources", label: "Resource manager", run: () => setFoot("resources") }, { id: "usage", label: "Usage and spend", run: () => setFoot("usage") }]),
             { id: "keys", label: "Keyboard shortcuts", keys: keyName("keys"), run: () => window.dispatchEvent(new Event(SHORTCUTS_EVENT)) },
             { id: "fold", label: topFolded ? "Show the top bar" : "Fold the top bar", run: () => setTopFolded((f) => !f) },
             { id: "signout", label: "Sign out", run: () => void (isLocal() ? localSignOut() : signOut(auth)) },
@@ -640,18 +614,38 @@ export function Dashboard() {
             <button className="chip" onClick={() => setCodeNote(null)}>Hide</button>
           </div>
         )}
-        {/* the right panel toggle stays on the folded strip too, at its right end (the owner, 2026-12-14: "right panel, not
-            left and yes I need the toggle in right side which open the current right panel") */}
-        <button className="chip panel-btn pr" title={panes.rightHidden ? (panes.folded.includes("right") ? "Show the right panel (the window is narrow: the left one folds)" : "Show the right panel") : "Hide the right panel"}
-          onClick={() => togglePanel("right")}>{panes.rightHidden ? "‹" : "›"}</button>
       </header>
       <StartDialog kind={starting} onKind={setStarting} onClose={() => { setStarting(null); setStartProject(""); setStartFolder(""); setStartText(""); setStartOffice(false); }} project={startProject} folder={startFolder} text={startText} office={startOffice} />
 
+      <StatusBar b={bridges} bar={keyNav && split.mode !== "present" && split.mode !== "full"} open={starting ? null : foot} onOpen={setFoot} runs={runs ?? []} jobs={jobs ?? []}
+        nameOf={(r) => runTitle(r, plans ?? [], new Map(sessions.map((s) => [s.id, s.title])))}
+        onRun={(r) => { setFoot(null); void (r.sessionId ? openSession(r.sessionId) : Promise.resolve(false)).then((ok) => goTab(ok ? "sessions" : "runs")); }}
+        spend={<span title={`today ${num(todayUse?.total ?? 0)} tokens; ${EST}`}>{usd(todayUse?.costUsd ?? 0)}</span>}>
+        <Section id="usage.days" title="Spend by day" extra={spendDays === 1 ? "today" : spendDays ? `last ${spendDays} days` : `${usage.length} days, whole history`}>
+          <SpendChart usage={usage} range={spendDays} onRange={setSpendDays} />
+        </Section>
+        <Section id="usage.check" title="Usage check" extra="Claude plan · Firestore">
+          <UsageCheck />
+        </Section>
+        <Section id="usage.workTypes" title="By work type" extra={spendDays === 1 ? "today" : `${usage.length} days`}>
+        <table>
+          <tbody>
+            {byWorkType.map(([w, t]) => (
+              <tr key={w}>
+                <td>{w}</td>
+                <td className="num">{num(t.total)}</td>
+                <td className="num">{usd(t.costUsd)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        </Section>
+      </StatusBar>
       <TabHold />
       <ShortcutPopup />
       {keyNav && <TabMenu popup tab={openTab} onPick={pickTab} tabs={menuTabs} actions={menuActions} list={menuList} codes={codeCtx} />}
       {keyNav && itemsOpen && <div className="key-pop-back" aria-hidden="true" onMouseDown={closeItems} />}
-      <aside className={keyNav ? "side key-pop items-pop" : "side"} hidden={keyNav ? !itemsOpen : panes.leftHidden} tabIndex={-1}
+      <aside className={keyNav ? "side key-pop items-pop" : "side"} hidden={keyNav && !itemsOpen} tabIndex={-1}
         role={keyNav ? "dialog" : undefined} aria-label={keyNav ? `Pick an item of ${tab}` : undefined}
         onKeyDown={keyNav ? (e) => e.key === "Escape" && (e.preventDefault(), closeItems()) : undefined}
         onBlur={keyNav && itemsOpen ? closeOnLeave(() => setItemsOpen(false)) : undefined}
@@ -666,7 +660,7 @@ export function Dashboard() {
         {!keyNav && <TabMenu tab={openTab} onPick={setTab} tabs={menuTabs} actions={menuActions} list={menuList} codes={codeCtx} />}
         {keyNav && itemsOpen && <ItemFind tab={tab} onClose={closeItems} q={findOf?.f.q} onQ={findOf ? (t) => findOf.f.setQ(findOf.take(t)) : undefined} />}
         {tab === "settings" ? (
-          <SettingsSide onResetLayout={resetLayout} />
+          <SettingsSide />
         ) : tab === "storage" ? (
           <StorageSide picked={store} onPick={setStore} />
         ) : tab === "projects" ? (
@@ -735,12 +729,10 @@ export function Dashboard() {
         <SheetBar title={<>{menuTabs.find((t) => t.id === tab)?.label} {menuTabs.find((t) => t.id === tab)?.badge}</>}
           onClose={() => { split.setMode("off"); setTab("office"); }} />
       )}
-      <div className="gutter gl" hidden={panes.leftHidden} onPointerDown={drag("left")} title="Drag to resize the left panel" />
-
       <main className="main" ref={mainRef} tabIndex={-1}>
         {(source.source === "off" || source.source === "none") && tab !== "settings" && (
           <p className="bad" data-no-data>
-            {source.source === "none" ? "No bridge is plugged in: there is no data to show, and an empty list here does not mean none exists. Plug one in under Bridge health."
+            {source.source === "none" ? "No bridge is plugged in: there is no data to show, and an empty list here does not mean none exists. Plug one in in the Resource manager."
               : `Every bridge is off (${source.boxes.map((b) => b.name || "the bridge").join(", ")}): there is no data to show, and an empty list here does not mean none exists.`}
           </p>
         )}
@@ -749,7 +741,7 @@ export function Dashboard() {
         {split.mode === "present" ? (
           <PresentWork />
         ) : tab === "settings" ? (
-          <SettingsView onResetLayout={resetLayout} />
+          <SettingsView />
         ) : tab === "report" ? (
           <ReportView />
         ) : tab === "storage" ? (
@@ -819,33 +811,8 @@ export function Dashboard() {
           </>
         )}
       </main>
-      <div className="gutter gr" hidden={shownPanes.rightHidden} onPointerDown={drag("right")} title="Drag to resize the right panel" />
       <FileViewer />
 
-      <section className="usage" hidden={shownPanes.rightHidden}>
-        <Section id="usage.health" title="Bridge health" extra={`${bridgeSum.on.length} of ${bridgeSum.total} on · each pinged every 20 s`}>
-          <HealthPanel b={bridges} jobs={jobs ?? []} />
-        </Section>
-        <Section id="usage.days" title="Spend by day" extra={spendDays === 1 ? "today" : spendDays ? `last ${spendDays} days` : `${usage.length} days, whole history`}>
-          <SpendChart usage={usage} range={spendDays} onRange={setSpendDays} />
-        </Section>
-        <Section id="usage.check" title="Usage check" extra="Claude plan · Firestore">
-          <UsageCheck />
-        </Section>
-        <Section id="usage.workTypes" title="By work type" extra={spendDays === 1 ? "today" : `${usage.length} days`}>
-        <table>
-          <tbody>
-            {byWorkType.map(([w, t]) => (
-              <tr key={w}>
-                <td>{w}</td>
-                <td className="num">{num(t.total)}</td>
-                <td className="num">{usd(t.costUsd)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        </Section>
-      </section>
     </div>
   );
 }
