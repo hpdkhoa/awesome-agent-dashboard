@@ -60,3 +60,24 @@ def at_step(c: dict, track_row: dict, now: float) -> dict | None:
            "step": int(track_row.get("n") or 0), "files": int(track_row.get("files") or 0)}
     same = all(h.get(k) == new[k] for k in ("now", "step", "files", "by"))
     return None if same else new
+
+
+def while_open(c: dict, track_row: dict, since: float, now: float) -> dict | None:
+    """The headline while the newest step is still going (the owner, 2026-12-31: "yes do the bridge fix." on the stale
+    "Runs a command" headline of a 7 minute check): from the first full minute the step's line says how long it runs,
+    and the line and its time move on each minute, so the page never reads a working run as stale. None when it stays:
+    under a minute, the session's own headline is under OWN_SECONDS old, or the minute is the one already shown."""
+    mins = int((now - since) // 60)
+    if mins < 1:
+        return None
+    h = c.get("headline") or {}
+    if h and h.get("by") != "bridge" and _age(h, now) < OWN_SECONDS:
+        return None
+    text = str(track_row.get("text") or "")
+    if not text or track_row.get("kind") == "head":
+        return None
+    step = int(track_row.get("n") or 0)
+    if h.get("by") == "bridge" and h.get("running") == mins and h.get("step") == step:
+        return None
+    return {"now": f"{text}, running {mins} min", "next": "", "at": _iso(now), "by": "bridge", "task": task_of(c),
+            "step": step, "files": int(track_row.get("files") or 0), "running": mins, "since": _iso(since)}

@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .redact import redact
 from . import orders
-from .autohead import at_step
+from .autohead import at_step, while_open
 from .track import EVERY as track_every, Track
 
 DEFAULT_MINUTES = 5
@@ -56,6 +56,8 @@ class Calls:
         self.closed: dict[str, float] = {}  # tool_use id -> when its result was read
         self.track = Track()  # track.py: each new call is one line of the run's fast track
         self.seen: set[str] = set()
+        self.newest = ""  # the tool_use id of the newest call: while it is open, the headline counts its minutes
+        self.shown = -1  # the minutes of the newest call last put on the headline
 
     def read(self, now: float) -> None:
         try:
@@ -81,6 +83,7 @@ class Calls:
                 if b.get("type") == "tool_use" and b.get("id") and b["id"] not in self.seen:
                     self.seen.add(b["id"])
                     self.track.add(str(b.get("name") or ""), b.get("input"), now)
+                    self.newest, self.shown = b["id"], -1
                 if b.get("type") == "tool_use" and b.get("id") and b["id"] not in self.closed:
                     self.open.setdefault(b["id"], {"tool": str(b.get("name") or "?"),
                                                    "input": _input_text(str(b.get("name")), b.get("input")), "since": now})
@@ -118,6 +121,15 @@ class Watchdog:
                 h = at_step(c, row, now) if c else None  # D: the headline follows each new step (autohead.py)
                 if h:
                     r.store.update(f"commands/{cid}", {"headline": h})
+            elif calls.newest in calls.open:  # the newest step still goes: its minutes on the headline (autohead.while_open)
+                since = calls.open[calls.newest]["since"]
+                mins = int((now - since) // 60)
+                if mins >= 1 and mins != calls.shown:  # one read and at most one write a minute per run
+                    calls.shown = mins
+                    c = r.store.get(f"commands/{cid}") or {}
+                    h = while_open(c, calls.track.row(cid, c), since, now) if c else None
+                    if h:
+                        r.store.update(f"commands/{cid}", {"headline": h})
         for cid in [c for c in self.tracked if c not in r.procs]:
             self.tracked.discard(cid)
             # the last track.KEEP lines stay with the run for the replay (the owner, 2026-12-09, review 9d9e4e5d:

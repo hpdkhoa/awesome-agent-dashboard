@@ -2,7 +2,7 @@
 or new chain of throught?"; "A. Bridge sets it, session can still write its own")."""
 import json
 
-from agent_bridge.autohead import OWN_SECONDS, at_start, at_step, task_of
+from agent_bridge.autohead import OWN_SECONDS, at_start, at_step, task_of, while_open
 from agent_bridge.stuck import Watchdog
 from test_runs import FakeStore, cmd, setup, wait_done
 
@@ -64,3 +64,45 @@ def test_the_watch_writes_each_step_onto_the_run_row(tmp_path):
     t[0] += 10
     w.track(t[0])
     assert R.store.get("commands/r1")["headline"]["now"] == "my own words"
+
+
+def test_a_long_step_says_how_long_it_runs():
+    """The owner, 2026-12-31: "yes do the bridge fix." (a 7 minute check sat on "Runs a command" with no sign it was
+    still going)."""
+    c = {"prompt": "check the trousers", "headline": {"now": "Runs a ray check", "by": "bridge", "step": 4, "at": ISO}}
+    step = {"text": "Runs a ray check", "kind": "run", "n": 4, "files": 2}
+    assert while_open(c, step, T, T + 59) is None  # under a minute: the step line is enough
+    h = while_open(c, step, T, T + 7 * 60 + 5)
+    assert (h["now"], h["running"], h["step"], h["since"], h["at"], h["by"]) == (
+        "Runs a ray check, running 7 min", 7, 4, ISO, "2027-01-15T08:07:05+00:00", "bridge")
+    assert while_open({**c, "headline": h}, step, T, T + 7 * 60 + 40) is None  # same minute: no write
+    assert while_open({**c, "headline": h}, step, T, T + 8 * 60)["running"] == 8
+    own = {"now": "my own words", "at": "2027-01-15T08:05:00+00:00"}
+    assert while_open({**c, "headline": own}, step, T, T + 7 * 60) is None  # the session's own, 2 min old, wins
+
+
+def test_the_watch_counts_the_minutes_of_an_open_step_and_stops_when_it_returns(tmp_path):
+    class R:
+        store = FakeStore()
+        out_dir = tmp_path
+        procs = {"r1": object()}
+
+    R.store.put_many({"commands/r1": {"id": "r1", "prompt": "check the trousers", "sessionId": "s", "machine": "PC"}})
+    out = tmp_path / "r1.out"
+    use = json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "python x.py"}}]}}) + "\n"
+    out.write_text(use, encoding="utf-8")
+    t = [1000.0]
+    w = Watchdog(R, clock=lambda: t[0])
+    w.track(t[0])
+    assert R.store.get("commands/r1")["headline"]["now"] == "Runs a command"
+    writes = []
+    real = R.store.update
+    R.store.update = lambda p, d: (writes.append(d), real(p, d))
+    for s in range(5, 3 * 60 + 1, 5):  # 3 minutes of the call, read every 5 s
+        w.track(t[0] + s)
+    assert R.store.get("commands/r1")["headline"]["now"] == "Runs a command, running 3 min"
+    assert len(writes) == 3  # one write a minute
+    with open(out, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a"}]}}) + "\n")
+    w.track(t[0] + 4 * 60 + 5)
+    assert len(writes) == 3  # returned: the minutes stop
