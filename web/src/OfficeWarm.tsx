@@ -64,6 +64,7 @@ const scrollerOf = (el: HTMLElement): HTMLElement | null => {
 };
 const viewOf = (sc: HTMLElement | null) => (sc ? sc.getBoundingClientRect() : { top: 0, bottom: window.innerHeight });
 const scrollBy = (sc: HTMLElement | null, dy: number) => { if (!dy) return; if (sc) sc.scrollTop += dy; else window.scrollBy(0, dy); };
+import { maskPlans, maskProjects, maskSessions, maskSteps, setDemoData, useDemoData, useDemoSample } from "./demoMask";
 import { officeDemo as demoRun, onDemo, setDemoCtx, type DemoCtx, type DemoState } from "./officeDemo";
 import "./office-warm.css";
 import "./office-neo.css";
@@ -169,7 +170,7 @@ function WaitsPanel({ items, plans, onClose, onOpen }: { items: InboxItem[]; pla
 export function OfficeMenu({ items, stats, theme, onTheme, sky = true, tags, onWaits }: { items: InboxItem[]; stats: ([string, string] | [string, string, string])[]; onWaits: () => void;
   theme?: "town" | "galaxy"; onTheme?: (t: "town" | "galaxy") => void; sky?: boolean; tags?: boolean }) {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<"menu" | "display">("menu");
+  const [tab, setTab] = useState<"menu" | "display">("menu"); const demoData = useDemoData();
   // time and weather sit in ≡ (the owner, 2026-12-20: "move weather and time button to top left hamburger button"); T and W still work
   // each row has Auto (the owner, 2026-12-27: "still keep the manual to override it", "A. Until you press Auto"): Auto shows what it reads now
   const [, redraw] = useState(0);
@@ -229,6 +230,10 @@ export function OfficeMenu({ items, stats, theme, onTheme, sky = true, tags, onW
               {nav ? (
                 <div className="ow-cm-nav">
                   {/* the Total report (the owner, 2026-12-31: "C. Both": this row and the chip in the Report hall corner) */}
+                  {/* the Office demo (the owner, 2026-12-31: "C. Both": the chip, and on a phone this row too) */}
+                  <button type="button" className="ow-cm-item ow-cm-phone" data-menu="demo" onClick={() => { setOpen(false); demoRun.start(); }}>
+                    <span>▶ Demo</span><span className="ow-cm-chev" aria-hidden="true">›</span>
+                  </button>
                   <button type="button" className="ow-cm-item" data-menu="total" onClick={() => { setOpen(false); nav.open({ kind: "total" }); }}>
                     <span>▣ Total report</span><span className="ow-cm-chev" aria-hidden="true">›</span>
                   </button>
@@ -250,6 +255,9 @@ export function OfficeMenu({ items, stats, theme, onTheme, sky = true, tags, onW
             </div>
           ) : (
             <div className="ow-cm-body" role="tabpanel" aria-label="Display">
+              {/* what the demo shows (the owner, 2026-12-31: "C. Switch for both"; Sample first) */}
+              <div className="ow-cm-r"><span>Demo data</span><span className="ow-cm-seg">{(["sample", "live"] as const).map((d) =>
+                <button type="button" key={d} data-demodata={d} aria-pressed={demoData === d} title={d === "sample" ? "The demo shows made-up project and plan names" : "The demo shows your real projects and plans"} onClick={() => setDemoData(d)}>{d === "sample" ? "Sample" : "Live"}</button>)}</span></div>
               {onTheme && <div className="ow-cm-r"><span>Theme</span><span className="ow-cm-seg">{(["town", "galaxy"] as const).map((t) =>
                 <button type="button" key={t} aria-pressed={theme === t} onClick={() => { setOpen(false); onTheme(t); }}>{t === "town" ? "Town" : "Galaxy"}</button>)}</span></div>}
               {!galaxy && <div className="ow-cm-r"><span>Style</span><span className="ow-cm-seg">{STYLES.map(([k, name]) =>
@@ -291,7 +299,14 @@ function Path({ w, towers, plans, go }: { w: Where; towers: Tower[]; plans: Plan
 
 
 export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: outSession, full = false, bridges, onStart }: { plans: Plan[]; onStart?: OfficeStart; onOpenItem?: (id: string) => void; onOpenSession?: (id: string) => void; full?: boolean; bridges?: Bridges }) {
-  const projects = useProjects(), all = useAllPlans(), live = useRuns(), inbox = useInbox(), results = useResultItems(), steps = useAllSteps(), checks = useCheckRuns(), settings = useProjectSettings();
+  const projects0 = useProjects(), all0 = useAllPlans(), live = useRuns(), inbox = useInbox(), results = useResultItems(), steps0 = useAllSteps(), checks = useCheckRuns(), settings = useProjectSettings();
+  // the demo with Sample data reads made-up names (demoMask.ts; the owner, 2026-12-31: "C. Switch for both")
+  const sample = useDemoSample();
+  const projects = useMemo(() => (sample && projects0 ? maskProjects(projects0) : projects0), [projects0, sample]);
+  const all = useMemo(() => (sample && all0 ? maskPlans(all0) : all0), [all0, sample]);
+  const steps = useMemo(() => (sample && steps0 ? maskSteps(steps0) : steps0), [steps0, sample]);
+  // the real names while Sample plays, for the demo check's leak count (cc/dashboard/demo/demo.mjs)
+  useEffect(() => { (window as unknown as { __demoPrivate?: string[] }).__demoPrivate = sample ? [...(projects0 ?? []).filter((x) => !x.builtIn).flatMap((x) => [x.name, ...(x.apps ?? []).map((a) => a.name)]), ...(all0 ?? []).map((x) => x.title)] : undefined; }, [sample, projects0, all0]);
   const [w, setW] = useState<Where>(() => { try { return JSON.parse(sessionStorage.getItem(KEY) ?? "") as Where; } catch { return { at: "town" }; } });
   const went = useRef(false); // you moved since the page opened
   const goNow = (x: Where) => { went.current = true; setW(x); try { sessionStorage.setItem(KEY, JSON.stringify(x)); } catch { /* no storage */ } };
@@ -468,7 +483,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
   // sessions with no plan, the last 24 hours (the owner, 2026-12-19: "B. Last 24 hours"): walkers in the town, ships in the
   // galaxy; the reads start at the top of the hour 24 h back, so their key changes once an hour, not every tick
   const since = useMemo(() => new Date(Math.floor((Date.now() - FREE_HOURS * 3600e3) / 3600e3) * 3600e3).toISOString(), [Math.floor(now / 3600)]);
-  const sessions = useSessions(false), beats = useBeatsSince(since), runs24 = useRunsSince(since);
+  const sessions0 = useSessions(false), sessions = useMemo(() => (sample && sessions0 ? maskSessions(sessions0) : sessions0), [sessions0, sample]), beats = useBeatsSince(since), runs24 = useRunsSince(since);
   const free = useMemo(() => { const f = freeOf(sessions ?? [], plans, runs24 ?? [], beats ?? [], now), n = Number(import.meta.env.VITE_OFFICE_WALK ?? 0);
     // check builds only (VITE_OFFICE_WALK=24): that many invented live sessions with no plan, to see walkers on every street
     return n ? [...f, ...Array.from({ length: n }, (_, k) => ({ id: "walk-" + k, t: "Sample walk " + (k + 1), live: true, lastAt: new Date(now * 1000).toISOString() }))] : f;
@@ -690,7 +705,7 @@ function Town({ towers, onPick, onShip, onUx, onUxAsk, onAsk, onReport, menu, le
   // the UI/UX Hall tower's beam stops on the house of every project that has an app with a UI (the owner, 2026-12-24: "the
   // UI/UX Hall working unit is the individual app/project which has UI UX"): the project's first app by name (+ how many
   // more), its wall fails added up over the measured apps; no measure yet = null (shown grey, "not measured")
-  const every = useProjects(), uxProjects = useMemo(() => inUse(every ?? []), [every]);
+  const sampleUx = useDemoSample(), every0 = useProjects(), every = useMemo(() => (sampleUx && every0 ? maskProjects(every0) : every0), [every0, sampleUx]), uxProjects = useMemo(() => inUse(every ?? []), [every]);
   const uxApps = useMemo(() => { const m: Record<string, { app: string; fails: number | null }> = {};
     for (const p of uxProjects) { const a = p.apps ?? []; if (!a.length) continue; const got = a.filter((x) => x.walls !== undefined);
       m[p.id] = { app: a[0].name + (a.length > 1 ? " +" + (a.length - 1) : ""), fails: got.length ? got.reduce((n, x) => n + (x.walls ?? 0), 0) : null }; }

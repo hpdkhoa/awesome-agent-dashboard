@@ -12,6 +12,7 @@
 // on Read again. Open it with the Office pane { kind: "total" } or openTotalReport() from anywhere in the page.
 import { useEffect, useRef, useState } from "react";
 import { projectStatuses } from "./fs";
+import { demoSample, maskStatuses } from "./demoMask";
 import { Popup } from "./Popup";
 import { holdScenes } from "./office3d/hold";
 import type { Project } from "./data";
@@ -87,7 +88,7 @@ export function TotalReport({ projects, onClose }: { projects: Project[] | null 
     if (!projects) return;
     let live = true; setData("loading");
     const list = ids ? ids.split(",") : [];
-    projectStatuses<ProjectStatus>(list).then((r) => { if (live) setData(r ? trOrder(list.flatMap((id) => (r[id] ? [r[id]] : []))) : null); }, () => live && setData(null));
+    projectStatuses<ProjectStatus>(list).then((r) => { if (live) { const got = list.flatMap((id) => (r?.[id] ? [r[id]] : [])); setData(r ? trOrder(demoSample() ? maskStatuses(got) : got) : null); } }, () => live && setData(null));
     return () => { live = false; };
   }, [ids, readN, projects]);
   const closeRef = useRef(onClose); closeRef.current = onClose;

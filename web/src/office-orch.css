@@ -321,3 +321,6 @@ section:first-child > .oo-sub { margin-top: 4px; }
 .oo-demo-st { padding: 6px 12px; border-radius: 10px; background: var(--sky-bar, rgba(0, 0, 0, 0.6)); color: var(--fg); backdrop-filter: blur(14px) saturate(1.3); white-space: nowrap; }
 .ow-world .oo-demo .oo-b { background: var(--sky-bar); backdrop-filter: blur(14px) saturate(1.3); }
 @media (max-width: 600px) { .oo-demo { right: 6px; bottom: 52px; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 12px); } .oo-demo-st { white-space: normal; } }
+/* the ≡ menu's Demo row shows on a phone only; on a wide screen the chip is enough (the owner's pick "C. Both") */
+.ow-cm-item.ow-cm-phone, :is(.ow-head-c, .gx-menu) .ow-cm-item.ow-cm-phone { display: none; }
+@media (max-width: 600px) { .ow-cm-item.ow-cm-phone, :is(.ow-head-c, .gx-menu) .ow-cm-item.ow-cm-phone { display: flex; } }
