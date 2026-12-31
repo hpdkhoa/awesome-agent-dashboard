@@ -954,7 +954,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     if (dots) order.sort((a, b) => +(tags[a.h.t.id]?.dataset.open === "1") - +(tags[b.h.t.id]?.dataset.open === "1"));
     if (fno % 30 === 1) { const c = cv.getBoundingClientRect(), host = cv.closest(".ow-world") ?? document;   // the ask box and the dock stand in the Office's outer box, beside the stage
       const zone = (sel: string, at: ParentNode = host) => [...at.querySelectorAll<HTMLElement>(sel)].filter((q) => q.getClientRects().length).map((q) => { const r = q.getBoundingClientRect(); return [(r.left - c.left) / cw * VW, (r.top - c.top) / chh * VH, (r.right - c.left) / cw * VW, (r.bottom - c.top) / chh * VH]; });
-      coverZ = zone(".oo-ask"); dockZ = zone(".oo-dock, .oo-hud, .rf-bar"); cornerZ = [...zone(".ow-head-c > *"), ...zone(".split-leave", document)]; barZ = zone(".oo-strip:not(.oo-inline)"); }
+      coverZ = zone(".oo-ask"); dockZ = zone(".oo-dock, .oo-hud, .rf-bar, .oo-demo"); cornerZ = [...zone(".ow-head-c > *"), ...zone(".split-leave", document)]; barZ = zone(".oo-strip:not(.oo-inline)"); }
     const covered = (x0: number, y0: number, x1: number, y1: number) => coverZ.some((q) => x0 < q[2] && q[0] < x1 && y0 < q[3] && q[1] < y1);
     if (dots || !inHall) placed.push(...dockZ);
     if (!inHall) placed.push(...cornerZ);   // no name under the corner's ≡ and "Town · North" chips (seen on the phone, 2026-12-27)

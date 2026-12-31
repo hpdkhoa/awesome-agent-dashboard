@@ -494,9 +494,16 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
   }; setDemoCtx(ctx); const off = onDemo(setDemo); return () => { off(); setDemoCtx(null, ctx); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // leaving fullscreen (Esc, Leave) ends the demo and puts the Office back
   useEffect(() => { if (!full && demo.on) demoRun.stop(); }, [full]); // eslint-disable-line react-hooks/exhaustive-deps
+  // on a phone the dock fills the bottom: the demo bar stands just above it (its height changes with its rows)
+  const demoRef = useRef<HTMLDivElement>(null);
+  // the dock is the bar's sibling (both come from orch())
+  useLayoutEffect(() => { const el = demoRef.current, box = el?.parentElement; if (!el || !box) return;
+    const place = () => { const d = box.querySelector<HTMLElement>(".oo-dock"), narrow = box.getBoundingClientRect().width <= 600;
+      if (!d || !narrow) { el.style.bottom = ""; return; } const b = box.getBoundingClientRect(), r = d.getBoundingClientRect(); el.style.bottom = Math.round(b.bottom - r.top + 8) + "px"; };
+    place(); const ro = new ResizeObserver(place); const d = box.querySelector(".oo-dock"); if (d) ro.observe(d); ro.observe(box); return () => ro.disconnect(); });
   const demoBar = (
-    <div className="oo-demo" data-demo={demo.on ? (demo.ended ? "end" : "on") : "off"}>
-      {demo.on && <span className="oo-demo-st" role="status">{demo.ended ? "Demo done" : `Demo ${demo.scene + 1}/${demoRun.scenes().length} · ${demo.name}`}</span>}
+    <div ref={demoRef} className="oo-demo" data-demo={demo.on ? (demo.ended ? "end" : "on") : "off"}>
+      {demo.on && <span className="oo-demo-st" role="status">{demo.ended ? "Demo done" : <>Demo {demo.scene + 1}/{demoRun.scenes().length}<span className="oo-wide"> · {demo.name}</span></>}</span>}
       <button className="oo-b oo-st" title={demo.on ? "Play the demo again from the start" : "Play the Office demo in fullscreen"} onClick={() => demoRun.start()}>{demo.on ? "▶ Replay" : "▶ Demo"}</button>
       {demo.on && <button className="oo-b oo-st" title="End the demo and go back (Esc)" onClick={() => demoRun.stop()}>Stop</button>}
     </div>
