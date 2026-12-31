@@ -80,3 +80,16 @@ describe("the screen's order, totals, report lines and channel numbers", () => {
     expect(trParse("9", P)).toBeNull();
   });
 });
+
+describe("Total report looks", () => {
+  it("offers the Plain panel (fork PR #17's report) as a 4th look and keeps it as the setting", async () => {
+    const { LOOKS, savedLook } = await import("../web/src/TotalReport");
+    expect(LOOKS.map(([k]) => k)).toEqual(["green", "amber", "red", "plain"]);
+    const store: Record<string, string> = {};
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } });
+    expect(savedLook()).toBe("green");
+    store["aad.office.totallook"] = "plain"; expect(savedLook()).toBe("plain");
+    store["aad.office.totallook"] = "neon"; expect(savedLook()).toBe("green");
+    vi.unstubAllGlobals();
+  });
+});
