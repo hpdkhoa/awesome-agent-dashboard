@@ -156,28 +156,31 @@ export const RIG: Rig = { sh: [0, 0.062, 0.355], ua: 0.09, hip: [0, 0.028, 0.235
  *  has its own joints (each person their own height) and its own fit to the furniture (units/office/fit.py: hips on the
  *  seat, soles on the floor, hands on the keyboard), read from the bots file's "rigs"; people without one use RIG */
 export type Rig = { sh: number[]; ua: number; hip: number[]; th: number; seat: number; height: number;
-  fit?: { sit?: { th: number; sh: number; ua?: [number, number]; fa?: [number, number] }; work?: { ua: [number, number]; fa: [number, number]; dx?: number };
+  fit?: { sit?: { th: number; sh: number; ua?: [number, number]; fa?: [number, number]; tw?: [number, number] }; work?: { ua: [number, number]; fa: [number, number]; dx?: number; tw?: [number, number] };
     /** round 2 (the owner, 2026-12-31: "Props back, own hold poses"): the right arm's angles of each hold, solved by
      *  units/office/hold_fit.py (prop and hand clear of the body, legs and other arm at every frame; elbow and shoulder in limits) */
-    prop?: { kind: string; poses: Record<string, [number, number]> } } };
-/** dx: a step forward (to the desk); hold: the right hand holds its prop (the bots file's faRh and prop meshes) */
-export type Pose = { dz: number; ua: [number, number]; fa: [number, number]; th: [number, number]; sh: [number, number]; dx?: number; hold?: boolean };
+    prop?: { kind: string; poses: Record<string, number[]> } } };   // [ua, fa] or [ua, fa, tw] (round 3: the sip turns the forearm in)
+/** dx: a step forward (to the desk); hold: the right hand holds its prop (the bots file's faRh and prop meshes); tw: each forearm
+ *  turned in at the elbow round the upright axis (rad; the upper arm turning in on its own axis). HQ round 3: with forward swings
+ *  only, broad shoulders put the hands beside the keyboard and beside the thighs; units/office/fit.py and hold_fit.py solve it */
+export type Pose = { dz: number; ua: [number, number]; fa: [number, number]; th: [number, number]; sh: [number, number]; dx?: number; hold?: boolean; tw?: [number, number] };
 /** joint angles (radians about the worker's side axis; negative swings forward) for a state. Knees only bend with the
  *  foot going back and elbows only with the hand going forward (the joint rule). Index 0 = left (+y), 1 = right. */
 export function poseOf(state: string, t: number, walked: number, i: number, R: Rig = RIG): Pose {
   const P = poseBase(state, t, walked, i, R), pr = R.fit?.prop;
   if (!pr || state === "work" || state === "worksit") return P;   // at the desk the prop lies on the desk (town3d.ts propd)
-  const q = pr.poses, mix = (a: [number, number] | undefined, b: [number, number] | undefined, k: number): [number, number] | undefined => (a && b ? [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k] : a ?? b);
+  const q = pr.poses, mix = (a: number[] | undefined, b: number[] | undefined, k: number): number[] | undefined => (a && b ? [0, 1, 2].map((j) => (a[j] ?? 0) + ((b[j] ?? 0) - (a[j] ?? 0)) * k) : a ?? b);
   // the mug: a sip every 9 s (up 0.6 s, at the lips 1.2 s, down 0.6 s), else held
   const cyc = (t + i * 2.3) % 9, sip = cyc < 0.6 ? cyc / 0.6 : cyc < 1.8 ? 1 : cyc < 2.4 ? 1 - (cyc - 1.8) / 0.6 : 0, sm = sip * sip * (3 - 2 * sip);
-  let a: [number, number] | undefined;
+  let a: number[] | undefined;
   if (state === "move") { a = q.carry; if (a) { const sw = -0.15 * P.th[1]; a = [a[0] + sw, a[1] + sw]; } }
   else if (state === "rest") a = pr.kind === "mug" ? mix(q.sit, q.sipsit, sm) : q.readsit;
   else a = pr.kind === "mug" ? mix(q.use, q.sip, sm) : (q.read ?? q.use);
   if (!a) return P;
   const ua: [number, number] = [P.ua[0], a[0]], fa: [number, number] = [P.fa[0], a[1]];
   if (state === "ask") { const w = 0.15 * Math.sin(t * 6); ua[0] = -2.3 + w * 0.3; fa[0] = -2.6 + w; }   // the free (left) hand waves
-  return { ...P, ua, fa, hold: true };
+  const tl = state === "ask" ? 0 : P.tw?.[0] ?? 0, tr = a[2] ?? 0;   // the free arm keeps its own turn; the holding arm takes its pose's (0 unless solved, the sip)
+  return { ...P, ua, fa, hold: true, tw: tl || tr ? [tl, tr] : undefined };
 }
 function poseBase(state: string, t: number, walked: number, i: number, R: Rig): Pose {
   const st = R.fit?.sit, wk = R.fit?.work, sth: [number, number] = st ? [st.th, st.th] : [-Math.PI / 2, -Math.PI / 2], ssh: [number, number] = st ? [st.sh, st.sh] : [0.05, 0.05];
@@ -189,12 +192,12 @@ function poseBase(state: string, t: number, walked: number, i: number, R: Rig): 
   }
   // round 2: the typing swing 0.025 rad (0.07 lifted the hands 4.5 to 5.2 cm off the keys: "hands in the air"); units/office/fit.py solves the arms on the same swing
   if (state === "work") { const k = 0.025 * Math.sin(t * 13 + i), q = 0.025 * Math.sin(t * 11 + i + 1.3);
-    return { dz: 0, dx: wk?.dx ?? 0, th: [0, 0], sh: [0, 0], ua: wk ? [wk.ua[0], wk.ua[1]] : [-0.35, -0.35], fa: wk ? [wk.fa[0] + k, wk.fa[1] + q] : [-1.75 + k, -1.75 + q] }; }
+    return { dz: 0, dx: wk?.dx ?? 0, th: [0, 0], sh: [0, 0], ua: wk ? [wk.ua[0], wk.ua[1]] : [-0.35, -0.35], fa: wk ? [wk.fa[0] + k, wk.fa[1] + q] : [-1.75 + k, -1.75 + q], tw: wk?.tw }; }
   if (state === "worksit") { const k = 0.06 * Math.sin(t * 13 + i), q = 0.06 * Math.sin(t * 11 + i + 1.3);   // seated at a desk (top 0.185): hands on the desk
     return { dz: R.seat - R.hip[2], th: sth, sh: ssh, ua: [-0.6, -0.6], fa: [-1.9 + k, -1.9 + q] }; }
   if (state === "rest") { const b = 0.01 * Math.sin(t * 1.4 + i);
     // round 2: the hands rest on the thighs (units/office/hold_fit.py; round 1 left them floating over the knees)
-    return { dz: R.seat - R.hip[2], th: sth, sh: ssh, ua: st?.ua ? [st.ua[0] + b, st.ua[1]] : [-0.3 + b, -0.35], fa: st?.fa ? [st.fa[0], st.fa[1] + b * 0.5] : [-1.0, -1.1 + b] }; }
+    return { dz: R.seat - R.hip[2], th: sth, sh: ssh, ua: st?.ua ? [st.ua[0] + b, st.ua[1]] : [-0.3 + b, -0.35], fa: st?.fa ? [st.fa[0], st.fa[1] + b * 0.5] : [-1.0, -1.1 + b], tw: st?.tw }; }
   if (state === "ask") { const w = 0.15 * Math.sin(t * 6);
     return { dz: 0.003 * Math.abs(Math.sin(t * 5)), th: [0, 0], sh: [0, 0], ua: [0.05, -2.3 + w * 0.3], fa: [-0.15, -2.6 + w] }; }
   const br = 0.015 * Math.sin(t * 1.6 + i);   // standing (roam): breathing arms

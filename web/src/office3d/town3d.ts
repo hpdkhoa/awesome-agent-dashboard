@@ -1247,7 +1247,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     const held = !!P.hold && id[w + "faRh"] !== undefined;   // round 2: the right hand on its prop (the hold variant's forearm and the prop, one rigid piece)
     for (const [sd, sg, n] of [["L", 1, 0], ["R", -1, 1]] as const) {
       const [sx, sy, sz] = RIG.sh, ps = at3(sx, sg * sy, sz + dz); put(id[w + "ua" + sd], trs(ps[0], ps[1], ps[2], face, P.ua[n], k));
-      const pe = at3(sx - RIG.ua * Math.sin(P.ua[n]), sg * sy, sz + dz - RIG.ua * Math.cos(P.ua[n])), fm = trs(pe[0], pe[1], pe[2], face, P.fa[n], k);
+      const pe = at3(sx - RIG.ua * Math.sin(P.ua[n]), sg * sy, sz + dz - RIG.ua * Math.cos(P.ua[n])), fm = trs(pe[0], pe[1], pe[2], face - (P.tw ? sg * P.tw[n] : 0), P.fa[n], k);   // tw: the forearm turned in at the elbow
       if (sd === "R" && held) { put(id[w + "faRh"], fm); put(id[w + "prop"], fm); } else put(id[w + "fa" + sd], fm);
       const [hx, hy, hz] = RIG.hip, ph = at3(hx, sg * hy, hz + dz); put(id[w + "th" + sd], trs(ph[0], ph[1], ph[2], face, P.th[n], k));
       const pk = at3(hx - RIG.th * Math.sin(P.th[n]), sg * hy, hz + dz - RIG.th * Math.cos(P.th[n])); put(id[w + "sh" + sd], trs(pk[0], pk[1], pk[2], face, P.sh[n], k));
