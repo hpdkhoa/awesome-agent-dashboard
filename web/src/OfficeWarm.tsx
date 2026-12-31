@@ -64,6 +64,7 @@ const scrollerOf = (el: HTMLElement): HTMLElement | null => {
 };
 const viewOf = (sc: HTMLElement | null) => (sc ? sc.getBoundingClientRect() : { top: 0, bottom: window.innerHeight });
 const scrollBy = (sc: HTMLElement | null, dy: number) => { if (!dy) return; if (sc) sc.scrollTop += dy; else window.scrollBy(0, dy); };
+import { officeDemo as demoRun, onDemo, setDemoCtx, type DemoCtx, type DemoState } from "./officeDemo";
 import "./office-warm.css";
 
 // "ship": the hall inside the Report mothership (the owner, 2026-12-25: "The hall inside the ship, the Report tag, tap and fly-in on the ship" / "do it")
@@ -286,8 +287,8 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
   // the report flight (the owner, 2026-12-31; his go: "done then push"): from the press of Report on every project until the Total report opens
   const [flight, setFlight] = useState<Flight | null>(null);
   const onStatus = (k: "start" | "run" | "fail", id?: string) => {
-    if (k === "start") { const f = link.current.flight; if (!f?.start()) return; f.end(() => setFlight((x) => x && { ...x, done: true })); setPanel(null); setPanes([]); setWaitsOpen(false);
-      setFlight({ run: "", at: new Date().toISOString(), back: false, done: false }); }
+    if (k === "start") { const f = link.current.flight; if (!f?.start()) return false; f.end(() => setFlight((x) => x && { ...x, done: true })); setPanel(null); setPanes([]); setWaitsOpen(false);
+      setFlight({ run: "", at: new Date().toISOString(), back: false, done: false }); return true; }
     else if (k === "run") setFlight((x) => x && { ...x, run: id ?? "" });
     else { link.current.flight?.ret(true); setFlight((x) => x && { ...x, back: true }); } };
   // the flight's end, back in the hall: the real Total report opens (TotalReport.tsx, its page-wide open call)
@@ -418,6 +419,28 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
   const showWaits = (of: true | string[]) => { setPanel(null); setPanes([]); setWaitsOpen(of); };
   const [hud, setHudNow] = useState(() => { try { return localStorage.getItem("aad.office.hud") !== "off"; } catch { return true; } });
   const setHud = (on: boolean) => { setHudNow(on); try { localStorage.setItem("aad.office.hud", on ? "on" : "off"); } catch { /* no storage */ } };
+  // the Office demo (officeDemo.ts; the owner, 2026-12-31: "I need a plan to run demo with rerunnable feature and one button
+  // click to start the demo feature in fullscreen office view", then "I need the report flight and the demo now")
+  const [demo, setDemo] = useState<DemoState>({ on: false, scene: 0, name: "", ended: false });
+  const live$ = useRef({ w, go, onStatus, flight, towers }); live$.current = { w, go, onStatus, flight, towers };
+  useEffect(() => { const ctx: DemoCtx = {
+    where: () => live$.current.w,
+    go: (x) => live$.current.go(x),
+    pick: () => { const t = [...live$.current.towers].filter((x) => x.plans.length > 0).sort((a, b) => b.plans.length - a.plans.length || a.id.localeCompare(b.id))[0];
+      return t ? { project: t.id, plan: t.plans[0].id } : null; },
+    flight: () => !!live$.current.onStatus("start"),
+    totalOpen: () => !!document.querySelector(".tr-top"),
+    clear: () => { setPanel(null); setPanes([]); setWaitsOpen(false); if (live$.current.flight) { link.current.flight?.ret(true); setFlight(null); } },
+  }; setDemoCtx(ctx); const off = onDemo(setDemo); return () => { off(); setDemoCtx(null, ctx); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // leaving fullscreen (Esc, Leave) ends the demo and puts the Office back
+  useEffect(() => { if (!full && demo.on) demoRun.stop(); }, [full]); // eslint-disable-line react-hooks/exhaustive-deps
+  const demoBar = (
+    <div className="oo-demo" data-demo={demo.on ? (demo.ended ? "end" : "on") : "off"}>
+      {demo.on && <span className="oo-demo-st" role="status">{demo.ended ? "Demo done" : `Demo ${demo.scene + 1}/${demoRun.scenes().length} · ${demo.name}`}</span>}
+      <button className="oo-b oo-st" title={demo.on ? "Play the demo again from the start" : "Play the Office demo in fullscreen"} onClick={() => demoRun.start()}>{demo.on ? "▶ Replay" : "▶ Demo"}</button>
+      {demo.on && <button className="oo-b oo-st" title="End the demo and go back (Esc)" onClick={() => demoRun.stop()}>Stop</button>}
+    </div>
+  );
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!plainKeyFor(e, wrapRef.current)) return;
@@ -482,6 +505,7 @@ export function OfficeWarm({ plans: _shown, onOpenItem: outItem, onOpenSession: 
         onWalk={(id) => { setPanel(null); go({ at: "building", project: id }); }} />}
       {panel?.kind === "uxask" && w.at === "ux" && <UxAskSheet projects={inUse(uxAskProjects ?? [])} items={results ?? []} onClose={() => setPanel(null)} onOpenItem={onOpenItem} onOpenSession={onOpenSession} />}
       {waitsOpen && <WaitsPanel items={waitsOpen === true ? open : open.filter((x) => waitsOpen.includes(x.planId ?? ""))} plans={plans} onOpen={onOpenItem} onClose={() => setWaitsOpen(false)} />}
+      {demoBar}
       <button className={"oo-b oo-st oo-hud" + (hud ? "" : " off")} aria-pressed={!hud} title={hud ? "Hide the HUD: only the town shows (H)" : "Show the HUD (H)"}
         onClick={() => setHud(!hud)}><span className="oo-wide">{hud ? "Hide HUD" : "Show HUD"}</span><span className="oo-narrow">{hud ? "HUD ▾" : "HUD ▴"}</span></button>
     </>

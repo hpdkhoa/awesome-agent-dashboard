@@ -80,6 +80,7 @@ import { shortModel } from "./runTarget";
 import { BackToTop } from "./BackToTop";
 import { CoordinatorList } from "./Coordinator";
 import { pinnedFirst, usePins } from "./pins";
+import { DEMO_FULL_EVENT } from "./officeDemo";
 
 const ACTIVE_MS = 5 * 60 * 1000;
 
@@ -192,6 +193,8 @@ export function Dashboard() {
   // s7 (Split.tsx): in Split and Present the body shows the work tab; with Office open that is the last other tab
   const split = useSplit(openTab);
   const setTab = (t: TabId) => { if (t !== "office") split.leaveFull(); setOpenTab(t); };
+  // the Office demo asks for Office fullscreen (officeDemo.ts; the owner, 2026-12-31: "one button click to start the demo feature in fullscreen office view")
+  useEffect(() => { const on = () => { setOpenTab("office"); if (split.mode !== "full") split.setMode("full"); }; window.addEventListener(DEMO_FULL_EVENT, on); return () => window.removeEventListener(DEMO_FULL_EVENT, on); }, [split.mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const tab = split.tab;
   const shownTab = (t: TabId) => !settings.hiddenTabs.includes(t);
   useEffect(() => { if (!shownTab(tab)) setTab(shownTab(settings.startTab) ? settings.startTab : "inbox"); }, [settings.hiddenTabs]);
