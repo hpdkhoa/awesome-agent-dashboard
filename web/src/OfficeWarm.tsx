@@ -64,6 +64,8 @@ const scrollerOf = (el: HTMLElement): HTMLElement | null => {
 const viewOf = (sc: HTMLElement | null) => (sc ? sc.getBoundingClientRect() : { top: 0, bottom: window.innerHeight });
 const scrollBy = (sc: HTMLElement | null, dy: number) => { if (!dy) return; if (sc) sc.scrollTop += dy; else window.scrollBy(0, dy); };
 import "./office-warm.css";
+import "./office-neo.css";
+import { STYLES, saveStyle, savedStyle } from "./officeStyle";
 
 // "ship": the hall inside the Report mothership (the owner, 2026-12-25: "The hall inside the ship, the Report tag, tap and fly-in on the ship" / "do it")
 // "ux": the gate hall inside the UI/UX Hall watchtower (the owner, 2026-12-25: "the UI/UX tower and hall is not here, apply it", "B. Build and push straight")
@@ -170,6 +172,8 @@ export function OfficeMenu({ items, stats, theme, onTheme, sky = true, onWaits }
   useEffect(() => onSky(() => redraw((x) => x + 1)), []);
   useEffect(() => onTags(() => redraw((x) => x + 1)), []);
   const tagAll = tagsAll();
+  const [style, setStyle] = useState(savedStyle), galaxy = theme === "galaxy";
+  useLayoutEffect(() => { document.documentElement.dataset.owStyle = galaxy ? "soft" : style; }, [style, galaxy]);
   const tod = todNow(), wx = wxNow(), tm = todMode(), wm = wxMode(), pl = skyPlace();
   const wxWord = (x: Wx) => (x === "clear" ? "Clear" : x === "rain" ? "Rain" : "Snow");
   const box = useRef<HTMLDivElement>(null), menuBtn = useRef<HTMLButtonElement>(null);
@@ -196,6 +200,8 @@ export function OfficeMenu({ items, stats, theme, onTheme, sky = true, onWaits }
           {sky && theme !== "galaxy" && <div className="ow-cm-r"><span>Tags</span><span className="ow-cm-seg">
             <button aria-pressed={!tagAll} title="A house's tag shows when you come close to it" onClick={() => setTagsAll(false)}>Near</button>
             <button aria-pressed={tagAll} title="Show every house's tag" onClick={() => setTagsAll(true)}>All</button></span></div>}
+          {!galaxy && <div className="ow-cm-r"><span>Style</span><span className="ow-cm-seg">{STYLES.map(([k, name]) =>
+            <button key={k} data-style={k} aria-pressed={style === k} onClick={() => { setStyle(k); saveStyle(k); }}>{name}</button>)}</span></div>}
           {stats.map(([k, v, tip]) => <div key={k} className="ow-cm-r" title={tip}><span className="muted">{k}</span><b>{v}</b></div>)}
           <div className="ow-cm-r">{n ? <><span><span className="ow-cm-hold">{n}</span> waiting for you</span><button onClick={() => { setOpen(false); onWaits(); }}>Answer</button></>
             : <span className="muted">Nothing waits</span>}</div>

@@ -119,7 +119,8 @@
 @container office (max-width: 559px) { /* a phone: the menu is as wide as the screen, each set of picks fills its row in even parts */
   .ow-head-c .ow-cm-p { width: calc(100cqw - 24px); box-sizing: border-box; } .ow-head-c .ow-cm-r { gap: 0.6rem; } .ow-head-c .ow-cm-r:has(.ow-cm-seg) > :first-child { flex: 0 0 4.2em; }
   .ow-head-c .ow-cm-r .ow-cm-seg { flex: 1; flex-wrap: nowrap; } .ow-head-c .ow-cm-p .ow-cm-seg button { flex: 1 1 auto; padding: 0 2px; white-space: nowrap; } }
-@media (max-height: 500px) { .ow-head-c .ow-cm-p { max-height: calc(100dvh - 72px); overflow: auto; } .ow-head-c .ow-cm-r { padding: 0; } } /* a phone on its side: the menu ends above the dock */
+.ow-head-c .ow-cm-p { max-height: calc(100dvh - 72px); overflow: auto; } /* a low screen: the last rows scroll into reach */
+@media (max-height: 500px) { .ow-head-c .ow-cm-r { padding: 0; } } /* a phone on its side */
 /* the floor's title is a plan's whole title: it wraps, never cut */
 .ow-head-c .ow-cm-t { white-space: nowrap; line-height: 1.3; padding-block: 4px; }
 /* the menu opens under the whole head, never on the title */
