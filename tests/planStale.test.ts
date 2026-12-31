@@ -1,7 +1,6 @@
 // The plan's update check (the owner's pick, 2026-11-10: "Both").
 import { describe, expect, it } from "vitest";
 import { staleMark, staleness, versionAt } from "../web/src/planStale";
-import { clampWidth, fit, gridColumns, maxWidth, DEFAULT_LAYOUT } from "../web/src/layout";
 
 const step = (id: string, does: string) => ({ id, title: id, does, check: "c" });
 const parts = (steps: ReturnType<typeof step>[]) => ({ goal: "g", summary: "s", rules: [], lessons: [], leftover: [], steps });
@@ -64,41 +63,5 @@ describe("plan staleness", () => {
     expect(staleness(plan, versions, null, null, [], [late]).find((r) => r.section === "last message")!.ok).toBe(false);
     expect(versionAt(versions, "2026-11-03T00:00:00Z")).toBe(1);
     expect(versionAt(versions, "2026-10-01T00:00:00Z")).toBe(0);
-  });
-});
-
-describe("panel layout", () => {
-  it("never folds a panel where the page stacks (phone and up to 900 px)", () => {
-    for (const w of [390, 560, 900]) {
-      const s = fit({ ...DEFAULT_LAYOUT, left: 700, right: 700 }, w, 32);
-      expect([s.leftHidden, s.rightHidden, s.folded.length]).toEqual([false, false, 0]);
-    }
-    expect(fit({ ...DEFAULT_LAYOUT, rightHidden: true }, 390).rightHidden).toBe(true);
-  });
-  it("clamps a panel between 180 px and 60% of the window", () => {
-    expect(clampWidth(50, 1200)).toBe(180);
-    expect(clampWidth(900, 1200)).toBe(720);
-    expect(clampWidth(300, 1200)).toBe(300);
-    expect(clampWidth(900, 1200, 32)).toBe(360); // at a 32 px root, 60% of 1200 drawn px is 360 base px
-  });
-  it("a hidden panel and its handle take no room", () => {
-    expect(gridColumns(fit(DEFAULT_LAYOUT, 3000))).toBe("20rem 6px 1fr 6px 18.75rem");
-    expect(gridColumns(fit({ ...DEFAULT_LAYOUT, leftHidden: true }, 3000))).toBe("0 0 1fr 6px 18.75rem");
-    expect(gridColumns(fit({ ...DEFAULT_LAYOUT, rightHidden: true }, 3000))).toBe("20rem 6px 1fr 0 0");
-  });
-  // the owner, 2026-12-12: "left and right panel look like shit with the responsive and the resize is stuck without any movement, fix them"
-  it("a narrow window folds the right panel first, then the left; the middle keeps 22rem", () => {
-    const at = (w: number, l = DEFAULT_LAYOUT) => fit(l, w, 32);
-    expect(at(1920)).toMatchObject({ leftHidden: false, rightHidden: false });
-    expect(at(1440)).toMatchObject({ leftHidden: false, rightHidden: true, folded: ["right"] }); // 480 + 480 + 704 + 12 > 1440
-    expect(at(1680)).toMatchObject({ leftHidden: false, rightHidden: false });
-    expect(at(1200)).toMatchObject({ leftHidden: false, rightHidden: true }); // 480 + 6 + 704 fits 1200
-    expect(at(1100)).toMatchObject({ leftHidden: true, rightHidden: true, folded: ["right", "left"] }); // 480 + 6 + 704 > 1100
-    expect(at(1280, { ...DEFAULT_LAYOUT, rightPinned: true })).toMatchObject({ leftHidden: true, rightHidden: false, folded: ["left"] });
-  });
-  it("widths are cut so the middle keeps room, and a drag moves from the drawn width", () => {
-    const s = fit({ ...DEFAULT_LAYOUT, left: 700, right: 700 }, 1920, 32); // the old stored 700 drew at most 35vw and did not move
-    expect((s.left + s.right) * 2 + 12 + 22 * 32).toBeLessThanOrEqual(1920 + 2);
-    expect(maxWidth(s, "left", 1920, 32)).toBe(Math.floor(((1920 - 704 - (s.right * 2 + 6) - 6) * 16) / 32));
   });
 });

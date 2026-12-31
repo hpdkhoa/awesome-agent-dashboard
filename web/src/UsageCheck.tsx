@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { usePanelState } from "./panelState";
 import { bridgePostEach } from "./FileView";
 import { silent, sumOf, type FromBox } from "./eachBox";
 import { Section } from "./Section";
@@ -7,7 +7,7 @@ import { countAll } from "./storeData";
 import { dt, nf } from "./fmt";
 import { left, tone, type ClaudeUsage } from "./limits";
 
-// Usage check, in the right spend panel as its own block (the owner's words, 2026-11-09: "I want the usage check for
+// Usage check, in the Usage and spend panel (StatusBar.tsx) as its own block (the owner's words, 2026-11-09: "I want the usage check for
 // my agent dashboard too, make it as a manual check button and render together in the spend zone"; the pick: "Both.
 // Note: but need two separated button for claude and firestore"). Two buttons, nothing stored: each asks the bridge on
 // the PC (bridge/agent_bridge/usage.py). Every bar shows its value, the legend says what the colours mean, and the
@@ -48,8 +48,8 @@ const LEGEND = (
 );
 
 function ClaudeBlock() {
-  const [all, setAll] = useState<FromBox<ClaudeUsage>[] | string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [all, setAll] = usePanelState<FromBox<ClaudeUsage>[] | string | null>("usage.claude.all", null);
+  const [busy, setBusy] = usePanelState("usage.claude.busy", false);
   const check = () => {
     setBusy(true);
     bridgePostEach<ClaudeUsage>("/usage", { what: "claude" }).then(setAll, (e) => setAll(String(e.message ?? e))).finally(() => setBusy(false));
@@ -89,10 +89,10 @@ function ClaudeBlock() {
 }
 
 function FirestoreBlock() {
-  const [all, setAll] = useState<FromBox<FirestoreUsage>[] | string | null>(null);
-  const [counts, setCounts] = useState<Record<string, number> | null>(null);
-  const [reads, setReads] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [all, setAll] = usePanelState<FromBox<FirestoreUsage>[] | string | null>("usage.firestore.all", null);
+  const [counts, setCounts] = usePanelState<Record<string, number> | null>("usage.firestore.counts", null);
+  const [reads, setReads] = usePanelState("usage.firestore.reads", 0);
+  const [busy, setBusy] = usePanelState("usage.firestore.busy", false);
   const check = () => {
     setBusy(true);
     setReads(pageReads());

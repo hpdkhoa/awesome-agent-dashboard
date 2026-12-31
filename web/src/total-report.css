@@ -371,7 +371,7 @@
 .tr .tr-p-back { border: 1px solid var(--line); background: var(--bg); border-radius: 999px; padding: 2px 14px; min-height: 44px; color: var(--accent); font-size: .8em; }
 .tr .tr-p-x { flex: none; width: 44px; height: 44px; border: 0; border-radius: 999px; background: none; color: var(--dim); font-size: .9em; }
 .tr .tr-p-x:hover, .tr .tr-p-back:hover { background: var(--accent-bg); color: var(--hot); }
-.tr .tr-p-part { --c: var(--accent); border-left: 4px solid var(--c); background: var(--bg); border-radius: 12px; padding: 8px 12px; margin: 0 0 10px; }
+.tr .tr-p-part { --c: var(--accent); border: 1px solid var(--line); background: var(--bg); border-radius: 12px; padding: 8px 12px; margin: 0 0 10px; }
 .tr .tr-p-part h4 { margin: 0 0 6px; font-size: .9em; letter-spacing: .04em; text-transform: uppercase; color: var(--c); }
 .tr .tr-p-part h4 em { text-transform: none; letter-spacing: 0; font-weight: normal; font-style: normal; margin-left: 8px; color: var(--dim); }
 .tr .tr-p-wait { --c: var(--wait-fg); }

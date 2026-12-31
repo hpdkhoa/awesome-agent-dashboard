@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 // The top bar keeps one row (the owner, 2026-12-26: "when the width not enough to show all element of topbar I'll want
 // only the left menu, ... hamburger button to keep all the other, right panel open button, then all the middle can go
 // to the ... hamburger button"). The bar is drawn whole first; when its items break to a second row, or run past its
-// right edge, it turns tight: the caller draws only the menu button, the ⋯ button and the right panel button, and puts
+// right edge, it turns tight: the caller draws only the menu button and the ⋯ button, and puts
 // the middle into the ⋯ menu. It opens again when the bar is as wide as the whole bar asked for.
 // sig: what the middle holds now; when it changes the whole bar is tried once more.
 const OWN_ROW = ".code-note"; // a line that takes a row of its own by design

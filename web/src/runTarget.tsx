@@ -39,7 +39,7 @@ export function useBridges(): Bridge[] {
   });
 }
 
-const OLD = "old bridge code, press Update under Bridge health";
+const OLD = "old bridge code, press Update in the Resource manager";
 // a provider with no models list comes from a bridge on older code (before c0ca370): it says on, but lists nothing to pick
 export const provOf = (b: Bridge | undefined, p: ProviderName) => {
   const x = b?.providers?.[p];

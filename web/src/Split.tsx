@@ -2,7 +2,7 @@
 // mode, one is the office view, one is the working view to do demo and presentation first, then can do the tracking
 // progress later"; pick dec:741: "Split 50/50 + Present mode").
 // Split: the Office field on the left, the open tab's body as a sheet on the right (SheetBar: its name and close; the
-// same handle resizes it), the top kept, the right panel hidden.
+// same handle resizes it), the top and the bar at the bottom kept.
 // Present: the top hidden too, Office 70% + work 30% with a handle between (PresentHandle; the owner, 2026-12-16);
 // the work side is Start a session (Present.tsx); Escape goes back to Split.
 // Full (the owner, 2026-12-15: "add the office fullscreen"): the Office field alone on the whole screen, the browser in

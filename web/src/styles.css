@@ -119,23 +119,17 @@ button.danger { border-color: var(--bad); background: var(--danger-bg); color: v
 
 .app {
   display: grid;
-  grid-template-columns: 320px 6px 1fr 6px 300px; /* set live from layout.ts: the panels resize and hide */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
-  grid-template-areas: "top top top top top" "side gl main gr usage";
+  grid-template-areas: "top" "main";
   height: 100vh;
 }
-.gutter { background: transparent; cursor: col-resize; }
-.gutter:hover, .gutter:active { background: var(--accent); }
-.gl { grid-area: gl; }
-.gr { grid-area: gr; }
 .app > [hidden] { display: none; }
-.panel-btn { padding: 0 0.5rem; font-size: 1rem; line-height: 1.2; }
 .top { grid-area: top; display: flex; gap: 1rem; align-items: center; padding: 0.625rem 1rem; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--card) 94%, transparent); backdrop-filter: blur(12px); flex-wrap: wrap; z-index: 20; }
 .top .right { margin-left: auto; }
 .stat { font-size: 0.8125rem; }
 .side { grid-area: side; border-right: 1px solid var(--line); overflow: auto; background: color-mix(in srgb, var(--card) 42%, var(--bg)); }
 .main { grid-area: main; overflow: auto; padding: 1rem 1.5rem; }
-.usage { grid-area: usage; border-left: 1px solid var(--line); overflow: auto; padding: 0 1rem 1rem; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.375rem; padding: 0.75rem; border-bottom: 1px solid var(--line); }
 .chip { padding: 0.0625rem 0.625rem; border-radius: 999px; font-size: 0.8125rem; border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
 .chip.on { background: var(--accent); border-color: var(--accent); color: var(--bg); }
@@ -307,8 +301,9 @@ select { width: 100%; font: inherit; padding: 0.375rem 0.5rem; border-radius: 8p
 .stats dd { margin: 0; font-weight: 600; }
 .stats dd.means { font-weight: 400; }
 .chart-controls { margin-bottom: 0.375rem; align-items: center; }
+.bridge-picks { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-bottom: 0.5rem; }
 .ucheck { border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem 0.625rem; margin: 0.375rem 0; background: var(--card); }
-.ucheck-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem; }
+.ucheck-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem; } .ucheck-head button { flex: none; white-space: nowrap; }
 .ubar { margin: 0.5rem 0; }
 .ubar-head { display: flex; justify-content: space-between; gap: 0.5rem; }
 .ubar-track { position: relative; height: 12px; border-radius: 6px; background: var(--line); overflow: hidden; margin: 0.1875rem 0; }
@@ -323,10 +318,9 @@ thead td { border-bottom: 1px solid var(--line); }
 td + td { padding-left: 0.75rem; }
 
 @media (max-width: 900px) {
-  .app { grid-template-columns: minmax(0, 1fr) !important; /* P18 (the owner, 2026-12-14: "Build P18"): the column shrinks to the screen, a wide card never widens the page */ grid-template-areas: "top" "side" "main" "usage"; height: auto; }
+  .app { /* P18 (the owner, 2026-12-14: "Build P18"): the column shrinks to the screen, a wide card never widens the page */ grid-template-areas: "top" "side" "main"; height: auto; }
   .top { position: sticky; top: 0; }
-  .gutter, .panel-btn:not(.pr) { display: none; } /* the right toggle stays (the owner, 2026-12-14: "build it and show too, when hidden top I want to see 3 things: reveal top, <n> waiting for me, reveal right") */
-  .side, .usage { border: none; }
+  .side { border: none; }
   .side { max-height: 50vh; }
   .main { padding: 1rem; }
 }
@@ -479,10 +473,8 @@ td + td { padding-left: 0.75rem; }
 .pill.bad { border-color: var(--bad); color: var(--bad); background: var(--danger-bg); }
 .bad-text { color: var(--bad); }
 .warn-text { color: var(--wait-fg); font-weight: bold; }
-.health table td:first-child { padding-right: 0.75rem; }
-.bridge-picks { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-bottom: 0.5rem; }
-.bridge-picks .chip.on .dot { border-color: var(--bg); }
-.health td.num { overflow-wrap: break-word; }
+.res-box table td:first-child { padding-right: 0.75rem; }
+.res-box td.num { overflow-wrap: break-word; }
 
 /* Settings classes (index.html aadApplySettings). Density on desktop (wider than 560 px) and on the phone, each its own. */
 html.tnum body { font-variant-numeric: tabular-nums; }

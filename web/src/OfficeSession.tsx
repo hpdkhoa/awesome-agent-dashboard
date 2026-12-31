@@ -66,10 +66,12 @@ function useRowsWhere<T>(coll: string, field: string, value: string): T[] | null
 
 /** a press that asks first: the first press arms it ("Press again"), the second sends (StopRun in OfficeOrch.tsx) */
 export function TwoPress({ label, run, cls = "oo-stop", act, title }: { label: string; run: () => Promise<unknown>; cls?: string; act: string; title?: string }) {
-  const [armed, setArmed] = useState(false), [note, setNote] = useState("");
+  const [armed, setArmed] = useState(false), [note, setNote] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const go = () => { setBusy(true); setError(""); run().then(() => setNote(label + " sent"), (e) => setError(err(e))).finally(() => { setBusy(false); setArmed(false); }); };
   useEffect(() => { if (!armed) return; const t = setTimeout(() => setArmed(false), 6000); return () => clearTimeout(t); }, [armed]);
   if (note) return <span className="oo-note" data-note={act}>{note}</span>;
-  return <button className={"oo-b " + cls} data-act={act} title={title} onClick={() => (armed ? run().then(() => setNote(label + " sent"), (e) => setNote(err(e))) : setArmed(true))}>{armed ? "Press again" : label}</button>;
+  // an error keeps its button, to try again
+  return <>{error && <span className="oo-note bad" data-note={act} role="alert">{error} </span>}<button className={"oo-b " + cls} data-act={act} title={title} disabled={busy} onClick={() => (armed ? go() : setArmed(true))}>{busy ? "Sending" : armed ? "Press again" : label}</button></>;
 }
 
 /** a run's own buttons by its state: Continue, Auto at reset, Cancel, Send anyway, Stop (Runs.tsx RunList and ContinueBar) */

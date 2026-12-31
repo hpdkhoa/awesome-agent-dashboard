@@ -2,7 +2,7 @@
 // multiple bridge phase".
 import { describe, expect, it } from "vitest";
 import type { Box } from "../web/src/bridge";
-import { dataOf, otherName, pickOf, pinged, summary, wordOf } from "../web/src/bridgeHealth";
+import { dataOf, loadOf, loadTone, otherName, pinged, size, summary, wordOf } from "../web/src/bridgeHealth";
 import type { HealthAnswer, HealthState } from "../web/src/Health";
 
 const box = (name: string, more: Partial<Box> = {}): Box => ({ name, url: `https://${name}`, plugged: true, db: "local", ...more });
@@ -19,14 +19,6 @@ describe("bridge health, several bridges", () => {
 
   it("the summary names the bridges: on, down, checking, new code", () => {
     expect(summary(list, { PC: ok("PC", { newCode: true }), linux: down(), old: down() })).toEqual({ total: 3, on: ["PC"], down: ["linux"], checking: ["host"], newCode: ["PC"] });
-  });
-
-  it("shows the picked bridge; else the first that is down; else the first plugged", () => {
-    expect(pickOf(list, { linux: down() }, "PC")?.name).toBe("PC");
-    expect(pickOf(list, { linux: down() }, "removed")?.name).toBe("linux");
-    expect(pickOf([list[3], list[0]], {}, null)?.name).toBe("PC");
-    expect(pickOf(list, {}, "old")?.name).toBe("old");
-    expect(pickOf([], {}, "PC")).toBeUndefined();
   });
 
   it("a bridge that calls itself otherwise is told, also while it is down", () => {
@@ -52,5 +44,14 @@ describe("office field leads, one per bridge", () => {
     expect(leads.map((l) => [l.name, l.label, l.word])).toEqual([["linux", "Linux box", "down"], ["PC", "PC", "on"]]);
     expect(leads[0].colour).toBe("#6cc24a");
     expect(new Set(leads.map((l) => l.colour)).size).toBe(2);
+  });
+
+  it("the status bar's load: percent used; nothing where the bridge does not say", () => {
+    const resources = { disks: [], ramGB: 2, ramTotalGB: 8, gpus: [], limits: { diskGB: 5, ramGB: 2, gpuGB: 0 }, low: [] };
+    expect(loadOf({ resources, usage: { cpuPct: 12.5, cores: 8, procs: [] } })).toEqual({ cpu: 12.5, ram: 75 });
+    expect(loadOf({ resources, usage: undefined })).toEqual({ cpu: undefined, ram: 75 }); // an older bridge
+    expect(loadOf({ resources: { error: "x" } as never, usage: { error: "x" } })).toEqual({ cpu: undefined, ram: undefined });
+    expect([74, 75, 90].map(loadTone)).toEqual(["ok", "warn", "bad"]);
+    expect([0.05, 1.44, 460.4].map(size)).toEqual(["51 MB", "1.4 GB", "460 GB"]);
   });
 });

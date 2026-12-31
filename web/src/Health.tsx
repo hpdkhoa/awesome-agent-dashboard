@@ -3,7 +3,7 @@ import { idToken } from "./local";
 import { registry, setLook, setPlugged, type Box } from "./bridge";
 import { BoxTag, looksChanged, useLooks } from "./boxLook";
 import { BRIDGE_COLOURS, LABEL_MAX, cleanLabel, isColour, lookFor, type Look } from "./look";
-import { dataOf, otherName, pickOf, pinged, summary, wordOf, type States, missedBoxes } from "./bridgeHealth";
+import { dataOf, otherName, pinged, summary, wordOf, type States, missedBoxes } from "./bridgeHealth";
 import { noBoxes, reloadBoxes, useSource } from "./fs";
 import { dt, tm } from "./fmt";
 import type { Job } from "./data";
@@ -21,6 +21,7 @@ import { TempClean } from "./TempClean";
 // on its own; a row of names with their state, the picked one's details below; Restart and Update name their bridge and
 // go to its own address; Plug in and Unplug sit there too (the Boxes section before; the owner, 2026-11-13: "make it in
 // the way I can plug and play another box in this dashboard, same with unplug").
+// Now each box has its own part in the Resource manager (StatusBar.tsx); BridgeDetail below is that part's Details.
 
 export type HealthAnswer = {
   alive: boolean; machine: string; pid: number; startedAt: string; uptimeSeconds: number; runningCommit: string;
@@ -30,6 +31,8 @@ export type HealthAnswer = {
   resources?: { disks: { drive: string; freeGB: number; totalGB: number }[]; ramGB: number; ramTotalGB: number;
     gpus: { name: string; freeGB: number; totalGB: number }[]; limits: { diskGB: number; ramGB: number; gpuGB: number };
     low: string[]; error?: string };
+  // bridge resources.py usage: CPU as a share of the whole box; procs: the bridge itself (runs []), then one row per run process
+  usage?: { cpuPct?: number; cores?: number; procs?: { runs: string[]; cpuPct: number; ramGB: number; count: number }[]; error?: string };
   // bridge temps.py (the owner, 2026-12-02: "for the bridge health, I want to see the temperature too"): shown only
   temps?: { platform: string; sensors: { name: string; kind: string; c: number; highC?: number }[]; missing: string[]; error?: string };
   // bridge ollamaload.py (the owner, 2026-12-03, "A + C"): this box's Ollama, its loaded models and its model calls
@@ -63,6 +66,7 @@ export type HealthState =
   | { kind: "down"; why: string; since: number; last?: HealthAnswer };
 
 const EVERY_MS = 20_000;
+const WATCH_MS = 5_000; // while the Resource manager is open (StatusBar.tsx)
 const FAST_MS = 3_000; // after a restart tap, until the bridge answers with a new start time
 const TIMEOUT_MS = 8_000;
 
@@ -95,6 +99,7 @@ export type Bridges = {
   plug: (b: Box, plugged: boolean) => Promise<void>;
   look: (b: Box, label: string, color: string) => Promise<void>; // its shown name and colour, the owner's
   refresh: () => Promise<void>;
+  watch: (on: boolean) => void; // on: every bridge now, then every WATCH_MS
 };
 
 export function useBridges(): Bridges {
@@ -106,6 +111,7 @@ export function useBridges(): Bridges {
   const due = useRef<Record<string, number>>({});
   const gone = useRef(false);
   const kick = useRef<() => void>(() => {});
+  const watched = useRef(false);
 
   const ping = useCallback(async (b: Box) => {
     if (asking.current.has(b.name)) return; // its last ping is still out
@@ -121,7 +127,7 @@ export function useBridges(): Bridges {
       next = (s) => ({ kind: "down", why, since: s?.kind === "down" ? s.since : Date.now(), last: last.current[b.name] });
     }
     asking.current.delete(b.name);
-    due.current[b.name] = Date.now() + (b.name in from.current ? FAST_MS : EVERY_MS);
+    due.current[b.name] = Date.now() + (b.name in from.current ? FAST_MS : watched.current ? WATCH_MS : EVERY_MS);
     if (!gone.current) setStates((all) => ({ ...all, [b.name]: next(all[b.name]) }));
   }, []);
 
@@ -159,6 +165,10 @@ export function useBridges(): Bridges {
     };
   }, [ping]);
 
+  const watch = useCallback((on: boolean) => {
+    watched.current = on;
+    if (on) { due.current = {}; kick.current(); }
+  }, []);
   const restart = async (b: Box, why: "restart" | "update") => {
     const r = await call<{ at: string; pull?: string }>(b, "/restart", { confirm: true, why });
     from.current[b.name] = last.current[b.name]?.startedAt ?? "";
@@ -178,7 +188,7 @@ export function useBridges(): Bridges {
     await take(boxes);
   };
   const look = async (b: Box, label: string, color: string) => take(await setLook(b.name, label, color));
-  return { list, states, restart, plug, look, refresh: async () => take(await registry(true)) };
+  return { list, states, restart, plug, look, watch, refresh: async () => take(await registry(true)) };
 }
 
 const ago = (iso?: string) => {
@@ -208,77 +218,10 @@ export function HealthPill({ b }: { b: Bridges }) {
   );
 }
 
-const DOT = { on: "live", down: "bad", checking: "", unplugged: "" };
-const PICK = "aad.health.pick";
-const kept = () => {
-  try {
-    return localStorage.getItem(PICK);
-  } catch {
-    return null;
-  }
-};
-
-export function HealthPanel({ b, jobs = [] }: { b: Bridges; jobs?: Job[] }) {
-  const [picked, setPicked] = useState<string | null>(kept);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const { source } = useSource();
-  const looks = useLooks();
-  const box = pickOf(b.list ?? [], b.states, picked);
-  const pick = (name: string) => {
-    setPicked(name);
-    setError("");
-    try {
-      localStorage.setItem(PICK, name);
-    } catch {
-      // private window: picked until the page is loaded again
-    }
-  };
-  const act = (p: Promise<void>) => {
-    setBusy(true);
-    setError("");
-    p.catch((e) => setError(String((e as Error).message ?? e))).finally(() => setBusy(false));
-  };
-  return (
-    <div className="health">
-      {b.list === null && <p className="muted small">loading</p>}
-      {b.list?.length === 0 && <p className="muted small">No box has registered yet.<span className="guide"> A bridge registers itself when it starts.</span></p>}
-      {!!b.list?.length && (
-        <div className="bridge-picks" role="group" aria-label="Bridges">
-          {b.list.map((x) => {
-            const w = wordOf(x, b.states[x.name]);
-            return (
-              <button key={x.name} className={x.name === box?.name ? "chip on" : "chip"} aria-pressed={x.name === box?.name} data-bridge={x.name} data-state={w} onClick={() => pick(x.name)}>
-                <span className={"dot inline " + DOT[w]} /> <i className="box-dot" style={{ background: lookFor(looks, x.name).colour }} />{lookFor(looks, x.name).label} · {w}
-              </button>
-            );
-          })}
-        </div>
-      )}
-      {box && (
-        <BridgeDetail key={box.name} box={box} list={b.list ?? []} st={box.plugged === false ? undefined : b.states[box.name]}
-          restart={b.restart} busy={busy} plug={(on) => act(b.plug(box, on))} work={workOn(box.name, jobs)} />
-      )}
-      {box && (
-        <LookEditor key={"look." + box.name + "." + (box.label ?? "") + "." + (box.color ?? "")} box={box} look={lookFor(looks, box.name)} busy={busy} save={(l, c) => act(b.look(box, l, c))} />
-      )}
-      {error && <p className="bad-text small">{error}</p>}
-      <p className="small muted">
-        {source === "off" ? "Every bridge is off: the page shows no data. " : source === "none" ? "No bridge is plugged in: the page shows no data. " : ""}
-        <span className="guide">on: answers · down: none of its records are shown until it answers · unplugged: left out, its data stays on the box.</span>{" "}
-        <button className="link" disabled={busy} onClick={() => act(b.refresh())}>Refresh the list</button>
-      </p>
-      <p className="small muted guide">
-        Add a box: install the bridge there, sign in, set its FILES_URL (its own tunnel address), run <code>python -m agent_bridge init-local</code>, start it. It shows here by itself.
-      </p>
-    </div>
-  );
-}
-
 // The bridge's shown name and colour (the owner, 2026-12-08: "the bridge need a name and each bridge need a color, via
 // that color then which agent run on which bridge will need to have that bridge color"). Saved in its registry entry;
 // the registered name stays its id. Auto: the next free colour of the palette.
-function LookEditor({ box, look, busy, save }: { box: Box; look: Look; busy: boolean; save: (label: string, color: string) => void }) {
+export function LookEditor({ box, look, busy, save }: { box: Box; look: Look; busy: boolean; save: (label: string, color: string) => void }) {
   const [label, setLabel] = useState(box.label ?? "");
   const [color, setColor] = useState(isColour(box.color) ? box.color.toLowerCase() : "");
   const same = cleanLabel(label) === cleanLabel(box.label ?? "") && color === (isColour(box.color) ? box.color.toLowerCase() : "");
@@ -303,35 +246,11 @@ function LookEditor({ box, look, busy, save }: { box: Box; look: Look; busy: boo
   );
 }
 
-function BridgeDetail({ box, list, st, restart, busy, plug, work = [] }: {
-  box: Box; list: Box[]; st?: HealthState; restart: Bridges["restart"]; busy: boolean; plug: (on: boolean) => void; work?: Job[];
-}) {
-  const [ask, setAsk] = useState<"restart" | "update" | null>(null);
-  const [msg, setMsg] = useState("");
+/** What a bridge says about itself and what the owner does with it now and then: the Details fold of the Resource manager (StatusBar.tsx) */
+export function BridgeDetail({ box, list, st, busy, plug, work = [] }: { box: Box; list: Box[]; st?: HealthState; busy: boolean; plug: (on: boolean) => void; work?: Job[] }) {
   const h = st?.kind === "ok" ? st.h : st?.kind === "down" ? st.last : undefined;
-  const other = otherName(box, st);
-  const go = (why: "restart" | "update") =>
-    restart(box, why).then(
-      (r) => setMsg(`${box.name}: ${why} asked at ${tm(r.at)}; ${r.pull ?? "no pull answer"}; waiting for it to answer again`),
-      (e) => setMsg(`${box.name}: ${e.message ?? e}`),
-    );
   return (
     <div data-bridge-detail={box.name}>
-      <p className={st?.kind === "down" ? "bad-text" : ""}>
-        <b>{box.name}</b>{" "}
-        {box.plugged === false
-          ? "unplugged: not asked"
-          : st?.kind === "ok"
-            ? `answering · checked ${ago(new Date(st.at).toISOString())}`
-            : st?.kind === "down"
-              ? `down since ${tm(st.since)}: ${st.why}. Its watchdog or service starts it within 1 min while the box is on.`
-              : "checking"}
-      </p>
-      {other && (
-        <p className="small bad-text" data-other-name>
-          The bridge at this address calls itself {other}, not {box.name}: Restart and Update are off here until the names agree.
-        </p>
-      )}
       <table className="small">
         <tbody>
           <tr><td>Address</td><td className="num">{box.url.replace(/^https?:\/\//, "")}</td></tr>
@@ -342,24 +261,12 @@ function BridgeDetail({ box, list, st, restart, busy, plug, work = [] }: {
             <tr><td>Code it runs</td><td className="num">{h.runningCommit || "unknown"}</td></tr>
             <tr><td>Code in the repo</td><td className={"num" + (h.newCode ? " warn-text" : "")}>{h.repoCommit || "unknown"}</td></tr>
             <tr><td>Up for</td><td className="num">{span(h.uptimeSeconds)}</td></tr>
-            <tr><td>Last sync</td><td className={"num" + (h.lastSync ? "" : " warn-text")}>{ago(h.lastSync)}</td></tr>
             <tr><td>Runs going</td><td className="num">{h.runsGoing}</td></tr>
+            <tr><td>Last sync</td><td className={"num" + (h.lastSync ? "" : " warn-text")}>{ago(h.lastSync)}</td></tr>
             <tr>
               <td>Log errors, last {h.errors.hours} h</td>
               <td className={"num" + (h.errors.count ? " warn-text" : "")}>{h.errors.count}</td>
             </tr>
-            {h.resources?.disks?.map((d) => (
-              <tr key={d.drive} data-resource="disk">
-                <td>Free disk {d.drive}{lim(h.resources!.limits.diskGB)}</td>
-                <td className={"num" + (h.resources!.limits.diskGB && d.freeGB < h.resources!.limits.diskGB ? " bad-text" : "")}>{gb(d.freeGB)} of {gb(d.totalGB)}</td>
-              </tr>
-            ))}
-            {h.resources && !h.resources.error && (
-              <tr data-resource="ram">
-                <td>Free RAM{lim(h.resources.limits.ramGB)}</td>
-                <td className={"num" + (h.resources.limits.ramGB && h.resources.ramGB < h.resources.limits.ramGB ? " bad-text" : "")}>{gb(h.resources.ramGB)} of {gb(h.resources.ramTotalGB)}</td>
-              </tr>
-            )}
             {h.resources?.gpus?.map((g) => (
               <tr key={g.name} data-resource="gpu">
                 <td>Free GPU {g.name}{lim(h.resources!.limits.gpuGB)}</td>
@@ -380,11 +287,6 @@ function BridgeDetail({ box, list, st, restart, busy, plug, work = [] }: {
       {st?.kind === "ok" && <TempClean box={box} />}
       {st?.kind === "ok" && <SubAgentHook box={box} />}
       {st?.kind === "ok" && h?.hostBoxes?.map((x) => <HostBox key={x.name} bridge={box} name={x.name} host={x.host} />)}
-      {h?.resources && (h.resources.low?.length || h.resources.error) ? (
-        <p className="small bad-text" data-resources-low>
-          {h.resources.error ? `Resource check failed: ${h.resources.error}` : `New runs wait: ${h.resources.low.join("; ")}`}
-        </p>
-      ) : null}
       {h?.temps && (h.temps.missing?.length || h.temps.error) ? (
         <p className="small muted" data-temps-missing>
           Temps not read: {h.temps.error ? `check failed: ${h.temps.error}` : h.temps.missing.join("; ")}
@@ -400,29 +302,7 @@ function BridgeDetail({ box, list, st, restart, busy, plug, work = [] }: {
         </ul>
       )}
       {h?.lastRestart && <p className="small muted">Last restart: {h.lastRestart}</p>}
-      {st?.kind === "ok" && !ask && !other && (
-        <p>
-          <button className="danger" onClick={() => setAsk("restart")}>Restart {box.name}</button>{" "}
-          {st.h.newCode && (
-            <button className="primary" onClick={() => setAsk("update")}>Update {box.name}: load {st.h.repoCommit}</button>
-          )}
-        </p>
-      )}
-      {ask && !other && (
-        <p>
-          {ask === "update" ? `Restart ${box.name} to load the new code?` : `Restart ${box.name}?`}
-          {" It pulls origin/main first when it is ahead (on main, clean, no own commits)."}
-          {h && h.runsGoing > 0 ? ` ${h.runsGoing} run(s) keep going and finish from their output file.` : ""}{" "}
-          <button className="danger" onClick={() => { go(ask); setAsk(null); }}>Yes, {ask} {box.name}</button>{" "}
-          <button onClick={() => setAsk(null)}>Cancel</button>
-        </p>
-      )}
-      {msg && <p className="small muted">{msg}</p>}
-      <p>
-        <button className={box.plugged === false ? "primary" : ""} disabled={busy} onClick={() => plug(box.plugged === false)}>
-          {box.plugged === false ? `Plug in ${box.name}` : `Unplug ${box.name}`}
-        </button>
-      </p>
+      {box.plugged !== false && <p><button disabled={busy} onClick={() => plug(false)} title="The page leaves this box out; its data stays on the box">Unplug {box.name}</button></p>}
     </div>
   );
 }

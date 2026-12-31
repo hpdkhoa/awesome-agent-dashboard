@@ -45,7 +45,7 @@ function Slide({ k, s, set, step, unit }: { k: keyof typeof LIMITS; s: Settings;
   );
 }
 
-export function SettingsSide({ onResetLayout }: { onResetLayout: () => void }) {
+export function SettingsSide() {
   return (
     <div className="pad">
       <p className="small muted guide">Saved in this browser only. Nothing goes to Firestore or the bridge (except Projects and jobs and Runs: shared, the same for every browser; and hayaku avatar packs: on the bridge PC).</p>
@@ -54,12 +54,11 @@ export function SettingsSide({ onResetLayout }: { onResetLayout: () => void }) {
           <li key={id} className="row" onClick={() => document.getElementById(id)?.scrollIntoView({ block: "start" })}>{name}</li>
         ))}
       </ul>
-      <p><button className="chip" onClick={onResetLayout}>Reset panel widths</button></p>
     </div>
   );
 }
 
-export function SettingsView({ onResetLayout }: { onResetLayout: () => void }) {
+export function SettingsView() {
   const [s, set] = useSettings();
   const [msg, setMsg] = useState("");
   const file = useRef<HTMLInputElement>(null);
@@ -211,13 +210,12 @@ export function SettingsView({ onResetLayout }: { onResetLayout: () => void }) {
       </Section></div>
 
       <div className="set-group" id="set-reset"><Section id="settings.reset" title="Reset and files">
-        <Row what="Reset" why="Back to the default look; folds and panel widths each on their own">
+        <Row what="Reset" why="Back to the default look; section folds on their own">
           <button className="danger" disabled={!changed.length} onClick={() => set(DEFAULTS)}>Reset all settings</button>
           <button className="chip" onClick={() => {
             try { localStorage.removeItem("aad.sections"); } catch { /* blocked storage */ }
             setMsg("Section folds reset; they show from the next open.");
           }}>Reset section folds</button>
-          <button className="chip" onClick={onResetLayout}>Reset panel widths</button>
         </Row>
         <Row what="File" why="Copy these settings to another browser">
           <button className="chip" onClick={exportFile}>Export</button>

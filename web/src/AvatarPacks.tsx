@@ -83,7 +83,7 @@ export function AvatarPacks() {
     try { localStorage.setItem(PICK, name); } catch { /* private window: picked until the page is loaded again */ }
   };
   if (!all) return <p className="small muted">Loading</p>;
-  if (!box) return <p className="small muted">No bridge that keeps packs is plugged in: plug one in under Bridge health.</p>;
+  if (!box) return <p className="small muted">No bridge that keeps packs is plugged in: plug one in in the Resource manager.</p>;
   return (
     <>
       <div className="bridge-picks" role="group" aria-label="Box of the packs">

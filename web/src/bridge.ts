@@ -31,7 +31,7 @@ function keep(key: string, v: unknown): void {
 }
 
 let reading: Promise<Box[]> | null = null;
-// Every registered box, plugged or not. force: read Firestore now (Bridge health's Refresh, or after a plug).
+// Every registered box, plugged or not. force: read Firestore now (the Resource manager's Refresh, or after a plug).
 export function registry(force = false): Promise<Box[]> {
   // local mode: the one box is the bridge that serves this page; no registry is read from Firestore
   if (isLocal()) return Promise.resolve([{ name: localMachine(), url: location.origin, plugged: true, db: "local" }]);
@@ -111,7 +111,7 @@ export async function bridgePost<T>(path: string, body: unknown, signal?: AbortS
 // that is off holds no other (the owner, 2026-12-01, the panels that asked only the first bridge: "build them all").
 export async function bridgePostEach<T>(path: string, body: unknown, list?: Box[]): Promise<FromBox<T>[]> {
   const ask = list ?? (await registry()).filter((b) => b.plugged !== false);
-  if (!ask.length) throw new BridgeDown("No bridge is plugged in: plug one in under Bridge health.");
+  if (!ask.length) throw new BridgeDown("No bridge is plugged in: plug one in in the Resource manager.");
   return Promise.all(
     ask.map((b) =>
       postTo<T>(b.url, path, body).then(

@@ -1,0 +1,33 @@
+/* The bar at the bottom and its panels (StatusBar.tsx). The page gives the bar its row, so it covers nothing. An item that
+   does not fit wraps under the bar's one row and is not seen, never cut. */
+.app:has(> .foot-bar) { height: calc(100vh - var(--sb)); --sb: 1.25rem; }
+.foot-bar { position: fixed; inset: auto 0 0 0; z-index: 20; height: var(--sb); display: flex; justify-content: flex-end; gap: 0.25rem; padding: 0 0.5rem; border-top: 1px solid var(--line); background: var(--card); }
+.foot-bar > button { display: flex; flex-wrap: wrap; gap: 0 0.625rem; height: calc(var(--sb) - 1px); overflow: hidden; padding: 0 0.375rem; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 0.625rem; font-weight: 400; font-variant-numeric: tabular-nums; }
+.foot-bar > button:first-child { flex: none; }
+.foot-bar > button:is(:hover, [aria-expanded="true"]) { filter: none; box-shadow: none; background: color-mix(in srgb, var(--fg) 9%, transparent); color: var(--fg); }
+.foot-bar > button:focus-visible { outline-offset: -2px; }
+.fb-num, .fb-box { display: inline-flex; align-items: center; height: calc(var(--sb) - 1px); white-space: nowrap; } .fb-num { gap: 0.25rem; } .fb-box { gap: 0.625rem; } .fb-box > .box-dot { width: 0.4375rem; height: 0.4375rem; margin: 0 -0.25rem 0 0; }
+.fb-num svg { width: 0.75rem; height: 0.75rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.fb-num[data-fb="bridge"][data-tone="ok"] svg { color: var(--live); } .fb-num[data-tone="warn"] { color: var(--wait-fg); } .fb-num[data-tone="bad"] { color: var(--bad); }
+.app:has(> .foot-bar) .to-top { bottom: calc(1rem + var(--sb)); }
+
+/* --z: the panels' zoom (ui.css), taken out of the lengths that are measured on the window */
+.res-pop { --z: 0.733; position: fixed; z-index: 55; right: 0.5rem; bottom: calc((var(--sb, 0px) + 0.375rem) / var(--z)); width: min(36rem, calc(100vw / var(--z) - 1rem)); max-height: calc((100dvh - var(--sb, 0px) - 0.75rem) / var(--z)); overflow: auto; overscroll-behavior: contain;
+  container: res / inline-size; padding: 0 0.875rem 0.75rem; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); outline: none; }
+@media (max-width: 560px) { .res-pop { --z: 1; } }
+.res-head { display: flex; align-items: center; gap: 0.5rem; } .res-head > :first-child { flex: 1; min-width: 0; } .res-pop > .res-head { position: sticky; top: 0; z-index: 1; padding: 0.5rem 0; background: var(--card); }
+/* in the chart's own units (600 wide), so 14 days' labels stand side by side */
+.res-pop .chart text { font-size: 13px; }
+.res-pop .sec-body table { display: table; width: 100%; } .res-pop td { min-width: 0; } .res-head h2 { margin: 0; color: var(--fg); font-size: 1rem; }
+.res-box h3 { margin: 0.5rem 0 0.25rem; font-size: 0.9375rem; font-weight: 600; } .res-box h3 span { font-weight: 400; } .res-box p { margin: 0.25rem 0; } .res-box > section { margin-top: 0.5rem; }
+.res-box + .res-box { margin-top: 0.75rem; border-top: 1px solid var(--line); padding-top: 0.25rem; }
+.res-loads { display: flex; flex-wrap: wrap; gap: 0.125rem 1rem; } .res-loads > span { display: inline-flex; align-items: center; gap: 0.375rem; }
+.res-meter { display: inline-block; flex: none; width: 2rem; height: 0.25rem; border-radius: 99px; overflow: hidden; background: var(--line); }
+.res-meter > i { display: block; height: 100%; background: var(--live); } .res-meter[data-tone="warn"] > i { background: var(--wait-fg); } .res-meter[data-tone="bad"] > i { background: var(--bad); }
+.res-rows { list-style: none; margin: 0.375rem 0 0; padding: 0; }
+.res-rows li { display: grid; grid-template-columns: minmax(0, 1fr) 5rem 6rem 6.5rem; align-items: center; column-gap: 0.5rem; padding: 0.3125rem 0; border-top: 1px solid var(--line); }
+.res-name > * { display: block; max-width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.res-num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; } .res-act { text-align: right; }
+/* a narrow panel: the name takes the row, its numbers and its button stand under it */
+@container res (max-width: 27rem) { .res-rows li { grid-template-columns: auto auto minmax(0, 1fr); column-gap: 1rem; } .res-name { grid-column: 1 / -1; } .res-num { text-align: left; } }
+@media (max-width: 900px) { .res-pop { bottom: calc((0.5rem + env(safe-area-inset-bottom, 0px)) / var(--z)); } .res-pop :is(button, .link, summary):not(.swatch) { min-height: calc(44px / var(--z)); min-width: calc(44px / var(--z)); } .res-pop .look-swatches .swatch { width: calc(44px / var(--z)); height: calc(44px / var(--z)); } }

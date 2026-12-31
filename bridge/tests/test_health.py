@@ -63,6 +63,7 @@ def test_health_and_restart_over_the_signed_port(tmp_path):
     assert post(base, "/health", {}, token="stranger")[0] == 401  # owner only
     code, a = post(base, "/health", {})
     assert code == 200 and a["alive"] and a["runningCommit"] == "9ced7b6" and not a["newCode"]
+    assert a["usage"]["procs"][0]["runs"] == [] and a["usage"]["procs"][0]["ramGB"] > 0  # the bridge's own row
     repo_at(tmp_path, "63b88d4aaaa")  # a new commit after the bridge started: Update shows
     h.synced()
     a = post(base, "/health", {})[1]

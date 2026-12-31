@@ -2,7 +2,7 @@
 // the scene that shows only when a bridge needs the owner (down, or new code to load), and the bridge pane: each bridge
 // with its name and target, its state, Restart, Update, Plug in or Unplug, the boxes it reaches over SSH (Look, Sleep,
 // Wake) and the usage check (Claude plan windows, Firestore against the free tier). Every press sends the same order as
-// Bridge health and Usage check in the backoffice (Health.tsx useBridges restart / plug, /host; UsageCheck.tsx /usage).
+// the Resource manager and Usage in the backoffice (StatusBar.tsx, Health.tsx; UsageCheck.tsx /usage).
 import { useCallback, useState } from "react";
 import { OfficePane } from "./OfficePane";
 import { wifiWakeOn, type Bridges, type HealthState, type HostLook } from "./Health";

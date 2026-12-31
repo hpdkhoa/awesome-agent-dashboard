@@ -97,7 +97,7 @@ switch (Cap, On or Off), and for each kind (Hand work, Thinking) a number from 0
 Haiku), the models the main agent may run on (Main agent; start: Fable and Opus; on another model the session's sub
 agent calls are refused), and the agent types that count as a get-data helper (Get-data helpers; start: Explore,
 web-fetch). The numbers above are the start values. The hook reads all of it on every call, so a change applies to running
-sessions too. A box gets the hook from the right panel: Bridge health, pick the box, "Sub agent hook",
+sessions too. A box gets the hook from the Resource manager: the box, Details, "Sub agent hook",
 "Copy the hook to this box". That writes these entries into the box's `~/.claude/settings.json` (the file before the
 change is kept beside it as `settings.json.before-agentcap`):
 
@@ -285,6 +285,8 @@ Keys inside a popup list:
   the box.
 - The actions in the box: Start a session, Start a plan, Split: Office + work, Present, Office fullscreen.
 - A tab picked in Office fullscreen ends the fullscreen and shows the tab.
+- **Style** in the Office's ≡ menu changes how its panels look: Soft (the first one) or Neo-brutal, with thick edges, hard
+  shadows and bright card heads. The pick stays on this device. The Galaxy theme keeps its own look.
 - In the Office `Esc` goes one step out: it closes the open panel (All work, Waiting for you, a report), then goes from a
   floor to its building and from there to the town. In the town the next `Esc` ends the fullscreen. The button in the top
   right corner closes the panel first too, then ends the fullscreen from any level.
@@ -476,7 +478,27 @@ answers; a record's changes go back to the box that holds it.
   `powershell -ExecutionPolicy Bypass -File bridge\setup-box.ps1 -Url https://<its address> -Roots "name=path;..."`
   (Windows). It installs the packages, writes the box's lines into `.env`, signs you in, makes the empty local
   database, registers the inbox with Claude Code, installs the background service and waits until the bridge says it
-  registered. The box then shows under Bridge health on the dashboard. `--dry-run` / `-DryRun` says what it would do; over ssh
+  registered. The box then shows in the Resource manager on the dashboard. `--dry-run` / `-DryRun` says what it would do; over ssh
   add `--signin-port 8790`. Safe to run again.
-- Unplug: Bridge health, pick the box, Unplug. The page stops asking that box; its data and bridge stay as they are. Plug in brings it back.
+- Unplug: the Resource manager, the box, Details, Unplug. The page stops asking that box; its data and bridge stay as they are. Plug in brings it back.
 - A box that is off: none of its records are shown until its bridge answers; the header names it.
+
+### The bar at the bottom: Resource manager, and usage and spend
+
+On a page wider than 900 px a bar at the bottom shows, at its right end, today's spend, the bridges that are on (or the names
+of those that are down), each box's CPU and memory, the runs going and the bridges with new code to load. The spend opens
+Usage and spend: spend by day, the usage check and the work types. The rest opens the Resource manager. On a phone the ⋯ menu
+has both, and the Ctrl + Space box finds them everywhere. They took the place of the column at the right.
+
+Every registered box has its part in the Resource manager:
+
+- One row for the bridge and one per run it started: CPU (all cores together are 100%), memory, and how many processes.
+  What a run starts, such as a build or a test suite, counts as that run. Memory two processes share counts twice.
+  On Windows and macOS a process that starts and ends between two readings is missed, so a build's CPU reads too low there.
+- Stop ends a run, Restart restarts the bridge; both ask for a second press. A press on a run's name opens its session, or the
+  Runs tab while the session is not read yet.
+- Runs keep going through a restart. Update restarts a bridge on the new code; it shows when there is some. Plug in brings an unplugged box back.
+- Details has the rest: the bridge's address and code, its last sync and errors, GPU, temperatures, Ollama, the temp clean-up,
+  Unplug, and the box's shown name and colour.
+- The numbers are read every 20 s, every 5 s while the panel is open. Nothing is stored.
+- Claude Code you opened yourself in a terminal or the app has no row; it is in the box's own CPU and memory.

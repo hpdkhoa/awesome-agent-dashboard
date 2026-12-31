@@ -51,7 +51,7 @@ describe("word wrap", () => {
   const css = fs.readFileSync("web/src/ui.css", "utf8");
   it("wraps whole words inside the step card, the report cards and every box, and breaks code in text boxes", () => {
     expect(css).toMatch(/\.step-card \{ min-width: 0; overflow-wrap: break-word; \}/);
-    expect(css).toMatch(/\.main, \.side, \.usage, \.modal \{ overflow-wrap: break-word; \}/);
+    expect(css).toMatch(/\.main, \.side, \.res-pop, \.modal \{ overflow-wrap: break-word; \}/);
     expect(css).toMatch(/textarea, \.resize-box[^{]*\{ white-space: pre-wrap; overflow-wrap: anywhere/);
     expect(css).not.toMatch(/\.(step-card|board-box|run-report|result-report)[^{]*\{[^}]*overflow-wrap: anywhere/);
   });

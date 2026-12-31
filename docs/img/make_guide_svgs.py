@@ -51,7 +51,7 @@ b += box(30, 275, 220, 130, CYAN, "Clone + .env", ["git clone this repo", "copy 
 b += box(285, 275, 220, 130, CYAN, "Tunnel", ["Cloudflare Tunnel:", "your box address", "to 127.0.0.1:8793"], 6)
 b += box(540, 275, 430, 130, CYAN, "setup-box (one script)", ["installs the bridge, signs you in, makes the SQLite file,",
                                                             "adds the inbox to Claude Code, starts the service,",
-                                                            "waits until the box shows under Bridge health"], 7)
+                                                            "waits until the box shows in the Resource manager"], 7)
 b += arrow(250, 340, 283, 340) + arrow(505, 340, 538, 340)
 b += note(30, 452, "Optional", PURPLE, 15)
 b += box(30, 465, 300, 105, PURPLE, "Phone push", ["push-setup on one box,", "Add to Home Screen, Turn on"])

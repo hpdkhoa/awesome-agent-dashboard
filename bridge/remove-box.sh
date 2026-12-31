@@ -166,7 +166,7 @@ fi
 show_list() {
   say "NAME $NAME"
   say "- services: hayaku, hayaku-tunnel, agent-dashboard-bridge (stopped, then their files)"
-  say "- the dashboard entry of '$NAME' (Bridge health, every hayaku's box list)"
+  say "- the dashboard entry of '$NAME' (Resource manager, every hayaku's box list)"
   say "- this bridge's sign-in and hayaku's sign-in (the key store)"
   for y in "${TUNNELS[@]}"; do
     say "- Cloudflare tunnel $(yv "$y" tunnel), its address $(yv "$y" hostname) (the DNS record), its key file"
@@ -212,7 +212,7 @@ sleep 2
 step "2. The dashboard entry and the sign-ins"
 if [ -n "$PYB" ]; then
   OUT="$(bridge_cli leave 2>&1)"; say "$OUT"
-  grep -q '^entry=deleted' <<< "$OUT" || bad "the dashboard entry of $NAME: delete it on the page (Bridge health)"
+  grep -q '^entry=deleted' <<< "$OUT" || bad "the dashboard entry of $NAME: delete it on the page (Resource manager)"
   # hayaku's own sign-in: avatar/src/auth.rs keeps it in the key store as agent-avatar / firebase-user
   "$PYB" - <<'PYEOF' || bad "hayaku's sign-in in the key store"
 import keyring
@@ -226,7 +226,7 @@ except Exception as e:
     raise SystemExit(f"hayaku's sign-in: {e}")
 PYEOF
 else
-  bad "no bridge Python: the dashboard entry of $NAME stays (delete it on the page, Bridge health)"
+  bad "no bridge Python: the dashboard entry of $NAME stays (delete it on the page, Resource manager)"
 fi
 
 # ---------------------------------------------------------------------------------------------- 3. Cloudflare

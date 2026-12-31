@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { usePanelState } from "./panelState";
 import { colorOf, seriesStats, shares, stackStats, type Point } from "./chartStats";
 import type { Usage } from "./data";
 import { num, usd } from "./Dashboard";
@@ -89,8 +89,8 @@ export const RANGES: [number, string][] = [[1, "today"], [14, "14 days"], [30, "
 // Spend by day over the whole history, stacked by work type, model or token kind, in dollars (estimate) or tokens.
 // range: days shown and loaded (1 = today, the default; 0 = every synced day); the owner picks it here, the Dashboard loads it
 export function SpendChart({ usage, range, onRange }: { usage: Usage[]; range: number; onRange: (d: number) => void }) {
-  const [group, setGroup] = useState<Group>("workType");
-  const [measure, setMeasure] = useState<Measure>("usd");
+  const [group, setGroup] = usePanelState<Group>("spend.group", "workType");
+  const [measure, setMeasure] = usePanelState<Measure>("spend.measure", "usd");
   const all = [...usage].sort((a, b) => a.day.localeCompare(b.day));
   const days = range ? all.slice(-range) : all;
   const m: Measure = measure;
