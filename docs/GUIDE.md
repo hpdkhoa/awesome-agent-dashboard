@@ -285,7 +285,7 @@ Keys inside a popup list:
   the box.
 - The actions in the box: Start a session, Start a plan, Split: Office + work, Present, Office fullscreen.
 - A tab picked in Office fullscreen ends the fullscreen and shows the tab.
-- **Style** in the Office's ≡ menu changes how its panels look: Soft (the first one) or Neo-brutal, with thick edges, hard
+- **Style** in the Office's ≡ menu (Display tab) changes how its panels look: Soft (the first one) or Neo-brutal, with thick edges, hard
   shadows and bright card heads. The pick stays on this device. The Galaxy theme keeps its own look.
 - In the Office `Esc` goes one step out: it closes the open panel (All work, Waiting for you, a report), then goes from a
   floor to its building and from there to the town. In the town the next `Esc` ends the fullscreen. The button in the top

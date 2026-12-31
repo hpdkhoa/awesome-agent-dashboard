@@ -8,22 +8,27 @@ html[data-ow-style="neo"][data-ow-light] .ow-world :is(.oo-dock, .oo-panel, .oo-
 
 /* what stands over the town */
 html[data-ow-style="neo"] .ow-world :is(.oo-dock, .oo-panel, .oo-strip, .ow-cm-p) { border: 2.5px solid var(--neo-ink); border-radius: 12px; box-shadow: 5px 5px 0 var(--neo-shade); }
-html[data-ow-style="neo"] .ow-world .ow-cm-p { padding-inline: calc(0.8rem - 1.5px); } /* the thicker edge takes no room from its rows */
+html[data-ow-style="neo"] .ow-world .ow-cm-p { padding-inline: calc(12px - 1.5px); } /* the thicker edge takes no room from its rows */
 html[data-ow-style="neo"] .ow-world :is(.oo-dock, .oo-hud, .oo-strip.oo-panel, .ow-cm-b, .ow-cm-t) { background: var(--card); backdrop-filter: none; }
 html[data-ow-style="neo"] .start-dialog.office { border-color: var(--neo-ink); border-radius: 12px; }
 @media (min-width: 861px) { html[data-ow-style="neo"] .start-dialog.office { border-width: 2.5px; box-shadow: 5px 5px 0 var(--neo-shade); } }
 @media (max-width: 860px) { html[data-ow-style="neo"] .start-dialog.office { border-top-width: 2.5px; } } /* a phone's sheet keeps its own shadow and lower corners (office-orch.css) */
 
 /* buttons: a press pushes the button onto its shadow */
-html[data-ow-style="neo"] :is(.ow-world, .start-dialog.office) :is(.oo-b, .oo-hud, .ow-cm-b, .ow-cm-t, button.primary), html[data-ow-style="neo"] .ow-cm-p .ow-cm-r > button { border: 2px solid var(--neo-ink); border-radius: 8px; box-shadow: 2px 2px 0 var(--neo-shade); }
-html[data-ow-style="neo"] :is(.ow-world, .start-dialog.office) :is(.oo-b, .oo-hud, .ow-cm-b, .ow-cm-t, button.primary):active:not(:disabled) { transform: translate(2px, 2px); box-shadow: none; }
+html[data-ow-style="neo"] :is(.ow-world, .start-dialog.office) :is(.oo-b, .oo-hud, .ow-cm-b, .ow-cm-t, button.primary), html[data-ow-style="neo"] .ow-cm-p .ow-cm-wait { border: 2px solid var(--neo-ink); border-radius: 8px; box-shadow: 2px 2px 0 var(--neo-shade); }
+html[data-ow-style="neo"] .ow-cm-p .ow-cm-wait { background: #ffd35c; color: #1d1d1b; }
+html[data-ow-style="neo"] .ow-cm-p .ow-cm-wait:hover { background: #ffdd78; }
+html[data-ow-style="neo"] .ow-cm-p .ow-cm-wait .ow-cm-chev { color: #1d1d1b; }
+html[data-ow-style="neo"] :is(.ow-world, .start-dialog.office) :is(.oo-b, .oo-hud, .ow-cm-b, .ow-cm-t, button.primary):active:not(:disabled), html[data-ow-style="neo"] .ow-cm-p .ow-cm-wait:active { transform: translate(2px, 2px); box-shadow: none; }
+html[data-ow-style="neo"] .ow-world .ow-cm-item { border-radius: 8px; }
+html[data-ow-style="neo"] .ow-world .ow-cm-item:hover { background: var(--bg); outline: 1.5px solid var(--neo-ink); outline-offset: -1.5px; }
 html[data-ow-style="neo"] .split-acts .split-leave { border: 2px solid var(--neo-ink); border-radius: 8px; box-shadow: 2px 2px 0 var(--neo-shade); } /* it stands beside the Office, not in it */
 html[data-ow-style="neo"] .split-acts .split-leave:active { transform: translate(2px, 2px); box-shadow: none; }
 html[data-ow-style="neo"] :is(.ow-world, .start-dialog.office) :is(.oo-b.oo-go, button.primary) { background: #2a6fbe; }
 html[data-ow-style="neo"] .ow-world .oo-b.oo-go2 { background: #2b7a4b; }
 html[data-ow-style="neo"] .ow-world .oo-dock .oo-st:not([aria-expanded="true"], :hover) { border-color: transparent; box-shadow: none; }
-html[data-ow-style="neo"] :is(.ow-world .ow-cm-seg, .ow-world .ow-switch, .start-dialog.office .start-kind) { border: 2px solid var(--neo-ink); border-radius: 8px; padding: 2px; } /* with the edge, as large as in Soft */
-html[data-ow-style="neo"] :is(.ow-world .ow-cm-seg button, .ow-world .ow-switch button, .start-dialog.office .start-kind button), html[data-ow-style="neo"] .start-dialog.office .start-kind::before { border-radius: 5px; }
+html[data-ow-style="neo"] :is(.ow-world .ow-cm-seg, .ow-world .ow-cm-tabs, .ow-world .ow-switch, .start-dialog.office .start-kind) { border: 2px solid var(--neo-ink); border-radius: 8px; padding: 2px; } /* with the edge, as large as in Soft */
+html[data-ow-style="neo"] :is(.ow-world .ow-cm-seg button, .ow-world .ow-cm-tabs button, .ow-world .ow-switch button, .start-dialog.office .start-kind button), html[data-ow-style="neo"] .start-dialog.office .start-kind::before { border-radius: 5px; }
 
 /* a card: its band is the colour of its head */
 html[data-ow-style="neo"] .ow-world :is(.oo-part, .pr-part) { --neo-band: #ffd35c; border: 2px solid var(--neo-ink); border-radius: 8px; background: var(--card); box-shadow: 3px 3px 0 var(--neo-shade); margin-right: 4px; margin-bottom: 12px; }
