@@ -290,8 +290,8 @@ span[data-state], b[data-state], p[data-state], .board-feat[data-state] .board-k
 .rec-id { display: inline-block; border: 2px solid; border-radius: 0.4rem; padding: 0 0.35rem; font-size: 0.75rem; font-weight: bold; margin-right: 0.4rem; white-space: nowrap; }
 .records-side select { width: 100%; margin: 0.3rem 0; }
 .rec-versions li { margin-bottom: 0.4rem; }
-/* the question inside a record (Records.tsx AskFold) */
-.ask-q, .ask-a { border-left: 4px solid var(--accent, #5aa9e6); padding: 0.2rem 0.7rem; margin: 0.4rem 0; border-radius: 0 0.4rem 0.4rem 0; background: rgba(90, 169, 230, 0.1); overflow-wrap: anywhere; }
+/* the question inside a record (Records.tsx AskFold); the Office has an .ask-q of its own (TurnRow.tsx) */
+.ask-q[data-ask-question], .ask-a { border-left: 4px solid var(--accent, #5aa9e6); padding: 0.2rem 0.7rem; margin: 0.4rem 0; border-radius: 0 0.4rem 0.4rem 0; background: rgba(90, 169, 230, 0.1); overflow-wrap: anywhere; }
 .ask-a { border-left-color: #7bd389; background: rgba(123, 211, 137, 0.1); }
 .ask-label { font-size: 0.8125rem; letter-spacing: 0.06em; text-transform: uppercase; color: #5aa9e6; }
 .ask-a .ask-label { color: #7bd389; }
