@@ -7,13 +7,14 @@
 .oo-pane-head h3 { flex: 1 1 auto; margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .oo-pane-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .oo-pane-body > * + * { margin-top: 8px; }
-/* a part of a pane: its own head and colour band (exp-code UI: each part its own head and band, numbers in tiles) */
-.oo-part { border: 1px solid var(--line); border-left: 4px solid var(--wait-fg); border-radius: 12px; padding: 8px 10px; background: var(--bg); color: var(--fg); }
+/* a part of a pane: an even edge, its band is the colour of its head (a thick left edge bends around the round corners) */
+.oo-part { --c: var(--wait-fg); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; background: var(--bg); color: var(--fg); }
 .oo-part > h4 { margin: 0 0 6px; font-size: 1.05em; display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-.oo-part[data-band="go"] { border-left-color: var(--live); }
-.oo-part[data-band="bad"] { border-left-color: var(--bad); }
-.oo-part[data-band="info"] { border-left-color: var(--accent); }
-.oo-part[data-band="hold"] { border-left-color: var(--muted); }
+.oo-part > :is(h4, summary) { color: var(--c); }
+.oo-part[data-band="go"] { --c: var(--live); }
+.oo-part[data-band="bad"] { --c: var(--bad); }
+.oo-part[data-band="info"] { --c: var(--accent); }
+.oo-part[data-band="hold"] { --c: var(--muted); }
 .oo-tiles { display: flex; flex-wrap: wrap; gap: 6px; }
 .oo-tile { border: 1px solid var(--line); border-radius: 10px; padding: 4px 10px; background: var(--card); color: var(--fg); min-width: 88px; }
 .oo-tile b { display: block; font-size: 1.15em; font-variant-numeric: tabular-nums; }
@@ -37,5 +38,6 @@
   .oo-pane .oo-row > .oo-acts { grid-column: auto; }
 }
 @media (pointer: coarse) {
-  .oo-pane :is(.oo-b, .ob1-row, .ob1-copy, .ob1-line .sp-move .chip) { min-height: 44px; }
+  .oo-pane :is(.oo-b, .ob1-row, .ob1-copy, .ob1-line .sp-move .chip, select) { min-height: 44px; }
+  .oo-part > summary, .pr-panel summary { padding-block: 11px; }
 }
