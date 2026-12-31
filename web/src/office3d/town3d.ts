@@ -1434,6 +1434,8 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     walkers: () => (walk?.walkers() ?? []).map((w) => ({ id: w.id, x: +w.x.toFixed(2), y: +w.y.toFixed(2), exit: !!w.exit })),
     /** lamps lit now, cells that had more than 8 lamps (0 expected), instances last frame: for the frame-cost check */
     stats: () => ({ lamps: lampN, lampDrop, inst: iN }),
+    /** the camera now (the checks replay a view) */
+    cam: () => camNow(),
     /** the town's layout now (the Office checks): houses drawn, those on grown streets, streets, how far the land moved out */
     camAt: (x: number, y: number, z: number, yaw: number, pitch: number, dist: number) => { Object.assign(view, { tx: x, ty: y, tz: z, yaw, pitch, dist }); view.to = yaw; syncGoal(); }, islSpots: () => SPOTS,
     island: () => ({ on: ISL, widest: +(2 * ISLR).toFixed(1), narrowest: +(2 * Math.min(...coast)).toFixed(1), things: propN, moving: DYN.length }),
@@ -1514,8 +1516,9 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
         const hs: RfHouse[] = H.map((h) => { const m = mesh["house:" + h.style]; return { id: h.t.id, x: h.x, y: h.y, top: (m?.hi[2] ?? 2) * HK, r: Math.max(m?.hi[0] ?? 1.3, m?.hi[1] ?? 1.3) * HK,
           work: h.t.floors.some((f) => f.working > 0), waits: h.t.floors.some((f) => f.waits > 0), fail: failed.has(h.t.id) }; });
         if (SHIP.hold === null) SHIP.hold = SHIP.a;
-        const cx = hs.reduce((a, h) => a + h.x, 0) / (hs.length || 1), cy = hs.reduce((a, h) => a + h.y, 0) / (hs.length || 1), ext = Math.max(12, ...hs.map((h) => Math.hypot(h.x - cx, h.y - cy) + h.r + 4));
-        const th = Math.tan(FOV / 2), asp = Math.max(0.45, Math.min(1.8, view.aspect)), over = { tx: cx, ty: cy, tz: 1, yaw: view.yaw, pitch: 0.62, dist: Math.min(ext / (th * Math.min(asp, 1.6)) * 1.1, HOME.dist * wide()) };   // the whole town, never farther than its home view (fog)
+        // the overview is the town's own home view (the owner: "zoom out to the town view"); the first try framed every house from a low angle
+        // (pitch 0.62, tz 1, dist about 130) and read 54.8 fps at night on a 1920 desk, the home view reads 60
+        const over = { ...HOME, yaw: view.yaw, dist: HOME.dist * wide() };
         rf.onEnd(() => { focus = { kind: "town", id: "" }; api.focus("ship"); rfEnd?.(); });
         rf.start(hs, { x: SHIP.x, y: SHIP.y, z: SHIP.z, yaw: SHIP.yaw, k: SHIPK }, camNow(), over, performance.now() / 1000, wide());
         fly = null; focus = { kind: "town", id: "" }; lampKey = ""; return true; },

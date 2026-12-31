@@ -123,6 +123,7 @@ export function makeReportFlight(eng: Eng, base: string) {
 
   /** start: the houses (each with its state), the ship now, the camera now, the overview camera, the time (s) */
   const start = (houses: RfHouse[], ship: RfShip, cam: RfCam, over: RfCam, t: number, wk = 1) => {
+    K.len = knobN("len", 0);   // read again on each start: the Office demo sets its own length (officeDemo.ts)
     makeFx(); shipZ = ship.z; stay = [];
     const plan = houses.map((h) => ({ h, veh: pick(h) })).filter((q) => q.veh);
     for (const v of new Set([...plan.map((q) => q.veh), "pod" + K.pod])) void load(v);
