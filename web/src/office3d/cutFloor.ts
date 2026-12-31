@@ -151,11 +151,17 @@ export function makeFloor(man: CutMan) {
 }
 
 // ---- people (real trade houses, themed.py): 9 rigid parts on one skeleton; each part's joint is its mesh origin ----
-export const RIG = { sh: [0, 0.062, 0.355], ua: 0.09, hip: [0, 0.028, 0.235], th: 0.11, seat: 0.118, height: 0.46 };
-export type Pose = { dz: number; ua: [number, number]; fa: [number, number]; th: [number, number]; sh: [number, number] };
+export const RIG: Rig = { sh: [0, 0.062, 0.355], ua: 0.09, hip: [0, 0.028, 0.235], th: 0.11, seat: 0.118, height: 0.46 };
+/** PREVIEW (branch mh-people; the owner, 2026-12-30: "B passed", "keep it realistic"): a person built on the MPFB base mesh
+ *  has its own joints (each person their own height) and its own fit to the furniture (units/office/fit.py: hips on the
+ *  seat, soles on the floor, hands on the keyboard), read from the bots file's "rigs"; people without one use RIG */
+export type Rig = { sh: number[]; ua: number; hip: number[]; th: number; seat: number; height: number;
+  fit?: { sit?: { th: number; sh: number }; work?: { ua: [number, number]; fa: [number, number]; dx?: number } } };
+export type Pose = { dz: number; ua: [number, number]; fa: [number, number]; th: [number, number]; sh: [number, number]; dx?: number };   // dx: a step forward (to the desk)
 /** joint angles (radians about the worker's side axis; negative swings forward) for a state. Knees only bend with the
  *  foot going back and elbows only with the hand going forward (the joint rule). Index 0 = left (+y), 1 = right. */
-export function poseOf(state: string, t: number, walked: number, i: number): Pose {
+export function poseOf(state: string, t: number, walked: number, i: number, R: Rig = RIG): Pose {
+  const st = R.fit?.sit, wk = R.fit?.work, sth: [number, number] = st ? [st.th, st.th] : [-Math.PI / 2, -Math.PI / 2], ssh: [number, number] = st ? [st.sh, st.sh] : [0.05, 0.05];
   if (state === "move") {
     const ph = walked / 0.075 * Math.PI, sw = 0.42 * Math.sin(ph);
     const th: [number, number] = [sw, -sw];
@@ -163,11 +169,11 @@ export function poseOf(state: string, t: number, walked: number, i: number): Pos
     return { dz: 0.004 * Math.abs(Math.cos(ph)), th, sh: [knee(th[0], 0), knee(th[1], Math.PI)], ua: [-0.6 * th[0], -0.6 * th[1]], fa: [-0.6 * th[0] - 0.3, -0.6 * th[1] - 0.3] };
   }
   if (state === "work") { const k = 0.07 * Math.sin(t * 13 + i), q = 0.07 * Math.sin(t * 11 + i + 1.3);
-    return { dz: 0, th: [0, 0], sh: [0, 0], ua: [-0.35, -0.35], fa: [-1.75 + k, -1.75 + q] }; }
+    return { dz: 0, dx: wk?.dx ?? 0, th: [0, 0], sh: [0, 0], ua: wk ? [wk.ua[0], wk.ua[1]] : [-0.35, -0.35], fa: wk ? [wk.fa[0] + k, wk.fa[1] + q] : [-1.75 + k, -1.75 + q] }; }
   if (state === "worksit") { const k = 0.06 * Math.sin(t * 13 + i), q = 0.06 * Math.sin(t * 11 + i + 1.3);   // seated at a desk (top 0.185): hands on the desk
-    return { dz: RIG.seat - RIG.hip[2], th: [-Math.PI / 2, -Math.PI / 2], sh: [0.05, 0.05], ua: [-0.6, -0.6], fa: [-1.9 + k, -1.9 + q] }; }
+    return { dz: R.seat - R.hip[2], th: sth, sh: ssh, ua: [-0.6, -0.6], fa: [-1.9 + k, -1.9 + q] }; }
   if (state === "rest") { const b = 0.01 * Math.sin(t * 1.4 + i);
-    return { dz: RIG.seat - RIG.hip[2], th: [-Math.PI / 2, -Math.PI / 2], sh: [0.05, 0.05], ua: [-0.3 + b, -0.35], fa: [-1.0, -1.1 + b] }; }
+    return { dz: R.seat - R.hip[2], th: sth, sh: ssh, ua: [-0.3 + b, -0.35], fa: [-1.0, -1.1 + b] }; }
   if (state === "ask") { const w = 0.15 * Math.sin(t * 6);
     return { dz: 0.003 * Math.abs(Math.sin(t * 5)), th: [0, 0], sh: [0, 0], ua: [0.05, -2.3 + w * 0.3], fa: [-0.15, -2.6 + w] }; }
   const br = 0.015 * Math.sin(t * 1.6 + i);   // standing (roam): breathing arms

@@ -8,7 +8,7 @@
 import { scenesHeld } from "./hold";
 import type { Stage } from "./stage";
 import { styleOf, type Tod } from "./styles";
-import { makeFloor, ROLE_RGB, RIG, poseOf, type CutMan, type Nav } from "./cutFloor";
+import { makeFloor, ROLE_RGB, RIG, poseOf, type CutMan, type Nav, type Rig } from "./cutFloor";
 import type { RoleNow } from "./floorSim";
 import { avenuesOf, makeWalk, WALK, type FreeSess, type Hall } from "./freeWalk";
 import { grownTown, greenOf, chainsOf, type Grow } from "./grow";
@@ -291,10 +291,15 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   // rooms/<style>-bots.bin (its 5 workers), loaded when the floor opens; a new variant at random on every visit
   const navOf: Record<string, Nav> = {}, spotsOf: Record<string, { desks: number[][]; rest: number[][]; ask: number[] }> = {};
   const roomPick: Record<string, number> = {}, roomFile: Record<string, Promise<void> | "ok"> = {};
+  // PREVIEW (branch mh-people): each MPFB person's own joints and furniture fit, from the bots file ("rigs"); else RIG
+  const rigsOf: Record<string, Record<string, Rig>> = {};
+  let NOSHADOW = false; try { NOSHADOW = sessionStorage.getItem("aad.office.noshadow") === "1"; } catch { /* no storage */ }
+  const rigOf = (prefix: string, role: string): Rig => rigsOf[prefix.slice(0, -1)]?.[role] ?? RIG;
+  let peopleNow: { role: string; x: number; y: number; z: number; face: number; k: number; h: number; state: string; dz: number; th: number }[] = [];   // the HQ check reads it
   const loadRoom = (name: string) => {
     if (roomFile[name]) return roomFile[name] === "ok" ? Promise.resolve() : roomFile[name] as Promise<void>;
     const p = Promise.all([fetch(base + "rooms/" + name + ".json").then((r) => r.json()), fetch(base + "rooms/" + name + ".bin").then((r) => r.arrayBuffer())])
-      .then(([rm, rb]) => { if (rm.nav) navOf[name] = rm.nav; if (rm.spots) spotsOf[name] = rm.spots; for (const m of rm.meshes) id[name + "|" + m.name] = eng.add_mesh(new Uint8Array(rb, m.v0, m.nv * 24), new Uint32Array(rb, rm.vbytes + m.i0, m.ni)); roomFile[name] = "ok"; })
+      .then(([rm, rb]) => { if (rm.nav) navOf[name] = rm.nav; if (rm.spots) spotsOf[name] = rm.spots; if (rm.rigs) rigsOf[name] = rm.rigs; for (const m of rm.meshes) id[name + "|" + m.name] = eng.add_mesh(new Uint8Array(rb, m.v0, m.nv * 24), new Uint32Array(rb, rm.vbytes + m.i0, m.ni)); roomFile[name] = "ok"; })
       .catch(() => { delete roomFile[name]; });
     roomFile[name] = p; return p;
   };
@@ -730,6 +735,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     lampGrid();
     CAM.set(VP, 0); CAM.set(shadowVP, 16); CAM.set(e, 32); CAM[35] = t; CAM.set(SUN, 36); CAM[39] = night;
     CAM.set(night ? SUNC_N : SUNC_D, 40); CAM.set(night ? SKY_N : SKY_D, 44); CAM.set(night ? GND_N : GND_D, 48);
+    if (NOSHADOW) CAM[43] = 0;   // PREVIEW check knob (branch mh-people): sessionStorage aad.office.noshadow = "1", to tell shadow-map patches from geometry
     CAM.set(night ? FOG_N : ship ? [0.72, 0.79, 0.87] : FOG_D, 52); CAM[55] = lampN;
     eng.set_cam3(CAM);
     // instances, grouped by mesh
@@ -931,7 +937,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       if (ws.length && roomFile["core-bots"] !== "ok") void loadRoom("core-bots");
       ws.forEach((w, i) => { if (roomFile["core-bots"] !== "ok") return;
         person("core-bots|", LOOKS[w.look], w.x, w.y, 0.012, WK, w.face, poseOf("move", t, w.walked / WK, i));
-        walkAt.push({ id: w.id, x: w.x, y: w.y, z: 0.012 + WK * (RIG.height + 0.04) }); }); }
+        walkAt.push({ id: w.id, x: w.x, y: w.y, z: 0.012 + WK * (rigOf("core-bots|", LOOKS[w.look]).height + 0.04) }); }); }
     rf.frame(t, dt / 1000, put, night === 1, e);
     if (view.wx !== "clear") {
       // drops keep their size on screen: a close view (a floor, a street) gets smaller drops in a smaller box round the camera
@@ -1230,7 +1236,8 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   /** a person (themed.py, 9 rigid parts on one skeleton): body, then each limb at its joint; a joint's place follows its
    *  parent part's swing. prefix: the family's file ("<style>-bots|"), at (x, y) standing on zf, scale k, facing face */
   const person = (prefix: string, role: string, x: number, y: number, zf: number, k: number, face: number, P: ReturnType<typeof poseOf>) => {
-    const c = Math.cos(face), s = Math.sin(face), dz = P.dz, w = prefix + "w:" + role + ":";
+    const c = Math.cos(face), s = Math.sin(face), dz = P.dz, w = prefix + "w:" + role + ":", RIG = rigOf(prefix, role);
+    if (P.dx) { x += k * P.dx * c; y += k * P.dx * s; }   // a step forward (a short person stands nearer the desk)
     const at3 = (lx: number, ly: number, lz: number): V3 => [x + k * (c * lx - s * ly), y + k * (s * lx + c * ly), zf + k * lz];
     put(id[w + "body"], trs(x, y, zf + k * dz, face, 0, k));
     for (const [sd, sg, n] of [["L", 1, 0], ["R", -1, 1]] as const) {
@@ -1262,14 +1269,14 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     if (id[rv + "cutin"] !== undefined) put(id[rv + "cutin"], trs(ox, oy, zf - 0.03 * k, 0, 0, k)); // this visit's inside (its house's own, interiors.py)
     c.floor.useNav(navOf[`${st}-${roomPick[st] ?? 0}`], spotsOf[`${st}-${roomPick[st] ?? 0}`]); // this visit's walk map and spots (no route lines, the owner 2026-12-19)
     const f = c.floor.tick(t);
-    const at: { role: string; x: number; y: number; z: number }[] = [];
+    const at: { role: string; x: number; y: number; z: number }[] = []; peopleNow = [];
     f.bots.forEach((b, bi) => { const x = ox + k * b.x, y = oy + k * b.y, z = zf + k * b.lift;
       const wb = id[rb + "w:" + b.role + ":body"];
       if (wb !== undefined) {
         // a person: body, then each limb at its joint; a joint's place follows its parent part's swing
-        const P = poseOf(b.state, t, b.walked, bi), dz = P.dz;
-        person(rb, b.role, x, y, zf, k, b.face, P);
-        let top = RIG.height + 0.04 + dz;
+        const R = rigOf(rb, b.role), P = poseOf(b.state, t, b.walked, bi, R), dz = P.dz;
+        person(rb, b.role, x, y, zf, k, b.face, P); peopleNow.push({ role: b.role, x, y, z: zf, face: b.face, k, h: R.height, state: b.state + (b.moving ? ":moving" : ""), dz: +P.dz.toFixed(4), th: +P.th[0].toFixed(3) });
+        let top = R.height + 0.04 + dz;
         if (b.failed) {
           // face the camera: up axis tilted away from it by the view pitch; a slow pulse in size
           const rz = view.yaw + Math.PI, ry = view.pitch, u: V3 = [Math.cos(rz) * Math.sin(ry), Math.sin(rz) * Math.sin(ry), Math.cos(ry)], bk: V3 = [Math.cos(rz) * Math.cos(ry), Math.sin(rz) * Math.cos(ry), -Math.sin(ry)];
@@ -1420,6 +1427,9 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     /** the floor's roles (one robot each) and their tags */
     roles: (r: RoleNow[], els: Record<string, HTMLElement | null>) => {
       // check builds only (VITE_OFFICE_FAIL=Dev,QA): those roles get a failed run and no run going; empty in the shipped build
+      // PREVIEW check knob (branch mh-people): sessionStorage aad.office.rolesnow = "all" puts every role at work, "none" none
+      let rn = ""; try { rn = sessionStorage.getItem("aad.office.rolesnow") ?? ""; } catch { /* no storage */ }
+      if (rn === "all" || rn === "none") r = (["PO", "Leader", "Dev", "DBA", "QA"] as const).map((role) => ({ ...(r.find((x) => x.role === role) ?? { role, failed: 0, runs: 0 }), role, now: rn === "all" ? 1 : 0, failed: 0, wait: 0 }));
       const ff = (import.meta.env.VITE_OFFICE_FAIL ?? "").split(",").filter(Boolean); if (ff.length) r = r.map((x) => (ff.includes(x.role) ? { ...x, failed: 1, now: 0, wait: 0 } : x));
       roles = r; botTags = els; cut?.floor.set(r); },
     /** sessions with no plan (last 24 h): live ones walk, an ended one walks into the hall; their tags and the hall's */
@@ -1429,6 +1439,8 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       // the house you are in moved to another place (a project before it was deleted): the camera goes with it
       const in1 = in0 && H.find((h) => h.t.id === focus.id); if (in1 && (in1.x !== in0.x || in1.y !== in0.y)) api.focus(focus.kind, focus.id, focus.n, focus.N); },
     /** the camera on a point of the town (the Office checks: a walker or the hall up close) */
+    /** PREVIEW (branch mh-people): the people on the open floor now, for the HQ check's close-ups */
+    people: () => peopleNow.map((p) => ({ ...p })),
     lookAt: (x: number, y: number, dist: number, pitch = 0.6) => { goal.tx = x; goal.ty = y; goal.dist = dist; goal.pitch = pitch; },
     /** the walkers now (the Office checks): where each is, on its block or on its way into the hall */
     walkers: () => (walk?.walkers() ?? []).map((w) => ({ id: w.id, x: +w.x.toFixed(2), y: +w.y.toFixed(2), exit: !!w.exit })),
