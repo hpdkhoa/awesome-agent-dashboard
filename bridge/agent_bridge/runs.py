@@ -106,6 +106,7 @@ from .forks import ForkError, Forks
 from .livefiles import LiveFiles
 from .sends import Sends
 from .endguard import is_step_run
+from .cutagents import BLOCK_HEAD, cut_agents, cut_block
 from .redact import redact
 from .results import root_run
 from .family import Families, make as make_family
@@ -129,6 +130,11 @@ CONTINUE_NOTE = ("The last run of this message stopped at the usage limit. Go on
 NO_APPROVAL = f"MCP tool {APPROVAL_TOOL} (passed via --permission-prompt-tool) not found"
 RETRY_NOTE = ("The last run of this message ended because the inbox server did not start, at its first permission "
               "check. Go on from where it stopped; check what did land first and do not redo it. The message was:\n\n")
+# a run the bridge lost (a restart, a stall) goes on by itself once (rows 255f590e and 850b41ae, 2026-12-31: they
+# ended "lost" and nothing ran them again; only a paused run continued by itself)
+LOST_NOTE = ("The bridge lost this run before it ended (a restart or a stall). Go on with the leftover work from where "
+             "it stopped; do not redo what is already done. The message was:\n\n")
+LOST_TWICE = "The bridge lost this run twice (it was already a rerun of a lost run); it waits for the owner."
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 RESETS = re.compile(r"resets\s+(?:([A-Za-z]{3})[a-z]*\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)", re.I)
 CLOSE_PUSH_SECONDS = 180  # i9: a message waiting this long for a session open in the app pushes the owner once
@@ -645,6 +651,7 @@ class Runs:
         continue by themselves at the reset, and the Run all steps chains left on."""
         log = [f"{k}: continues by itself at the reset" for k in self._auto_runs()]
         self.rounds.load()  # F6: the plans with an open round
+        lost: list[dict] = []
         for c in self.store.where("commands", "status", "running"):
             if c.get("machine") != self.machine or c["id"] in self.procs:
                 continue
@@ -691,8 +698,15 @@ class Runs:
                 continue
             error = "The bridge restarted while this run was going; its result is in the session log."
             self.store.update(f"commands/{c['id']}", {"status": "lost", "endedAt": now_iso(), "error": error})
-            self._answer_back(c, {"status": "answered", "error": error})
+            lost.append({**c, "status": "lost", "error": error})
             log.append(f"{c['id']}: lost to a bridge restart")
+        # the rows just marked lost run again by themselves, one rerun per session (after the .out and stream checks
+        # above: a row with its result is finished, never rerun); answers of a row not rerun close as before
+        for c, (nid, line) in self._rerun_pass(lost):
+            if nid is None:
+                self._answer_back(c, {"status": "answered", "error": c["error"]})
+            if line:
+                log.append(line)
         log += self.puts.recover()  # a put in a real folder the last end cut half way
         log += self.forks.recover()  # a fork the last end cut half way
         log += self.sends.recover()  # a copy that was being sent here
@@ -1031,21 +1045,71 @@ class Runs:
             return None
         return self.continue_run(cid, lost_server=True)[0]
 
-    def continue_run(self, target: str, lost_server: bool = False) -> tuple[str | None, str]:
-        """The leftover run of a paused run (or a failed plan from a session): (the new command's id, a log line or
-        why not). A plan goes again from its session and keeps the finished pages; a start or a message goes on in
-        its session; a start whose session never got a log starts again."""
+    def rerun_lost(self, cid: str) -> tuple[str | None, str]:
+        """A run the bridge lost (a restart, a stall) goes on by itself, once: (the rerun's id or None, a log line).
+        The same continue as a paused run's (continue_run, with LOST_NOTE). Never for a row the owner stopped, a fork
+        whose parent session is gone, a row whose .out holds its result, a row another rerun of its session already
+        covers, or a rerun that was lost again (lostRetry: it waits for the owner)."""
+        old = self.store.get(f"commands/{cid}") or {}
+        sid = str(old.get("sessionId") or "")
+        out = self.out_dir / f"{cid}.out"
+        r = parse_result(out.read_text(encoding="utf-8", errors="replace")) if out.is_file() else {}
+        pending = [o for o in (self.store.where("commands", "sessionId", sid) if sid else [])
+                   if o.get("lostRetry") and o.get("continueOf") and o["id"] != cid
+                   and o.get("status") in ("new", "waiting", "running", "stopping")]
+        why = ("No such run." if not old else "That run is on another machine." if old.get("machine") != self.machine
+               else f"It is {old.get('status')}, not lost." if old.get("status") != "lost"
+               else f"Already continued as run {old['continuedBy']}." if old.get("continuedBy")
+               else f"Covered by rerun {old['lostCoveredBy']} of its session." if old.get("lostCoveredBy")
+               else "Only a start or a message runs again." if old.get("action") not in ("start", "message")
+               else "A message with no session." if old.get("action") == "message" and not sid
+               else "Its .out holds its result: it is finished, not rerun." if r.get("result") is not None
+               else "The owner stopped it." if any(s.get("action") == "stop" for s in self.store.where("commands", "target", cid))
+               else f"A fork whose parent session {old['forkOf']} is gone." if old.get("forkOf")
+               and find_log(self.logs, str(old["forkOf"])) is None
+               else LOST_TWICE if old.get("lostRetry") else "")
+        if why == LOST_TWICE:
+            self.store.update(f"commands/{cid}", {"error": LOST_TWICE, "lostTwice": True})
+        if not why and pending:
+            self.store.update(f"commands/{cid}", {"lostCoveredBy": pending[0]["id"]})
+            return None, f"{cid}: lost, covered by rerun {pending[0]['id']} of session {sid}"
+        if why:
+            return None, f"{cid}: lost, not run again: {why}"
+        return self.continue_run(cid, lost=True)
+
+    def _rerun_pass(self, lost: list[dict]) -> list[tuple[dict, tuple[str | None, str]]]:
+        """The rows one pass marked lost, each with what rerun_lost did. Several rows of one session: one rerun, from
+        the newest owner message (a session's own turns, auto "background", ride on it), else the newest row; the
+        others are covered by it. Rows that are no run of a session (no start or message) log nothing."""
+        def rank(c: dict):
+            return (not c.get("auto"), str(c.get("createdAt") or ""))
+
+        order = sorted(lost, key=rank, reverse=True)  # per session the winner comes first, the rest are covered
+        done = []
+        for c in order:
+            nid, line = self.rerun_lost(c["id"])
+            row = self.store.get(f"commands/{c['id']}") or c
+            done.append(({**c, "error": row.get("error") or c.get("error")},
+                         (nid, line if c.get("action") in ("start", "message") else "")))
+        return done
+
+    def continue_run(self, target: str, lost_server: bool = False, lost: bool = False) -> tuple[str | None, str]:
+        """The leftover run of a paused run (or a failed plan from a session, or a lost run: rerun_lost): (the new
+        command's id, a log line or why not). A plan goes again from its session and keeps the finished pages; a start
+        or a message goes on in its session; a start whose session never got a log starts again. A message names the
+        session's sub agents the usage limit cut (cutagents.py) and says to resume them."""
         old = self.store.get(f"commands/{target}") or {}
         act, status = old.get("action"), old.get("status")
         why = ("No such run." if not old else "That run is on another machine." if old.get("machine") != self.machine
                else f"Already continued as run {old['continuedBy']}." if old.get("continuedBy")
                else "" if status == "paused" or (act == "plan" and status == "failed") or (lost_server and status == "failed")
+               or (lost and status == "lost")
                else f"Only a paused run can continue (this one is {status}).")
         if why:
             return None, why
         nid = uuid.uuid4().hex[:20]
         prompt = str(old.get("prompt") or "")
-        note = RETRY_NOTE if lost_server else CONTINUE_NOTE
+        note = RETRY_NOTE if lost_server else LOST_NOTE if lost else CONTINUE_NOTE
         if act == "plan":
             new = {"action": "plan", **{k: old[k] for k in ("sourceSessionId", "cwd", "goal", "upgradeOf") if k in old},
                    "prompt": prompt if prompt.startswith("Plan from session") else "Plan from session (continued)"}
@@ -1053,14 +1117,23 @@ class Runs:
             new = {"action": "start", "folder": old.get("folder", ""), "prompt": prompt,
                    **{k: old[k] for k in ("planId", "forkPlan", "ownerText") if old.get("forkPlan") and k in old}}
         else:
+            # the message once: no note doubled (a continue of a continue), no cut agents block carried from before
+            prompt = prompt.split(f"\n\n{BLOCK_HEAD}\n", 1)[0]
+            for n in (CONTINUE_NOTE, RETRY_NOTE, LOST_NOTE):
+                if prompt.startswith(n):
+                    prompt = prompt[len(n):]
+            log = self._log_of(old.get("sessionId", "")) if old.get("sessionId") else None
+            block = cut_block(cut_agents(log)) if log else ""
             new = {"action": "message", "sessionId": old.get("sessionId", ""), "cwd": old.get("cwd") or old.get("folder", ""),
-                   "prompt": prompt if prompt.startswith(note) else note + prompt,
+                   "prompt": note + prompt + (f"\n\n{block}" if block else ""),
                    **{k: old[k] for k in ("kind", "planId", "stepId", "answerStep", "parentIds", "inboxId", "inboxIds", "ownerText", "generate", "planCheck",
                                           "phaseOrder", "chain", "forkPlan") if k in old}}
+        # a retry (lost server) and a rerun (lost run) run the same message again: the run's own picks go with it
+        again = {k: old[k] for k in ("model", "effort", "fresh", "mode", "askBackId", "runner", "family") if old.get(k)}
         self.store.put_many({f"commands/{nid}": {"id": nid, "machine": self.machine, "status": "new",
                                                  "createdAt": now_iso(), "continueOf": target, **new,
-                                                 **({"serverRetry": True, **{k: old[k] for k in ("model", "effort", "fresh", "mode", "askBackId", "runner", "family")
-                                                     if old.get(k)}} if lost_server else {})}})
+                                                 **({"serverRetry": True, **again} if lost_server else {}),
+                                                 **({"lostRetry": True, **again} if lost else {})}})
         with self.auto_lock:
             (self.auto or {}).pop(target, None)
         # a paused run that went on ends as stopped by itself (the owner's words, 2026-12-26: "when it is continued the
@@ -1389,9 +1462,12 @@ class Runs:
         claim and chain stay with the plan's session), a join-back, a session's own turn, a forced send, or a message
         sent again after BESIDE-WAIT. The Beside guards go with it (the owner's pick "Build A + B, with Beside guards"):
         the session check in its prompt names the working turn (and the plan's running steps), and the write guard
-        refuses its file tools on a file they wrote."""
+        refuses its file tools on a file they wrote. Never for a continue (continueOf: a paused, lost or retried run's
+        leftover work): run 7057853c (2026-12-31) continued a run paused by the limit as a fork, the fork answered
+        BESIDE-WAIT in 15 s and did nothing, and the leftover work started 11.5 h later. A continue waits for the turn
+        or is fed to the live process as any message."""
         if (not self.fork_turns or c.get("joinOf") or c.get("auto") or c.get("force") or c.get("besideOf")
-                or is_step_run(c)):
+                or c.get("continueOf") or is_step_run(c)):
             return None
         last = self.fork_checked.get(c["id"], 0.0)
         if time.time() - last < FORK_RECHECK_S:
