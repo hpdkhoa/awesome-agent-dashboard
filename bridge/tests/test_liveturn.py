@@ -388,3 +388,137 @@ def test_b_the_join_carries_the_fork_setting_so_the_live_process_takes_it(tmp_pa
     j = next(c for p, c in store.docs.items() if p.startswith("commands/") and c.get("joinOf"))
     fork_setting = (f1["model"], f1["effort"], f1["permissionMode"], f1["kind"])
     assert (*runs.run_with(j), runs.mode(j), j.get("kind")) == fork_setting
+
+
+# Ghost turn (run 255f590e, 2026-12-31): a job notice with no turn behind it never holds a row. The lines below keep the
+# shape of the recorded stream of 3f59725e (the usage limit's result, then three notices of a dead sub agent's jobs).
+class _Proc:
+    pid, stdin = 4242, None
+
+    def poll(self):
+        return None
+
+
+def _jl(**d):
+    return (json.dumps(d) + "\n").encode()
+
+
+GHOST = [
+    _jl(type="system", subtype="init", session_id="s"),
+    _jl(is_error=False, num_turns=0, type="result", subtype="success", result=""),  # the usage limit's empty turn
+    _jl(type="system", subtype="task_updated", task_id="by7", patch={"status": "completed"}),
+    _jl(type="system", subtype="task_notification", task_id="by7", owned_by_subagent=True, status="completed",
+        summary='Background command "build" completed'),
+    _jl(type="system", subtype="background_tasks_changed", tasks=[{"task_id": "bp1"}]),
+    _jl(type="system", subtype="task_notification", task_id="bp1", owned_by_subagent=True, status="stopped", summary="typing"),
+    _jl(type="system", subtype="background_tasks_changed", tasks=[]),
+]
+
+
+def _live(tmp_path, t):
+    from agent_bridge.liveturn import Live
+    lv = Live(_Proc(), "s", tmp_path / "none.stream", tmp_path, "first", (), clock=lambda: t[0])
+    lv.stop, lv.can_feed = True, True  # a process started by this bridge holds its stdin
+    return lv
+
+
+def _feed(lv, lines, t, step=0.5):
+    rows = []
+    for raw in lines:
+        t[0] += step
+        lv._route(raw)
+        rows += [rid for rid, _ in lv.take_autos()]
+        lv.tick(t[0])
+    return rows
+
+
+def test_a_sub_agents_job_notice_opens_no_row_and_the_session_stays_free(tmp_path):
+    from agent_bridge.liveturn import LiveRow
+    t = [1000.0]
+    lv = _live(tmp_path, t)
+    assert _feed(lv, GHOST, t) == []  # before: one own-turn row that no line ever ended (12 hours)
+    assert lv.cur is None and LiveRow(lv, "first").poll() == 0 and lv.tasks == 0
+    assert len((tmp_path / "first.out").read_bytes().splitlines()) == len(GHOST)
+    assert lv.should_close(t[0] + 11)  # idle, no job: its input closes and the process ends
+
+
+def test_a_job_notice_row_with_no_turn_ends_after_notice_wait_and_a_later_init_opens_a_new_row(tmp_path):
+    from agent_bridge.liveturn import NOTICE_WAIT, LiveRow
+    t = [1000.0]
+    lv = _live(tmp_path, t)
+    lines = [_jl(**{k: v for k, v in json.loads(l).items() if k != "owned_by_subagent"}) for l in GHOST]  # its own job
+    rows = _feed(lv, lines, t)
+    assert len(rows) == 1 and LiveRow(lv, rows[0]).poll() is None  # the row waits for its turn
+    t[0] += NOTICE_WAIT - 5
+    assert lv.tick(t[0]) == [] and LiveRow(lv, rows[0]).poll() is None
+    t[0] += 10
+    assert lv.tick(t[0]) == rows and LiveRow(lv, rows[0]).poll() == 0 and lv.take_no_turn() == rows
+    assert lv.cur is None and lv.idle_since == t[0] and lv.should_close(t[0] + 11)
+    late = _feed(lv, [_jl(type="system", subtype="init", session_id="s"),
+                      _jl(type="assistant", message={"content": [{"type": "text", "text": "hi"}]}),
+                      _jl(type="result", subtype="success", is_error=False, result="hi")], t)
+    assert len(late) == 1 and late != rows and LiveRow(lv, late[0]).poll() == 0 and lv.take_no_turn() == []
+
+
+def test_a_job_notice_whose_turn_begins_is_never_ended_by_the_wait(tmp_path):
+    from agent_bridge.liveturn import NOTICE_WAIT, LiveRow
+    t = [1000.0]
+    lv = _live(tmp_path, t)
+    rows = _feed(lv, [_jl(type="system", subtype="task_notification", task_id="b1", summary="job done"),
+                      _jl(type="system", subtype="background_tasks_changed", tasks=[]),
+                      _jl(type="system", subtype="init", session_id="s"),
+                      _jl(type="assistant", message={"content": [{"type": "tool_use", "id": "x", "name": "Bash", "input": {}}]})], t)
+    t[0] += NOTICE_WAIT * 10  # a long command in the notice's turn
+    assert lv.tick(t[0]) == [] and LiveRow(lv, rows[0]).poll() is None
+    _feed(lv, [_jl(type="result", subtype="success", is_error=False, result="done")], t)
+    assert LiveRow(lv, rows[0]).poll() == 0 and lv.take_no_turn() == []
+
+
+def test_a_message_held_behind_a_notice_with_no_turn_takes_the_next_turn(tmp_path):
+    from agent_bridge.liveturn import NOTICE_WAIT, LiveRow
+
+    class In:
+        def write(self, b):
+            pass
+
+        def flush(self):
+            pass
+
+    t = [1000.0]
+    lv = _live(tmp_path, t)
+    lv.proc.stdin, lv.cur = In(), None
+    assert lv.feed("m1", "hello")
+    rows = _feed(lv, [_jl(type="system", subtype="task_notification", task_id="b1", summary="job done")], t)
+    assert lv.held == "m1" and len(rows) == 1
+    t[0] += NOTICE_WAIT + 1
+    assert lv.tick(t[0]) == rows and lv.cur == "m1" and lv.held is None
+    _feed(lv, [_jl(type="system", subtype="init", session_id="s"), _jl(type="result", subtype="success", is_error=False, result="ok")], t)
+    assert LiveRow(lv, "m1").poll() == 0 and "ok" in (tmp_path / "m1.out").read_text()
+
+
+def test_the_bridge_marks_a_no_turn_row_done_with_no_push(tmp_path, monkeypatch):
+    from agent_bridge.liveturn import NOTICE_WAIT, NO_TURN_NOTE, Live
+    store, runs, work = setup(tmp_path, monkeypatch)
+
+    class Push:
+        sent = []
+
+        def notify(self, *a, **k):
+            self.sent.append(a)
+            return 1
+
+    runs.push = Push()
+    t = [1000.0]
+    store.put_many({"commands/first": {"id": "first", "machine": "PC", "status": "done", "cwd": str(work)}})
+    lv = Live(_Proc(), "s1", runs.out_dir / "first.stream", runs.out_dir, None, (), clock=lambda: t[0])
+    lv.stop = True
+    runs.live["s1"] = lv
+    lv._route(_jl(type="system", subtype="task_notification", task_id="b1", summary="job done"))
+    runs.step()
+    rid = next(k for k, c in store.docs.items() if c.get("auto") == "background").split("/", 1)[1]
+    assert store.get(f"commands/{rid}")["status"] == "running" and runs._busy_in("s1").get("id") == rid
+    t[0] += NOTICE_WAIT + 1
+    runs.step()
+    c = store.get(f"commands/{rid}")
+    assert c["status"] == "done" and c["noTurn"] is True and c["note"] == NO_TURN_NOTE and c["exitCode"] == 0
+    assert "error" not in c and runs._busy_in("s1") == {} and Push.sent == []

@@ -63,7 +63,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from .citejoin import KB_STOP_ASK, join as join_cite, stream_before
-from .liveturn import LIVE_FLAGS, Live, LiveRow, copied_to, rest_of_turn
+from .liveturn import LIVE_FLAGS, NO_TURN_NOTE, Live, LiveRow, copied_to, rest_of_turn
 
 # B (the owner's picks, 2026-12-02: "Fork only when cache is warm", "Used < 50%", capacity "Both": "a for claude and b
 # for local tasks"): the window gate for a Claude fork; local runs keep their resources gate (_resources_wait)
@@ -90,6 +90,7 @@ from .jobs import Jobs
 from .rounds import Rounds
 from .firstchunk import FirstChunk
 from .otel import Exporter
+from .stall import StallWatch
 from .stuck import Watchdog
 from .askrun import Asks
 from . import orders
@@ -609,6 +610,9 @@ class Runs:
         self.rounds = Rounds(self)  # F6: the round budget per plan (rounds.py)
         # F13: a tool call open over N minutes (meta/runs stuckMinutes, default 5) is flagged on its run row and pushed
         self.stuck = Watchdog(self)
+        # a running row with no output for N minutes (meta/runs stallMinutes, default 15), no tool call open, no
+        # background job and no sub agent at work, or whose process is gone, is ended (stall.py)
+        self.stall = StallWatch(self)
         # OpenTelemetry out (otel.py; the owner, 2026-12-23: "build and push the OpenTelemetry work"): each ended run is
         # sent as one trace; off until OTEL_EXPORTER_OTLP_ENDPOINT is set in .env
         self.otel = Exporter(self)
@@ -957,6 +961,10 @@ class Runs:
         except Exception as e:  # noqa: BLE001: the round count never stops the runs
             log.append(f"round budget failed: {type(e).__name__}: {str(e)[:200]}")
         log += self._live_scan()
+        try:
+            log += self.stall.scan()
+        except Exception as e:  # noqa: BLE001: the stall watch never stops the runs
+            log.append(f"stall watchdog failed: {type(e).__name__}: {str(e)[:200]}")
         for cid, p in list(self.procs.items()):
             if p.poll() is not None:
                 log.append(self._finish(cid, p))
@@ -1491,6 +1499,10 @@ class Runs:
                 self.procs[rid] = LiveRow(live, rid)
                 self.sid_of[rid] = sid
                 log.append(f"{rid}: session {sid} started a turn by itself ({why[:80]})")
+            live.tick()  # a row a job notice opened with no turn after it in NOTICE_WAIT ends (liveturn.py)
+            for rid in live.take_no_turn():
+                self.store.update(f"commands/{rid}", {"noTurn": True, "note": NO_TURN_NOTE})
+                log.append(f"{rid}: session {sid}: {NO_TURN_NOTE}, the row ends")
             if live.should_close(now):
                 live.close_input()
                 log.append(f"session {sid}: live process idle with no background job, input closed")
@@ -2796,7 +2808,9 @@ class Runs:
             self._answer_back(c, {"status": "answered", "lastTryAt": now_iso(),
                                   "error": fields.get("error") or f"The message run {fields['status']}."})
         # F7: a coordinator run never reaches the owner (no push); its answer goes back to the asking run
-        if self.push is not None and fields["status"] in ("done", "failed") and c.get("action") not in ("coordinator", "ask_run"):
+        # a row a job notice opened with no turn after it (liveturn.py, noTurn) ends with no push: nothing ran
+        if (self.push is not None and fields["status"] in ("done", "failed") and c.get("action") not in ("coordinator", "ask_run")
+                and not c.get("noTurn")):
             first = (fields.get("error") or str(r.get("result") or "")).strip().split("\n")
             body = next((line for line in first if line.strip(" -")), "")[:160]
             what = "message" if c.get("action") == "message" else "run"

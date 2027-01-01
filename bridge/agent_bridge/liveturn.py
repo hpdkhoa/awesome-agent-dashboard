@@ -17,7 +17,8 @@ One process, many run rows:
 - a waiting message for the session with the same model, effort, mode and kind is written into the live process: a
   new row, no second process, so the conversation never splits;
 - a turn the process starts by itself (a background job's notice) gets its own row (auto "background"); the row opens
-  on the job notice, the turn's init line or a line of the turn itself, never on a command_lifecycle line;
+  on the job notice, the turn's init line or a line of the turn itself, never on a command_lifecycle line nor on the
+  notice of a job a sub agent owns; a row a notice opened ends as done (noTurn) when no turn line came in NOTICE_WAIT;
 - stdin closes once the process is idle with no background job for IDLE_CLOSE seconds, so the process ends.
 A bridge restart loses stdin: the adopted process can't take messages; they wait for it as before.
 """
@@ -32,6 +33,12 @@ from pathlib import Path
 
 IDLE_CLOSE = 10.0  # seconds a live process idles with no background job before its stdin closes
 LIVE_FLAGS = ["--input-format", "stream-json"]
+# A row a job notice opened ends when no turn line came this long after it (run 255f590e, 2026-12-31: the notice of a
+# dead sub agent's job opened a row no turn ever followed; it held the session 12 hours). Measured on the 1,660 recorded
+# streams: 558 of 559 notices a turn followed began it within 54.6 s (enqueue to the turn's first reply; p99 22.4 s)
+NOTICE_WAIT = 90.0
+TURN_KINDS = ("assistant", "user", "stream_event", "result")  # with system/init: the lines of a turn at work
+NO_TURN_NOTE = "a job notice; no turn followed"
 
 
 def user_line(text: str) -> bytes:
@@ -103,8 +110,12 @@ class Live:
     """One claude process that takes messages on stdin; its stream is copied line by line to the rows' .out files."""
 
     def __init__(self, proc, sid: str, stream: Path, out_dir: Path, first: str, setting: tuple, pos: int = 0,
-                 can_feed: bool = True, begun: bool = False):
+                 can_feed: bool = True, begun: bool = False, clock=time.time):
         self.proc, self.sid, self.stream, self.out_dir = proc, sid, stream, out_dir
+        self.clock = clock
+        # when a job notice opened cur and no turn line has come since (tick closes the row after NOTICE_WAIT)
+        self.notice_at: float | None = None
+        self.no_turn: list[str] = []  # rows tick closed with no turn, for the bridge to mark (take_no_turn)
         self.setting = setting  # (model, effort, mode, kind, step): a message with another setting is never fed
         self.cur: str | None = first  # the row whose turn is going
         # cur's turn wrote its first line (init): a notice after it is queued behind the turn. True from the start for a
@@ -145,7 +156,7 @@ class Live:
             except (OSError, ValueError, AttributeError):
                 self.can_feed = False
                 return False
-            self.cur, self.idle_since, self.begun = cid, None, False
+            self.cur, self.idle_since, self.begun, self.notice_at = cid, None, False, None
             return True
 
     def first(self, text: str) -> None:
@@ -175,20 +186,45 @@ class Live:
             out, self.autos = self.autos, []
             return out
 
+    def tick(self, now: float | None = None) -> list[str]:
+        """Ends the row a job notice opened when no turn line came within NOTICE_WAIT seconds: done (exit 0), cur back
+        to None, idle from now (should_close can then end an idle process). A row whose message waited behind the
+        notice (held) takes the next turn. A later init opens a new row as before. Returns the rows ended."""
+        with self.lock:
+            now = self.clock() if now is None else now
+            if self.cur is None or self.notice_at is None or now - self.notice_at < NOTICE_WAIT:
+                return []
+            rid = self.cur
+            self.ended[rid] = 0
+            self.no_turn.append(rid)
+            self.last, self.cur, self.notice_at, self.idle_since = rid, None, None, now
+            if self.held is not None:
+                self.cur, self.held, self.begun, self.idle_since = self.held, None, False, None
+            return [rid]
+
+    def take_no_turn(self) -> list[str]:
+        with self.lock:
+            out, self.no_turn = self.no_turn, []
+            return out
+
     def _route(self, raw: bytes) -> None:
         try:
             d = json.loads(raw)
         except (ValueError, UnicodeDecodeError):
             d = {}
         kind, sub = d.get("type"), d.get("subtype")
+        # a notice for a job a sub agent owns goes to that sub agent, never starts a turn of the session: of 75 such
+        # notices on the recorded streams none began a turn (the turns after them came from another notice, a message
+        # from another session or the owner); the one of run 255f590e held its session 12 hours
+        notice = sub == "task_notification" and d.get("owned_by_subagent") is not True
         with self.lock:
-            if (self.cur is not None and not self.begun and sub == "task_notification" and self.held is None
+            if (self.cur is not None and not self.begun and notice and self.held is None
                     and self.cur not in self.ended):
                 # a notice that comes before the row's own turn began (a --resume --fork-session process replays the
                 # parent's pending job notice first, run 15d8f509 2026-12-03): that turn is the process's own, the
                 # row's message waits behind it and takes the next turn
                 self.held, self.cur = self.cur, None
-            if self.cur is None and (sub in ("task_notification", "init") if kind == "system" else kind != "command_lifecycle"):
+            if self.cur is None and ((notice or sub == "init") if kind == "system" else kind != "command_lifecycle"):
                 # a turn the process starts by itself: its own row. A command_lifecycle line is no turn start: one
                 # that comes late, after the turn's result, opened a row no result ever ended, and the session's next
                 # message waited behind it for ever (run d7382cec, 2026-12-25: the owner, "Check why the run is
@@ -196,6 +232,10 @@ class Live:
                 self.cur = uuid.uuid4().hex[:20]
                 self.begun = False
                 self.autos.append((self.cur, str(d.get("summary") or "a background job ended")[:300]))
+                if notice:  # a notice is no turn yet: tick ends the row if none follows
+                    self.notice_at = self.clock()
+            if self.notice_at is not None and (kind in TURN_KINDS or (kind == "system" and sub == "init")):
+                self.notice_at = None  # its turn began (a sub agent's line counts too: the process works)
             if sub != "task_notification" and kind != "result":
                 self.begun = True  # its turn's first line (init) came: a later notice is queued behind the turn
             target = self.cur or self.last
@@ -206,7 +246,7 @@ class Live:
         if kind == "result":
             with self.lock:
                 self.ended[target] = 1 if d.get("is_error") else 0
-                self.last, self.cur, self.idle_since = target, None, time.time()
+                self.last, self.cur, self.idle_since, self.notice_at = target, None, self.clock(), None
                 if self.held is not None and target != self.held:  # the held row's message is the next turn
                     self.cur, self.held, self.begun, self.idle_since = self.held, None, False, None
         else:
