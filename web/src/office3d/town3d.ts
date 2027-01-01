@@ -1292,7 +1292,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
       if (wb !== undefined) {
         // a person: body, then each limb at its joint; a joint's place follows its parent part's swing
         const R = rigOf(rb, b.role), P = poseOf(b.state, tq, b.walked, bi, R, (b as { desk?: number }).desk), dz = P.dz;
-        if ((b.state === "worksit" || (b.state === "work" && !R.fit?.worksitBy)) && id[rb + "w:" + b.role + ":propd"] !== undefined) put(id[rb + "w:" + b.role + ":propd"], trs(x, y, zf, b.face, 0, k));   // round 2: the prop set down on the desk while typing (2027-01-01: at a seated desk too, props.json desk_top is its top; a house with seated kinds shows it only there until the kind tops reach the page)
+        if ((b.state === "worksit" || (b.state === "work" && !R.fit?.deskKind)) && id[rb + "w:" + b.role + ":propd"] !== undefined) put(id[rb + "w:" + b.role + ":propd"], trs(x, y, zf, b.face, 0, k));   // round 2: the prop set down on the desk while typing (2027-01-01: at a seated desk too, props.json desk_top is its top; a house with room kinds shows it only at seated desks: its props.json desk_top is one height, a standing table of another kind would show it floating or inside)
         person(rb, b.role, x, y, zf, k, b.face, P); peopleNow.push({ role: b.role, x, y, z: zf, face: b.face, k, h: R.height, state: b.state + (b.moving ? ":moving" : ""), dz: +P.dz.toFixed(4), th: +P.th[0].toFixed(3) });
         let top = R.height + 0.04 + dz;
         if (b.failed) {
