@@ -1054,9 +1054,13 @@ class Runs:
         sid = str(old.get("sessionId") or "")
         out = self.out_dir / f"{cid}.out"
         r = parse_result(out.read_text(encoding="utf-8", errors="replace")) if out.is_file() else {}
+        # a rerun of this session, or any start or message of it still to run or running (a continue at the reset
+        # that waited behind this row), already carries the session on: a second one would resume the same cut sub
+        # agents twice (2027-01-02: ghost row 83ee336d, lost to the restart, was rerun as 1d2b540e behind continue
+        # 40e780bc; the owner: "you stop the ghost and start the real one, I want no ghost stuck again")
         pending = [o for o in (self.store.where("commands", "sessionId", sid) if sid else [])
-                   if o.get("lostRetry") and o.get("continueOf") and o["id"] != cid
-                   and o.get("status") in ("new", "waiting", "running", "stopping")]
+                   if o["id"] != cid and o.get("status") in ("new", "waiting", "running", "stopping")
+                   and ((o.get("lostRetry") and o.get("continueOf")) or o.get("action") in ("start", "message"))]
         why = ("No such run." if not old else "That run is on another machine." if old.get("machine") != self.machine
                else f"It is {old.get('status')}, not lost." if old.get("status") != "lost"
                else f"Already continued as run {old['continuedBy']}." if old.get("continuedBy")

@@ -169,6 +169,19 @@ def test_own_turns_alone_rerun_the_newest(tmp_path, monkeypatch):
     assert len(reruns(store, "255f")) == 1 and store.get("commands/850b")["lostCoveredBy"] == reruns(store, "255f")[0]["id"]
 
 
+def test_a_lost_own_turn_behind_a_waiting_continue_is_covered_not_rerun(tmp_path, monkeypatch):
+    # the real case 2027-01-02: ghost row 83ee336d (a job notice, no turn) held session d0e77756; continue 40e780bc
+    # waited behind it; the restart lost 83ee336d and reran it as 1d2b540e, a second continue of the same session
+    store, runs, work = setup(tmp_path, monkeypatch)
+    lost_row(store, "83ee", sessionId="s9", cwd=str(work), prompt="(the session's own turn) a job ended", auto="background",
+             createdAt="2027-01-01T15:04:18+00:00")
+    cmd(store, "40e7", status="waiting", action="message", sessionId="s9", cwd=str(work), prompt="go on",
+        continueOf="62b2", createdAt="2027-01-01T17:12:00+00:00")
+    log = runs.forget_lost()
+    assert reruns(store, "83ee") == [] and store.get("commands/83ee")["lostCoveredBy"] == "40e7"
+    assert any("83ee: lost, covered by rerun 40e7" in x for x in log)
+
+
 def test_a_rerun_lost_again_waits_for_the_owner(tmp_path, monkeypatch):
     store, runs, work = setup(tmp_path, monkeypatch)
     lost_row(store, "m1", sessionId="s9", cwd=str(work), prompt="hi", createdAt="1")
