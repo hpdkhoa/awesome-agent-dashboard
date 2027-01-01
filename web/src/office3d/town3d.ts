@@ -1280,13 +1280,13 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     // across the room at x (room units), all facing face (rad), posed in state at time t: the same view on every run (eyes, hair, holds)
     let LU: string[] | null = null; try { const q = sessionStorage.getItem("aad.office.lineup"); if (q) LU = q.split(","); } catch { /* no storage */ }
     const LD = LU && LU[1] === "desk" ? spotsOf[`${st}-${roomPick[st] ?? 0}`]?.desks : undefined;   // "work,desk,0,t": each person at desk spot i (the typing check)
-    f.bots.forEach((b0, bi) => { const b = LU ? (LD ? { ...b0, x: LD[bi % LD.length][0], y: LD[bi % LD.length][1], face: LD[bi % LD.length][2], state: LU[0], walked: 0, lift: 0, moving: false } : { ...b0, x: +(LU[1] ?? 0.95), y: -0.6 + 0.3 * bi, face: +(LU[2] ?? 0), state: LU[0], walked: +(LU[3] ?? 0) * 0.3, lift: 0, moving: false }) : b0, tq = LU ? +(LU[3] ?? 0) : t;
+    f.bots.forEach((b0, bi) => { const b = LU ? (LD ? { ...b0, x: LD[bi % LD.length][0], y: LD[bi % LD.length][1], face: LD[bi % LD.length][2], desk: bi % LD.length, state: LU[0], walked: 0, lift: 0, moving: false } : { ...b0, x: +(LU[1] ?? 0.95), y: -0.6 + 0.3 * bi, face: +(LU[2] ?? 0), state: LU[0], walked: +(LU[3] ?? 0) * 0.3, lift: 0, moving: false }) : b0, tq = LU ? +(LU[3] ?? 0) : t;
       const x = ox + k * b.x, y = oy + k * b.y, z = zf + k * b.lift;
       const wb = id[rb + "w:" + b.role + ":body"];
       if (wb !== undefined) {
         // a person: body, then each limb at its joint; a joint's place follows its parent part's swing
-        const R = rigOf(rb, b.role), P = poseOf(b.state, tq, b.walked, bi, R), dz = P.dz;
-        if (b.state === "work" && id[rb + "w:" + b.role + ":propd"] !== undefined) put(id[rb + "w:" + b.role + ":propd"], trs(x, y, zf, b.face, 0, k));   // round 2: the prop set down on the desk while typing
+        const R = rigOf(rb, b.role), P = poseOf(b.state, tq, b.walked, bi, R, (b as { desk?: number }).desk), dz = P.dz;
+        if ((b.state === "worksit" || (b.state === "work" && !R.fit?.worksitBy)) && id[rb + "w:" + b.role + ":propd"] !== undefined) put(id[rb + "w:" + b.role + ":propd"], trs(x, y, zf, b.face, 0, k));   // round 2: the prop set down on the desk while typing (2027-01-01: at a seated desk too, props.json desk_top is its top; a house with seated kinds shows it only there until the kind tops reach the page)
         person(rb, b.role, x, y, zf, k, b.face, P); peopleNow.push({ role: b.role, x, y, z: zf, face: b.face, k, h: R.height, state: b.state + (b.moving ? ":moving" : ""), dz: +P.dz.toFixed(4), th: +P.th[0].toFixed(3) });
         let top = R.height + 0.04 + dz;
         if (b.failed) {
