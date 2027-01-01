@@ -277,12 +277,16 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   // the floor inside its house (topless cut, near walls low), loaded the first time a floor opens
   let cut: { man: CutMan; floor: ReturnType<typeof makeFloor> } | null = null, cutLoading = false, roles: RoleNow[] = [];
   let botTags: Record<string, HTMLElement | null> = {};
+  let cutSt = "";   // the house style whose floor is open (drawCut), for the desk filter
   const loadCut = async () => {
     if (cut || cutLoading) return; cutLoading = true;
     try {
       const [cm, cb] = await Promise.all([fetch(base + "cut.json").then((r) => r.json() as Promise<CutMan>), fetch(base + "cut.bin").then((r) => r.arrayBuffer())]);
       for (const m of cm.meshes) { mesh[m.name] = m as M3; id[m.name] = eng.add_mesh(new Uint8Array(cb, m.v0, m.nv * 24), new Uint32Array(cb, cm.vbytes + m.i0, m.ni)); }
       cut = { man: cm, floor: makeFloor(cm) }; cut.floor.set(roles); lampKey = "";
+      // room kinds (2027-01-01): a desk is taken only by a person with a fitted pose of its kind (rigs fit.deskKind, workBy, worksitBy)
+      cut.floor.setCanRest((role) => { const R = rigsOf[`${cutSt}-bots`]?.[role]; return !R || Number.isFinite(R.seat); });
+      cut.floor.setCanWork((role, di) => { const F = rigsOf[`${cutSt}-bots`]?.[role]?.fit, dk = di !== undefined ? F?.deskKind?.[di] : undefined; return !dk || !!(F?.workBy?.[dk] || F?.worksitBy?.[dk]); });
     } finally { cutLoading = false; }
   };
   // each house's own office and workers (the owner, 2026-12-18: "the office view need the inferior design different in
@@ -302,7 +306,8 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const loadRoom = (name: string) => {
     if (roomFile[name]) return roomFile[name] === "ok" ? Promise.resolve() : roomFile[name] as Promise<void>;
     const p = Promise.all([fetch(base + "rooms/" + name + ".json").then((r) => r.json()), fetch(base + "rooms/" + name + ".bin").then((r) => r.arrayBuffer())])
-      .then(([rm, rb]) => { if (rm.nav) navOf[name] = rm.nav; if (rm.spots) spotsOf[name] = rm.spots; if (rm.rigs) rigsOf[name] = rm.rigs; for (const m of rm.meshes) id[name + "|" + m.name] = eng.add_mesh(new Uint8Array(rb, m.v0, m.nv * 24), new Uint32Array(rb, rm.vbytes + m.i0, m.ni)); roomFile[name] = "ok"; })
+      .then(([rm, rb]) => { if (rm.nav) navOf[name] = rm.nav; if (rm.spots) spotsOf[name] = rm.spots; if (rm.rigs) { rigsOf[name] = rm.rigs;   // the check: every person who may rest has a finite rest pose (a NaN pose is a page error)
+        for (const [role, R] of Object.entries(rm.rigs as Record<string, Rig>)) { if (!Number.isFinite(R.seat)) continue; const P = poseOf("rest", 0, 0, 0, R); if ([P.dz, ...P.ua, ...P.fa, ...P.th, ...P.sh].some((v) => !Number.isFinite(v))) setTimeout(() => { throw new Error(`rest pose NaN: ${name} ${role}`); }); } } for (const m of rm.meshes) id[name + "|" + m.name] = eng.add_mesh(new Uint8Array(rb, m.v0, m.nv * 24), new Uint32Array(rb, rm.vbytes + m.i0, m.ni)); roomFile[name] = "ok"; })
       .catch(() => { delete roomFile[name]; });
     roomFile[name] = p; return p;
   };
@@ -1257,6 +1262,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const SIDE: [string, number, number][] = [["S", 0, -1], ["E", 1, 0], ["N", 0, 1], ["W", -1, 0]];
   const drawCut = (h: { t: TownTower; x: number; y: number; style: string }, t: number, e: V3) => {
     const c = cut!, st = c.man.floor[h.style] !== undefined ? h.style : "core", M = c.man, O = openOf(h), { zf, k } = O;
+    cutSt = st;
     const ox = h.x + O.rx, oy = h.y + O.ry;
     const rv = `${st}-${roomPick[st] ?? 0}|`, rb = `${st}-bots|`;
     if (O.top) {
