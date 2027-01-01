@@ -40,6 +40,9 @@ export type HealthAnswer = {
     requests?: { minutes: number; count: number; byPath: Record<string, number>; failed: number; lastAt: string; error?: string } };
   // bridge hostbox.py: the STATUS_HOSTS boxes (no bridge of their own) this bridge reaches over SSH
   hostBoxes?: { name: string; host: string }[];
+  // bridge diskwatch.py (the owner, 2027-01-01: "do alert when there is 20% capacity left and start the scan then wait
+  // for me to come in and manual start the clean job"): the drives at 20% free or less, alerted once, scan started
+  diskWatch?: { freePct: number; checkedAt?: string; alerts: Record<string, { at: string; freePct: number; freeGB: number; totalGB: number; scan: string }> };
 };
 export type HostLook = {
   name: string; host: string; at: string; ok: boolean; error?: string; uptimeS?: number; load?: number[]; cores?: number;
@@ -284,6 +287,11 @@ export function BridgeDetail({ box, list, st, busy, plug, work = [] }: { box: Bo
         </tbody>
       </table>
       <OllamaWork box={box.name} o={h?.ollama} work={work} />
+      {Object.entries(h?.diskWatch?.alerts ?? {}).map(([d, a]) => (
+        <p key={d} className="bad-text small" data-disk-alert={d}>
+          Disk {d} low: {a.freePct}% free ({a.freeGB} GB of {a.totalGB} GB), alert since {new Date(a.at).toLocaleString()}. {a.scan} Press Clean in Temp clean-up to free room.
+        </p>
+      ))}
       {st?.kind === "ok" && <TempClean box={box} />}
       {st?.kind === "ok" && <SubAgentHook box={box} />}
       {st?.kind === "ok" && h?.hostBoxes?.map((x) => <HostBox key={x.name} bridge={box} name={x.name} host={x.host} />)}

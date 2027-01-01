@@ -369,6 +369,7 @@ def main(argv: list[str] | None = None) -> None:
             from .health import Health
 
             health = Health(REPO, data_dir(), cfg.machine, runs, hosts=cfg.status_hosts)
+            threading.Thread(target=health.diskwatch.loop, daemon=True).start()  # 20% free: alert + scan (diskwatch.py)
             # step i6: local search and the daily digest on this PC's Ollama; the index refreshes every 10 min and
             # yesterday's digest is written once, in a thread so a slow model never holds the bridge
             from .localsearch import LocalSearch

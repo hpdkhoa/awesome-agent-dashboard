@@ -86,6 +86,11 @@ class Health:
         self.hostboxes = HostBoxes(hosts, data / "restarts.log")  # STATUS_HOSTS boxes: look and sleep (hostbox.py)
         from .cleanup import TempClean
         self.cleanup = TempClean(data)  # the Temp clean-up section: scan and clean TEMP_DIR (cleanup.py)
+        from .cleanup import temp_root
+        from .diskwatch import DiskWatch
+        # 20% free or less: one phone alert and the temp scan; the clean stays the owner's press (diskwatch.py)
+        self.diskwatch = DiskWatch(data, lambda: [p for _, p in getattr(self.runs, "roots", []) or []] + [str(data), str(Path.home())],
+                                   self.cleanup, getattr(runs, "push", None), temp_root)
         if pull_fn is None:
             from .gitpull import pull as pull_fn
         self.pull_fn = pull_fn
@@ -109,7 +114,7 @@ class Health:
             "runsGoing": going, "errors": log_errors(self.data / "bridge.log", now),
             "lastRestart": last_restart(self.data / "restarts.log"), "at": _iso(now),
             "resources": self.resources(), "usage": self.usage(), "temps": self.temps(), "ollama": self.ollama(),
-            "hostBoxes": self.hostboxes.listed(),
+            "hostBoxes": self.hostboxes.listed(), "diskWatch": self.diskwatch.state(),
         }
 
     def temps(self) -> dict:
