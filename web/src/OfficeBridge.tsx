@@ -11,7 +11,7 @@ import { bridgePostEach, postTo, type Box } from "./bridge";
 import { useLooks } from "./boxLook";
 import { lookFor } from "./look";
 import { silent, sumOf, type FromBox } from "./eachBox";
-import { left, tone, type ClaudeUsage } from "./limits";
+import { left, sourceWords, tone, type ClaudeUsage } from "./limits";
 import { pageReads } from "./pageReads";
 import { countAll } from "./storeData";
 import { useSource } from "./fs";
@@ -145,7 +145,7 @@ function UsagePart() {
       {typeof claude === "string" && <p className="oo-bad">{claude}</p>}
       {Array.isArray(claude) && claude.map(({ box, got, error }) => (
         <div key={box} className="ob2-usage" data-usage-box={box}>
-          <p><b>{box}</b>{got ? ` · plan ${got.plan ?? "unknown"} · checked ${dt(got.checkedAt)}` : ""}</p>
+          <p><b>{box}</b>{got ? ` · plan ${got.plan ?? "unknown"} · checked ${dt(got.checkedAt)} · ${sourceWords(got)}` : ""}</p>
           {!got ? <p className="oo-bad">{error}</p> : got.windows.length === 0 ? <p className="oo-note">No limit window.</p>
             : got.windows.map((w) => <Bar key={w.key} label={w.label} pct={w.percent} value={`${w.percent.toFixed(0)}% used`} sub={[left(w.resetsAt), w.resetsAt ? `resets ${dt(w.resetsAt)}` : "", w.locked ? `locked: ${w.locked}` : ""].filter(Boolean).join(" · ")} />)}
         </div>

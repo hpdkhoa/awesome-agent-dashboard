@@ -316,10 +316,10 @@ def main(argv: list[str] | None = None) -> None:
         except (Exception, SystemExit) as e:  # a failed move never stops the bridge
             print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} box name: not settled: {e}", flush=True)
         from .budget import Budget
-        from .usage import claude_usage, default_creds_path
+        from .usage import default_creds_path, shared_usage
 
         # step i5: a plan from a session pauses before a page that does not fit in the 5-hour window
-        runs.budget = Budget(data_dir() / "budget.json", lambda: claude_usage(default_creds_path()), data_dir() / "runs" / "plans")
+        runs.budget = Budget(data_dir() / "budget.json", lambda: shared_usage(default_creds_path()), data_dir() / "runs" / "plans")
         # A and B (liveturn.py, runs.py _fork_turn; the owner, 2026-12-02: "Build A + B, with Beside guards"; "Commit and push A now and B after the guards"): on unless .env says off
         runs.live_input = os.environ.get("LIVE_INPUT", "on").lower() != "off"
         runs.fork_turns = os.environ.get("FORK_TURNS", "on").lower() != "off"  # B: warm fork + join back

@@ -5,7 +5,7 @@ import { Section } from "./Section";
 import { pageReads } from "./pageReads";
 import { countAll } from "./storeData";
 import { dt, nf } from "./fmt";
-import { left, tone, type ClaudeUsage } from "./limits";
+import { left, sourceWords, tone, type ClaudeUsage } from "./limits";
 
 // Usage check, in the Usage and spend panel (StatusBar.tsx) as its own block (the owner's words, 2026-11-09: "I want the usage check for
 // my agent dashboard too, make it as a manual check button and render together in the spend zone"; the pick: "Both.
@@ -77,7 +77,7 @@ function ClaudeBlock() {
           ))}
           {LEGEND}
           <p className="small muted">
-            plan {got.plan ?? "unknown"}{got.tier ? ` · tier ${got.tier}` : ""} · extra usage {got.extraUsage ? "on" : "off"} · checked {when(got.checkedAt)} · read on {box} from the Claude account signed in there
+            plan {got.plan ?? "unknown"}{got.tier ? ` · tier ${got.tier}` : ""} · extra usage {got.extraUsage ? "on" : "off"} · checked {when(got.checkedAt)} · {sourceWords(got)} · read on {box} from the Claude account signed in there
           </p>
         </div>
         )}

@@ -87,3 +87,80 @@ def test_page_reads_land_in_the_counter_by_listener(tmp_path):
     assert r == {"ok": True, "added": 176, "tab": "ab12"}
     t = c.today()
     assert t["reads"] == 176 and t["by"]["page:usage"]["reads"] == 76 and "page:bad" not in t["by"]
+
+
+def _creds(tmp_path):
+    creds = tmp_path / ".credentials.json"
+    creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": "tok"}}), encoding="utf-8")
+    return creds
+
+
+def _http(code, retry=""):
+    import email.message
+
+    h = email.message.Message()
+    if retry:
+        h["Retry-After"] = retry
+    import io as _io
+
+    return urllib.error.HTTPError("u", code, "x", h, _io.BytesIO(b'{"error": {"type": "rate_limit_error"}}'))
+
+
+def test_shared_usage_reads_once_then_keeps_it(tmp_path):
+    from agent_bridge.usage import shared_usage
+
+    calls = []
+
+    def fetch(token):
+        calls.append(1)
+        return {"five_hour": {"utilization": 12.0, "resets_at": None}}
+
+    now = [1000.0]
+    a = shared_usage(_creds(tmp_path), tmp_path, fetch, clock=lambda: now[0])
+    b = shared_usage(_creds(tmp_path), tmp_path, fetch, clock=lambda: now[0] + 60)
+    assert a["source"] == "live" and b["source"] == "cache" and len(calls) == 1
+    shared_usage(_creds(tmp_path), tmp_path, fetch, clock=lambda: now[0] + 121)
+    assert len(calls) == 2  # kept 2 minutes only
+
+
+def test_shared_usage_429_waits_and_answers_from_the_run_streams(tmp_path):
+    from agent_bridge.usage import shared_usage
+
+    calls = []
+
+    def fetch(token):
+        calls.append(1)
+        raise _http(429, "30")
+
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    line = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+        "five_hour": {"utilization": 0.01, "resetsAt": 1798798800}, "seven_day": {"utilization": 0.87, "resetsAt": 1798984800}}}}
+    (runs / "abc.stream").write_text("{}\n" + json.dumps(line) + "\n", encoding="utf-8")
+    import time as _t
+
+    now = _t.time()
+    a = shared_usage(_creds(tmp_path), tmp_path, fetch, clock=lambda: now)
+    assert a["source"] == "runs" and a["from"] == "abc" and "429" in a["note"]
+    assert [(w["key"], w["percent"]) for w in a["windows"]] == [("five_hour", 1.0), ("seven_day", 87.0)]
+    shared_usage(_creds(tmp_path), tmp_path, fetch, clock=lambda: now + 200)
+    assert len(calls) == 1  # a 429 waits at least 5 minutes, not its 30 s
+    shared_usage(_creds(tmp_path), tmp_path, fetch, clock=lambda: now + 301)
+    assert len(calls) == 2
+    log = (tmp_path / "usage-errors.log").read_text(encoding="utf-8")
+    assert "code 429 wait 300 s" in log and "Retry-After: 30" in log and "rate_limit_error" in log
+
+
+def test_shared_usage_keeps_the_last_good_answer_when_offline(tmp_path):
+    from agent_bridge.usage import shared_usage
+
+    ok = {"five_hour": {"utilization": 40.0, "resets_at": None}}
+    shared_usage(_creds(tmp_path), tmp_path, lambda t: ok, clock=lambda: 1000.0)
+
+    def down(token):
+        raise urllib.error.URLError("no route")
+
+    a = shared_usage(_creds(tmp_path), tmp_path, down, clock=lambda: 2000.0)
+    assert a["source"] == "last good" and a["windows"][0]["percent"] == 40.0 and "did not answer" in a["note"]
+    with pytest.raises(ValueError, match="no Claude sign-in"):
+        shared_usage(tmp_path / "none.json", tmp_path / "empty", lambda t: ok, clock=lambda: 1.0)

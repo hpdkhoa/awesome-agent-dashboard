@@ -5,7 +5,13 @@
 import type { FromBox } from "./eachBox";
 
 export type Window = { key: string; label: string; percent: number; resetsAt?: string | null; locked?: string | null };
-export type ClaudeUsage = { windows: Window[]; plan?: string; tier?: string; extraUsage: boolean; checkedAt: string };
+export type ClaudeUsage = { windows: Window[]; plan?: string; tier?: string; extraUsage: boolean; checkedAt: string;
+  source?: "live" | "cache" | "runs" | "last good"; note?: string; from?: string };
+// where the answer came from (bridge usage.py shared_usage; the owner, 2027-01-01: "A. Shared read + stream fallback")
+export const sourceWords = (u: ClaudeUsage) =>
+  u.source === "runs" ? `from run ${String(u.from ?? "").slice(0, 8)}'s own stream (the usage address: ${u.note ?? "not read"})`
+  : u.source === "last good" ? `last good read (the usage address: ${u.note ?? "not read"})`
+  : u.source === "cache" ? "read in the last 2 min" : "read now";
 export type Tone = "ok" | "warm" | "hot";
 
 export const tone = (pct: number): Tone => (pct >= 80 ? "hot" : pct >= 50 ? "warm" : "ok");
@@ -37,7 +43,7 @@ export function limitRows(answers: FromBox<ClaudeUsage>[], when: (iso: string) =
 // The facts under the rows, one line per box that answered, then what the bar colours mean (the charts rule: a legend).
 export function limitFacts(answers: FromBox<ClaudeUsage>[], when: (iso: string) => string): string {
   const lines = answers.filter((a) => a.got).map(({ box, got }) =>
-    `- ${box}: plan ${got!.plan ?? "unknown"} · extra usage ${got!.extraUsage ? "on" : "off"} · checked ${when(got!.checkedAt)} · read from the Claude account signed in there, nothing stored`);
+    `- ${box}: plan ${got!.plan ?? "unknown"} · extra usage ${got!.extraUsage ? "on" : "off"} · checked ${when(got!.checkedAt)} · ${sourceWords(got!)} · read from the Claude account signed in there, nothing stored`);
   if (!lines.length) return "";
   return [...lines, "- Bar: green under 50% used · amber 50 to 80% · red 80% and over · at 100% runs pause until the reset"].join("\n");
 }

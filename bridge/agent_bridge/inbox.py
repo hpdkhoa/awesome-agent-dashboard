@@ -2714,10 +2714,10 @@ def server(slog=None):
         cid = id.strip()
         if not cid:
             try:
-                from .usage import claude_usage, default_creds_path
+                from .usage import default_creds_path, shared_usage
                 cid = await asyncio.to_thread(projects.start_report, store, inbox.session_id, inbox.running_command(),
                                               inbox.machine, inbox.cwd, project.strip(), question, plan.strip(),
-                                              lambda: claude_usage(default_creds_path()))   # the 90% usage cap
+                                              lambda: shared_usage(default_creds_path()))   # the 90% usage cap
             except ValueError as e:
                 return str(e)
         end = time.time() + max(0.2, min(wait_minutes, MAX_WAIT_MINUTES)) * 60
