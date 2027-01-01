@@ -74,6 +74,12 @@ export function makeFloor(man: CutMan) {
   let nav: Nav | null = null, bots: Bot[] = [];
   const taken = () => new Set<Spot>(bots.flatMap((b) => [b.at, b.to].filter(Boolean) as Spot[]));
   const freeOf = (a: Spot[]) => { const t = taken(); return a.filter((d) => !t.has(d)); };
+  // room kinds (2027-01-01): a worker takes only a desk whose kind has a fitted pose for them (fit.workBy / worksitBy); a desk kind
+  // with no pose that keeps 0 cm inside (a table too high for the person) is never used by that person (no default pose there)
+  let canWork: (role: string, di: number | undefined) => boolean = () => true;
+  const deskFor = (b: Bot) => freeOf(desks).filter((d) => canWork(b.role, d.di));
+  // a person with no fitted seat (the rest seat fit failed: no rig seat) never sits at a rest spot: they roam or stand at the board
+  let canRest: (role: string) => boolean = () => true;
   const restOf = (b: Bot) => rest[ROLES.indexOf(b.role as typeof ROLES[number]) % rest.length];
   const roamSpot = (): Spot | null => {
     if (!nav) return null; const { x0, c, n, g } = nav;
@@ -93,17 +99,17 @@ export function makeFloor(man: CutMan) {
     if (failedIdle(b) && !waits(b)) {
       const waiter = bots.some((o) => o !== b && waits(o));                 // a worker with a wait takes the board from a failed one
       if (!waiter && (b.at === ask || !taken().has(ask))) { if (b.at !== ask) return go(b, ask, t); b.until = t + 3; return; }
-      if (waiter && b.at === ask) { const r = restOf(b); return go(b, r, t); }
+      if (waiter && b.at === ask) { if (canRest(b.role)) return go(b, restOf(b), t); const s = roamSpot(); if (s) return go(b, s, t); }
     }
-    if (busy(b)) { if (b.at.kind === "desk" && Math.random() > 0.2) { b.until = t + 6 + Math.random() * 6; return; } const f = freeOf(desks); if (f.length) return go(b, rnd(f), t); }
-    if (!busy(b) && b.at.kind === "desk" || Math.random() < 0.5) { const r = restOf(b); if (b.at !== r) return go(b, r, t); }
+    if (busy(b)) { if (b.at.kind === "desk" && Math.random() > 0.2) { b.until = t + 6 + Math.random() * 6; return; } const f = deskFor(b); if (f.length) return go(b, rnd(f), t); }
+    if ((!busy(b) && b.at.kind === "desk" || Math.random() < 0.5) && canRest(b.role)) { const r = restOf(b); if (b.at !== r) return go(b, r, t); }
     const s = roamSpot(); if (s) return go(b, s, t); b.until = t + 3;
   };
   const arrive = (b: Bot, t: number) => { b.at = b.to!; b.to = undefined; b.ph = b.at.kind === "desk" ? "work" : b.at.kind; b.until = t + (b.ph === "work" ? 8 + Math.random() * 6 : b.ph === "roam" ? 2 + Math.random() * 3 : 5 + Math.random() * 5); };
   const start = (roles: RoleNow[]) => {
     bots = ROLES.map((role) => ({ role, data: roles.find((x) => x.role === role) ?? { role, now: 0, failed: 0, runs: 0 }, ph: "rest", at: rest[0], until: 0, rz: 0 } as Bot));
-    for (const b of bots) { b.at = restOf(b); b.rz = b.at.rz; b.until = 0.5 + Math.random() * 2; }
-    for (const b of bots.filter(busy)) { const d = rnd(freeOf(desks)); if (!d) break; b.at = d; b.ph = "work"; b.rz = d.rz; b.until = 3 + Math.random() * 8; }
+    for (const b of bots) { b.at = canRest(b.role) ? restOf(b) : { ...ask, kind: "roam" }; b.ph = b.at.kind === "roam" ? "roam" : "rest"; b.rz = b.at.rz; b.until = 0.5 + Math.random() * 2; }
+    for (const b of bots.filter(busy)) { const d = rnd(deskFor(b)); if (!d) continue; b.at = d; b.ph = "work"; b.rz = d.rz; b.until = 3 + Math.random() * 8; }
   };
   let roles0: RoleNow[] = [];
   const set = (roles: RoleNow[]) => { roles0 = roles; if (!bots.length) start(roles); else for (const b of bots) b.data = roles.find((x) => x.role === b.role) ?? b.data; };
@@ -147,7 +153,7 @@ export function makeFloor(man: CutMan) {
     });
     return { bots: out };
   };
-  return { set, tick, useNav, eye: (role: string, failed: boolean) => (failed ? [1, 0.25, 0.2] : EYE[role]) };
+  return { set, tick, useNav, setCanWork: (fn: (role: string, di: number | undefined) => boolean) => { canWork = fn; }, setCanRest: (fn: (role: string) => boolean) => { canRest = fn; }, eye: (role: string, failed: boolean) => (failed ? [1, 0.25, 0.2] : EYE[role]) };
 }
 
 // ---- people (real trade houses, themed.py): 9 rigid parts on one skeleton; each part's joint is its mesh origin ----
@@ -203,6 +209,7 @@ function poseBase(state: string, t: number, walked: number, i: number, R: Rig, d
     return { dz: ws.dz, dx: ws.dx ?? 0, th: [ws.th, ws.th], sh: [ws.sh, ws.sh], ua: [ws.ua[0], ws.ua[1]], fa: [ws.fa[0] + k, ws.fa[1] + q], tw: ws.tw }; }
   if (state === "worksit") { const k = 0.06 * Math.sin(t * 13 + i), q = 0.06 * Math.sin(t * 11 + i + 1.3);   // seated at a desk (top 0.185): hands on the desk
     return { dz: R.seat - R.hip[2], th: sth, sh: ssh, ua: [-0.6, -0.6], fa: [-1.9 + k, -1.9 + q] }; }
+  if (state === "rest" && !Number.isFinite(R.seat)) return poseBase("roam", t, walked, i, R, desk);   // no fitted seat: never a NaN pose (makeFloor keeps such a person off the rest spots)
   if (state === "rest") { const b = 0.01 * Math.sin(t * 1.4 + i);
     // round 2: the hands rest on the thighs (units/office/hold_fit.py; round 1 left them floating over the knees)
     return { dz: R.seat - R.hip[2], th: sth, sh: ssh, ua: st?.ua ? [st.ua[0] + b, st.ua[1]] : [-0.3 + b, -0.35], fa: st?.fa ? [st.fa[0], st.fa[1] + b * 0.5] : [-1.0, -1.1 + b], tw: st?.tw }; }
