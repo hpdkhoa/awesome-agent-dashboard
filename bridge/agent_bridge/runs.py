@@ -1830,11 +1830,19 @@ class Runs:
             forked = self._fork_turn(c, sid, cwd, text, wt)  # B: a warm fork when the window has room
             if forked:
                 return forked
+            if c.get("sendNow"):  # the owner's Send now on a message that waits for a turn
+                return self._send_now(c, sid, cwd, text, wt)
         if why:
+            turn = self._wait_turn(sid) if why == "turn" else None
             if c.get("status") != "waiting" or c.get("waitReason") != why:
-                self.store.update(path, {"status": "waiting", "waitReason": why, "workType": wt, "waitingSince": now_iso()})
-                self._answer_back(c, {"waitReason": why})
+                self.store.update(path, {"status": "waiting", "waitReason": why, "workType": wt, "waitingSince": now_iso(),
+                                         "waitTurn": turn})
+                self._answer_back(c, {"waitReason": why, "waitTurn": turn})
                 return f"{c['id']}: session {sid} {'is in a turn' if why == 'turn' else 'is open in the app or a terminal'}, the message waits"
+            if why == "turn" and (turn or {}).get("run") != (c.get("waitTurn") or {}).get("run"):
+                self.store.update(path, {"waitTurn": turn})  # another turn of the session took over: the row names it
+                self._answer_back(c, {"waitTurn": turn})
+                return None
             if why == "app" and self._ask_archive(c, sid, cwd):
                 self.store.update(path, {"archive": "asked"})
                 return f"{c['id']}: waited 1 minute for session {sid}, the archiver is asked to free it"
@@ -1872,6 +1880,32 @@ class Runs:
             self.archiver.ask_unarchive(c["id"])
             self.store.update(path, {"archive": "unarchiving"})
         return f"{c['id']}: sent to session {sid}"
+
+    def _wait_turn(self, sid: str) -> dict | None:
+        """The turn a message waits for (the owner, 2027-01-01, "Long turn wait": "A. Show it + Send now"): the run of
+        this bridge working in the session now, {run, startedAt, text}; None when the turn is not a run of this bridge
+        (a terminal, another box), then the page shows the wait with no run."""
+        busy = self._busy_in(sid)
+        if not busy.get("id"):
+            return None
+        said = " ".join(str(busy.get("ownerText") or busy.get("prompt") or "").split())[:120]
+        return {"run": busy["id"], "startedAt": busy.get("startedAt") or busy.get("createdAt"), "text": said}
+
+    def _busy_in(self, sid: str) -> dict:
+        return next((self.store.get(f"commands/{k}") or {} for k, p in list(self.procs.items())
+                     if p.poll() is None and self._session_of(k) == sid), {})
+
+    def _send_now(self, c: dict, sid: str, cwd: str, text: str, wt: str) -> str:
+        """The owner's Send now on a message that waits for a turn: a fresh session with a handoff from this one, the
+        write guard on the files the working turn wrote (beside.py), and the plan stays with the working session."""
+        busy = self._busy_in(sid)
+        path = f"commands/{c['id']}"
+        settings = self.beside.write_guard(c["id"], [busy] if busy.get("id") else [])
+        self.store.update(path, {"side": True, "besideSettings": settings, "sendNowAt": now_iso(), "forkTurn": busy.get("id")})
+        c = {**c, "side": True, "besideSettings": settings}
+        _, context = self._fresh_choice(c, sid)
+        line = self._fresh_message(c, sid, cwd, bs.send_now_note(busy) + text, wt, context)
+        return line + f", sent now by the owner beside turn {busy.get('id') or 'outside this bridge'}"
 
     def _fork_session(self, c: dict, sid: str, cwd: str, text: str, wt: str) -> str:
         """s5: the Personal thread's Fork. The message runs in a new session that starts from a copy of this one's talk

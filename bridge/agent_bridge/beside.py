@@ -136,6 +136,17 @@ def fork_note(turn: dict, runs: list[dict], parts: dict | None) -> str:
             "the same way.\n</beside-turn>\n\n")
 
 
+def send_now_note(turn: dict) -> str:
+    """What a message the owner sent now (Send now on a wait for a turn; the owner, 2027-01-01: "A. Show it + Send
+    now") is told: it runs in a fresh session beside its session's working turn."""
+    said = " ".join(str(turn.get("ownerText") or turn.get("prompt") or "").split())[:400] if turn else ""
+    working = f"- turn {turn.get('id')}: {said}" if turn and turn.get("id") else "- a turn outside this bridge"
+    return ("<send-now>\nThe owner pressed Send now: this message runs at once in a fresh session (a handoff from its "
+            "session) while that session's own turn still works:\n" + working + "\nDo the message's work. An Edit or "
+            "Write on a file that turn wrote is refused: then stop and say which file, so the owner can send it again "
+            "after the turn.\n</send-now>\n\n")
+
+
 class Beside:
     """The guard files of the beside runs, refreshed each round; the end check; the send again."""
 

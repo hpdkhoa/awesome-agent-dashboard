@@ -8,13 +8,14 @@
 // - G4: results Approve (Approve this file on a Generated result), Reject, note / Mark reviewed, the Missed line, the held
 //   note's Send now / Cancel, the delivery Cancel / Send anyway.
 // Every press writes what the Inbox writes: the same data.ts functions and the same small helpers of Inbox.tsx.
+import { SendNow, turnWords } from "./TurnWait";
 import { useEffect, useState, type ReactNode } from "react";
 import { OfficePane, useOfficeNav } from "./OfficePane";
 import { collection, doc, onSnapshot, query, where } from "./fs";
 import { db } from "./firebase";
 import { useActive } from "./pageReads";
 import {
-  answerItem, askBack, batchOf, cancelAnswer, cancelHeld, forceAnswer, holdQuestions, saveDraft, sendApproveGenerated, sendHeld, sendMissed, setTemp,
+  answerItem, askBack, batchOf, cancelAnswer, cancelHeld, forceAnswer, sendNowAnswer, holdQuestions, saveDraft, sendApproveGenerated, sendHeld, sendMissed, setTemp,
   tempGroup, usePlan, sendBatch, useVersionLog, readVersionBody, VERSION_PAGE, type InboxItem, type Plan, type VersionBody, type VersionHead,
 } from "./data";
 import { approvesNote, cancelPending, generatedApproval, heldFor, isTemp, quoteRows, reportStatus, reviewQuestions, runTime, statusText, toHold } from "./Inbox";
@@ -546,9 +547,10 @@ function Delivery({ item }: { item: InboxItem }) {
   if (!((item.status === "answered" || item.status === "delivering") && item.waitReason)) return null;
   return (
     <Part title="On its way" band="hold" data="delivery">
-      <p>{WAIT[item.waitReason] ?? "The session was last used in the app or a terminal and may still be open there: tell it through Remote Control, or send it anyway."}</p>
+      <p>{item.waitReason === "turn" ? `${turnWords(item.waitTurn)} Your answer goes when it ends, or press Send now.` : WAIT[item.waitReason] ?? "The session was last used in the app or a terminal and may still be open there: tell it through Remote Control, or send it anyway."}</p>
       <div className="ob1-acts">
         <TwoPress label="Cancel" again="Press again to cancel" cls="oo-stop" data="cancelanswer" act={() => cancelAnswer(item).catch((e) => setError(errWords(e)))} />
+        {item.waitReason === "turn" && item.commandId && <SendNow cls="oo-b oo-go2" send={() => sendNowAnswer(item)} />}
         {item.waitReason === "app" && (
           <button className="oo-b oo-st" data-act="force" disabled={item.force} title="A second process: the open window won't see it"
             onClick={() => forceAnswer(item).catch((e) => setError(errWords(e)))}>{item.force ? "Sending anyway" : "Send anyway"}</button>

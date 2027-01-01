@@ -101,6 +101,7 @@ export type InboxItem = {
   deliveredAt?: string;
   deliveredVia?: "live" | "resume";
   waitReason?: "turn" | "app" | "upgrade" | "resources" | "round" | "copy" | "steps" | "heavy" | "server" | null; // why an answer has not reached the session yet (bridge runs.py)
+  waitTurn?: WaitTurn | null; // the turn it waits for (bridge runs.py _wait_turn)
   commandId?: string; // the message run that carries the answer to the session
   force?: boolean;
   error?: string | null;
@@ -362,6 +363,7 @@ export type Run = {
   phase?: string; // a phase order: the phase it asks for
   quotes?: { checked: number; marked: number }; // plan from a session: quotes in the notes not found on their page
   waitReason?: "turn" | "app" | "upgrade" | "resources" | "round" | "copy" | "steps" | "heavy" | "server";
+  waitTurn?: WaitTurn | null; sendNow?: boolean; sendNowAt?: string; // the turn it waits for; the owner's Send now (bridge runs.py)
   // beside steps (bridge beside.py): the tick, the steps it ran beside, the files both wrote, its BESIDE-WAIT and send again
   beside?: boolean; besideSteps?: string[]; besideOverlap?: { file: string; stepId?: string }[]; besideWrote?: number;
   besideWait?: string; besideAgain?: string; besideOf?: string; besideAfter?: string[];
@@ -990,6 +992,13 @@ export const sendMessage = (machine: string, sessionId: string, cwd: string, pro
 // (the bridge resumes the session in a second process; the conversation splits). A running turn always waits.
 export const cancelMessage = (id: string) => updateDoc(doc(db, "commands", id), { status: "cancelled", endedAt: new Date().toISOString() });
 export const forceMessage = (id: string) => updateDoc(doc(db, "commands", id), { force: true });
+// Send now (the owner, 2027-01-01, "Long turn wait": "A. Show it + Send now"): a message that waits for a session's turn
+// runs at once in a fresh session with a handoff and the write guard on the turn's files (bridge runs.py _send_now).
+export type WaitTurn = { run: string; startedAt?: string | null; text?: string };
+export const sendNowMessage = (id: string) => updateDoc(doc(db, "commands", id), { sendNow: true });
+export const sendNowAnswer = async (item: InboxItem) => {
+  if (item.commandId) await sendNowMessage(item.commandId);
+};
 // An answer the session did not take live travels as a message command (bridge deliver.py): act on both.
 export const cancelAnswer = async (item: InboxItem) => {
   if (item.commandId) await cancelMessage(item.commandId);

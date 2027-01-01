@@ -150,3 +150,25 @@ def test_the_end_lists_overlaps_and_beside_wait_sends_it_again(tmp_path, monkeyp
     line = " ".join(runs.step())
     assert f["besideAgain"] in line and store.get(f"commands/{f['besideAgain']}")["status"] == "running"
     wait_done(runs, f["besideAgain"], store)
+
+
+def test_a_message_waiting_for_a_turn_names_it_and_send_now_runs_it_fresh(tmp_path, monkeypatch):
+    # the owner, 2027-01-01, "Long turn wait": "A. Show it + Send now"
+    store, runs, work = setup(tmp_path, monkeypatch)
+    plan(store, str(work))
+    step_running(store, runs, work)
+    cmd(store, "q1", action="message", sessionId="main-session", cwd=str(work), prompt="why", planId="pl", kind="qa")
+    runs.step()
+    c = store.get("commands/q1")
+    assert c["waitReason"] == "turn" and c["waitTurn"]["run"] == "s1" and c["waitTurn"]["startedAt"] and c["waitTurn"]["text"] == "sleep"
+    seen = spy(runs)
+    store.update("commands/q1", {"sendNow": True})
+    line = runs.step()[0]
+    c = store.get("commands/q1")
+    assert "sent now by the owner beside turn s1" in line and c["status"] == "running" and c["sendNowAt"]
+    assert c["sessionId"] != "main-session" and store.get("plans/pl")["sessionId"] == "main-session"  # the plan stays
+    args = seen[-1]
+    assert args[args.index("--settings") + 1] == c["besideSettings"]  # the write guard is on
+    wait_done(runs, "q1", store)
+    assert "<send-now>" in (tmp_path / "out" / "q1.out").read_text(encoding="utf-8")
+    stop_all(runs)

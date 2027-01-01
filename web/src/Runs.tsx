@@ -1,4 +1,5 @@
 import { BoxTag, useLooks } from "./boxLook";
+import { SendNow, turnWords } from "./TurnWait";
 import { PersonalTag } from "./ViewSwitch";
 import { lookFor } from "./look";
 import { useEffect, useRef, useState } from "react";
@@ -6,7 +7,7 @@ import { useEndLoad } from "./endLoad";
 import { useKept } from "./kept";
 import { forSession, QUOTE_EVENT, takeQuote } from "./quote";
 import {
-  addRoot, localRun, newestFirst, PAGE, cancelMessage, checkSession, continueRun, forceMessage, setAutoContinue, planFromSession, PLAN_KINDS, searchRun, sendMessage, startRun, stopRun, clearJob, stopJob,
+  addRoot, localRun, newestFirst, PAGE, cancelMessage, checkSession, continueRun, forceMessage, sendNowMessage, setAutoContinue, planFromSession, PLAN_KINDS, searchRun, sendMessage, startRun, stopRun, clearJob, stopJob,
   useRunPrefs, type Fresh, type RunWith,
   type LocalModel, type Machine, type Run, type Session, type Job, useAgentsAtWork } from "./data";
 import { keepFolder } from "./codes";
@@ -704,6 +705,12 @@ export function RunList({ runs, title = "Runs from the dashboard", paged = false
           {r.status === "waiting" && (
             <div className="actions">
               <button onClick={() => cancelMessage(r.id)}>Cancel</button>
+              {(r.waitReason ?? "turn") === "turn" && (
+                <>
+                  <span className="small" data-wait-turn>{turnWords(r.waitTurn)}</span>
+                  <SendNow sent={r.sendNow} send={() => sendNowMessage(r.id)} />
+                </>
+              )}
               {r.waitReason === "app" && (
                 <button onClick={() => forceMessage(r.id)} disabled={r.force}>
                   {r.force ? "Sending anyway" : "Send anyway (a second process: the open window won't see it)"}

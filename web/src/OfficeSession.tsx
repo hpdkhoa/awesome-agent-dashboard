@@ -6,9 +6,10 @@
 // pane: one run by its id with its live text, result, agents board, detached jobs, big jobs (cap, Go on), Continue,
 // Auto at reset, a waiting run's Cancel and Send anyway, Stop. Every button sends the same order as the backoffice
 // (Runs.tsx MessageBox, PlanFromSession, ContinueBar, RunList, JobList, BigJobs.tsx; SessionProject.tsx useMoveSession).
+import { SendNow, turnWords } from "./TurnWait";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { OfficePane, useOfficeNav } from "./OfficePane";
-import { cancelMessage, checkSession, clearJob, continueRun, forceMessage, newestFirst, PAGE, planFromSession, sendMessage, setAutoContinue, stopJob,
+import { cancelMessage, checkSession, clearJob, continueRun, forceMessage, sendNowMessage, newestFirst, PAGE, planFromSession, sendMessage, setAutoContinue, stopJob,
   stopRun, usePlan, useProjects, useProjectSettings, useRunById, type Job, type Run, type RunWith, type Session } from "./data";
 import { collection, doc, onSnapshot, query, where } from "./fs";
 import { db } from "./firebase";
@@ -89,6 +90,7 @@ export function RunActs({ r, stop = true }: { r: Run; stop?: boolean }) {
         title={r.autoContinue ? `Continues by itself at ${at}` : `Waits for Continue (resets ${at})`}
         onClick={() => (setSent("auto"), setAutoContinue(r.machine, r.id, !r.autoContinue).then(() => setSent(""), fail))}>Auto at reset · {r.autoContinue ? "on" : "off"}</button>}
       {r.status === "waiting" && <TwoPress label="Cancel" act="cancel" run={() => cancelMessage(r.id)} title="Cancel this message: it is never sent" />}
+      {r.status === "waiting" && (r.waitReason ?? "turn") === "turn" && <SendNow cls="oo-b oo-go2" sent={r.sendNow} send={() => sendNowMessage(r.id)} />}
       {r.status === "waiting" && r.waitReason === "app" && <button className="oo-b oo-go2" data-act="force" disabled={r.force}
         title="A second process: the open window won't see it" onClick={() => forceMessage(r.id).catch(fail)}>{r.force ? "Sending anyway" : "Send anyway"}</button>}
       {stop && !OVER.has(r.status) && <TwoPress label="Stop" act="stop" run={() => stopRun(r.machine, r.id)} />}
@@ -272,7 +274,7 @@ export function RunPane({ id, onClose, onBack }: { id: string; onClose: () => vo
       {r === undefined ? <p className="oo-note">Reading the run</p> : r === null ? <div className="oo-part" data-band="bad"><h4>No such run</h4><p>The bridge has no run {id}.</p></div> : (<>
         <div className="oo-part" data-band={tone === "live" ? "go" : tone === "failed" ? "bad" : tone === "held" ? "hold" : "info"} data-part="head">
           <h4><span><span className={"oo-ph " + tone}>{runWord(r)}</span>{kindOf(r)}</span><RunActs r={r} /></h4>
-          {r.status === "waiting" && <p className="ob2-line" data-wait>{WAIT[r.waitReason ?? "turn"] ?? r.waitReason}{r.resources?.low?.length ? ` · ${r.resources.low.join("; ")}` : ""}</p>}
+          {r.status === "waiting" && <p className="ob2-line" data-wait>{(r.waitReason ?? "turn") === "turn" ? turnWords(r.waitTurn) : WAIT[r.waitReason ?? "turn"] ?? r.waitReason}{r.resources?.low?.length ? ` · ${r.resources.low.join("; ")}` : ""}</p>}
           {r.status === "paused" && <p className="ob2-line" data-paused>{r.continuedBy ? `Continued as run ${r.continuedBy.slice(0, 8)}` : r.pausedUntilAt ? (r.autoContinue ? `Continues by itself at ${dt(r.pausedUntilAt)}` : `Waits for Continue · resets ${dt(r.pausedUntilAt)}`) : "Reset time unknown"}</p>}
           <div className="oo-tiles">
             <Tile k="box" v={r.machine} />

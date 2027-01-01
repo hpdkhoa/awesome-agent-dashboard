@@ -1,10 +1,11 @@
 import { BoxTag } from "./boxLook";
+import { SendNow, turnWords } from "./TurnWait";
 import { announce } from "./announce";
 import { ApprovalWork, ApproveBar } from "./ApprovalCall";
 import { useState, type ReactNode } from "react";
 import { useKept } from "./kept";
 import { PcText } from "./FileView";
-import { answerItem, askBack, batchOf, cancelAnswer, cancelHeld, forceAnswer, holdQuestions, saveDraft, sendApproveGenerated, sendBatch, sendHeld, sendMissed, setTemp, tempGroup, readVersionBody, useVersionLog, VERSION_PAGE, type InboxItem, type Plan, type Session, type VersionBody, type VersionHead } from "./data";
+import { answerItem, askBack, batchOf, cancelAnswer, cancelHeld, forceAnswer, sendNowAnswer, holdQuestions, saveDraft, sendApproveGenerated, sendBatch, sendHeld, sendMissed, setTemp, tempGroup, readVersionBody, useVersionLog, VERSION_PAGE, type InboxItem, type Plan, type Session, type VersionBody, type VersionHead } from "./data";
 import { MissedLine } from "./Missed";
 import { relPath, tmpFolderOf, versionFolderOf } from "./planCheck";
 import { dotState, isSaved, nextTodo, step, swipeDir } from "./phone";
@@ -930,7 +931,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
         <div className="actions">
           <p className="small">
             {item.waitReason === "turn"
-              ? "The session is in a turn: your answer goes when it ends."
+              ? `${turnWords(item.waitTurn)} Your answer goes when it ends, or press Send now.`
               : item.waitReason === "resources"
               ? "This PC is low on free disk, RAM or GPU: your answer goes when there is room again (numbers on the Runs tab)."
               : item.waitReason === "copy"
@@ -942,6 +943,7 @@ export function InboxView({ item, session, plan, onOpenPlan, items = [], phone =
               : "The session was last used in the app or a terminal and may still be open there: tell it through Remote Control, or send it anyway."}
           </p>
           <button onClick={() => cancelAnswer(item)}>Cancel</button>
+          {item.waitReason === "turn" && item.commandId && <SendNow send={() => sendNowAnswer(item)} />}
           {item.waitReason === "app" && (
             <button onClick={() => forceAnswer(item)} disabled={item.force}>
               {item.force ? "Sending anyway" : "Send anyway (a second process: the open window won't see it)"}
