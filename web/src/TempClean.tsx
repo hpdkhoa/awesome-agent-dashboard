@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { postTo, type Box } from "./bridge";
 import { dt, tm } from "./fmt";
 import { Section } from "./Section";
@@ -8,11 +8,15 @@ import { Section } from "./Section";
 // the dashboard or bridge config temp folder located, not single provide temp or os temp folder"; age "a and d" (older
 // than 24 h, an age box here); "Delete for good". Scan lists the bridge's TEMP_DIR; Clean deletes the ticked items after
 // one confirm tap. An item changed within the age, or with a running process inside it, is kept and can't be ticked.
+// Fix 5 (2027-01-01, the clean that deleted assetlab and the aad-* worktrees): an item holding git work saved nowhere
+// else is kept with its reason; an item holding scripts and notes in no git warns, is not ticked, and goes only on the
+// owner's own tick (sent as "force"). Every row says why in words.
 
-type Item = { name: string; bytes: number; files: number; newest: string; keep: string };
+type Item = { name: string; bytes: number; files: number; newest: string; keep: string; warn?: string; skipped?: number;
+  partial?: boolean };
 type Scan = { at: string; root: string; hours: number; count: number; bytes: number; oldCount: number; oldBytes: number;
-  items: Item[]; listed: number; stale?: boolean; error?: string };
-type Clean = { at: string; hours: number; deleted: { name: string; bytes: number }[]; kept: { name: string; why: string }[];
+  warnCount?: number; items: Item[]; listed: number; stale?: boolean; error?: string };
+type Clean = { at: string; hours: number; deleted: { name: string; bytes: number; forced?: string }[]; kept: { name: string; why: string }[];
   deletedBytes: number; freedBytes: number; error?: string };
 type State = { root: string; refused: string; doing: string; progress: string; freeBytes: number; totalBytes: number;
   scan: Scan | null; clean: Clean | null };
@@ -40,8 +44,8 @@ export function TempClean({ box }: { box: Box }) {
   }, [st, get]);
   const scanAt = st?.scan?.at;
   useEffect(() => {
-    // a new scan ticks every item that may go
-    setPick(new Set((st?.scan?.items ?? []).filter((x) => !x.keep).map((x) => x.name)));
+    // a new scan ticks every item that may go; a warned item waits for the owner's own tick
+    setPick(new Set((st?.scan?.items ?? []).filter((x) => !x.keep && !x.warn).map((x) => x.name)));
   }, [scanAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const send = (body: object) => {
     setError("");
@@ -50,6 +54,7 @@ export function TempClean({ box }: { box: Box }) {
   const scan = st?.scan;
   const picked = (scan?.items ?? []).filter((x) => !x.keep && pick.has(x.name));
   const pickedBytes = picked.reduce((a, x) => a + x.bytes, 0);
+  const forced = picked.filter((x) => x.warn);
   const busy = !!st?.doing;
   const flip = (n: string) =>
     setPick((s) => {
@@ -60,7 +65,7 @@ export function TempClean({ box }: { box: Box }) {
     });
   return (
     <Section id={`tempclean-${box.name}`} open={false} title={<>Temp clean-up on {box.name}</>}
-      extra={<span>{scan && !scan.error ? `${scan.oldCount} of ${scan.count} items can go · ${size(scan.oldBytes)}` : "not scanned"}</span>}>
+      extra={<span>{scan && !scan.error ? `${scan.oldCount} of ${scan.count} items can go · ${size(scan.oldBytes)}${scan.warnCount ? ` · ${scan.warnCount} hold work in no git` : ""}` : "not scanned"}</span>}>
       <div className="small" data-tempclean={box.name}>
         {st && (
           <p>
@@ -83,8 +88,11 @@ export function TempClean({ box }: { box: Box }) {
             </button>
           ) : (
             <>
-              <span className="bad-text">Delete {picked.length} item(s), {size(pickedBytes)}, for good?</span>{" "}
-              <button onClick={() => { setAsk(false); send({ action: "clean", hours, confirm: true, names: picked.map((x) => x.name) }); }}>
+              <span className="bad-text">
+                Delete {picked.length} item(s), {size(pickedBytes)}, for good?
+                {forced.length > 0 && ` ${forced.length} ${forced.length === 1 ? "item holds" : "items hold"} work in no git.`}
+              </span>{" "}
+              <button onClick={() => { setAsk(false); send({ action: "clean", hours, confirm: true, names: picked.map((x) => x.name), force: forced.map((x) => x.name) }); }}>
                 Yes, delete
               </button>{" "}
               <button className="link" onClick={() => setAsk(false)}>Cancel</button>
@@ -124,16 +132,32 @@ export function TempClean({ box }: { box: Box }) {
             <table className="small">
               <tbody>
                 {scan.items.map((x) => (
-                  <tr key={x.name} data-temp-item={x.name}>
-                    <td>
-                      <input type="checkbox" disabled={!!x.keep || busy} checked={!x.keep && pick.has(x.name)} onChange={() => flip(x.name)} />
-                    </td>
-                    <td>{x.name}</td>
-                    <td className="num">{size(x.bytes)}</td>
-                    <td className="num">{x.files} files</td>
-                    <td className="num">{dt(x.newest)}</td>
-                    <td className={x.keep ? "muted" : ""}>{x.keep ? `kept: ${x.keep}` : "can go"}</td>
-                  </tr>
+                  <Fragment key={x.name}>
+                    <tr data-temp-item={x.name}>
+                      <td>
+                        <input type="checkbox" disabled={!!x.keep || busy} checked={!x.keep && pick.has(x.name)} onChange={() => flip(x.name)}
+                          aria-label={`${x.name}: ${x.keep ? "kept" : x.warn ? "warn" : "can go"}`} />
+                      </td>
+                      <td>{x.name}</td>
+                      <td className="num" title={x.partial ? "not all measured: it changed within the age, so it is kept and the walk stopped"
+                        : x.skipped ? `${x.skipped} junk folders (node_modules, .git ...) not measured` : undefined}>
+                        {x.skipped || x.partial ? "over " : ""}{size(x.bytes)}</td>
+                      <td className="num">{x.files} files</td>
+                      <td className="num">{dt(x.newest)}</td>
+                      <td className={x.keep ? "muted" : x.warn ? "warn-text" : ""}>{x.keep ? "kept" : x.warn ? "warn: tick it yourself" : "can go"}</td>
+                    </tr>
+                    {(x.keep || x.warn) && (
+                      <tr data-temp-why={x.name}>
+                        {/* the table scrolls sideways on a phone: the reason sticks to the left edge and keeps to the
+                            visible width, so it reads without a sideways scroll */}
+                        <td colSpan={6} className={x.keep ? "muted" : "warn-text"}>
+                          <div style={{ position: "sticky", left: 0, maxWidth: "calc(100vw - 5rem)", overflowWrap: "anywhere" }}>
+                            {x.keep ? `kept: ${x.keep}` : `warn: ${x.warn}`}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

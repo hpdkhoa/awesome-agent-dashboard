@@ -1,5 +1,6 @@
 import os
 import stat
+import subprocess
 import time
 
 import pytest
@@ -62,6 +63,8 @@ def test_scan_keeps_new_and_busy_items_and_clean_deletes_only_old_ones(tmp_path)
     assert keep["new"].startswith("changed within") and keep["mixed"].startswith("changed within")
     assert keep["busy"] == "a running process works inside it"
     assert s["oldCount"] == 2 and s["oldBytes"] == 1001 + 20
+    part = {x["name"]: x["partial"] for x in s["items"]}  # the walk stops at a recent change: size is a floor
+    assert part["new"] and part["mixed"] and not part["old"] and not part["busy"]
 
     with pytest.raises(ValueError):
         t.answer({"action": "clean", "hours": 24, "names": ["old"]})  # no confirm tap
@@ -73,6 +76,94 @@ def test_scan_keeps_new_and_busy_items_and_clean_deletes_only_old_ones(tmp_path)
     assert sorted(os.listdir(root)) == ["busy", "mixed", "new"]
     assert "deleted old 1001" in (data / "cleanup.log").read_text()
     assert {x["name"] for x in t.state()["scan"]["items"]} == {"new", "busy", "mixed"}
+
+
+def git(cwd, *args):
+    r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", *args],
+                       cwd=cwd, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+def git_setup(tmp_path):
+    """A main repo outside the temp folder, and in the temp folder: clean worktree, dirty worktree, one nested 2 levels
+    down, a full clone with an unpushed commit, a folder of scripts, a junk folder."""
+    main = tmp_path / "main"
+    main.mkdir()
+    git(main, "init")
+    (main / "a.txt").write_text("a")
+    git(main, "add", "a.txt")
+    git(main, "commit", "-m", "a")
+    root = tmp_path / "tmp"
+    root.mkdir()
+    git(main, "worktree", "add", str(root / "wt-clean"), "-b", "clean")
+    git(main, "worktree", "add", str(root / "wt-dirty"), "-b", "round18")
+    (root / "wt-dirty" / "new.py").write_text("print(1)")  # untracked, not ignored
+    (root / "deep" / "level1").mkdir(parents=True)
+    git(main, "worktree", "add", str(root / "deep" / "level1" / "wt18"), "-b", "deep")
+    (root / "deep" / "level1" / "wt18" / "a.txt").write_text("changed")
+    git(tmp_path, "clone", "-q", str(main), str(root / "clone"))
+    (root / "clone" / "b.txt").write_text("b")
+    git(root / "clone", "add", "b.txt")
+    git(root / "clone", "commit", "-m", "b")  # on no remote
+    (root / "specs").mkdir()
+    for n in ("run.sh", "mk.py", "HANDOFF.md", "spec_gun.json", "tool.ps1", "notes.md"):
+        (root / "specs" / n).write_text("x")
+    (root / "junk" / "node_modules" / "m").mkdir(parents=True)
+    for i in range(10):
+        (root / "junk" / "node_modules" / "m" / f"i{i}.js").write_text("x")
+    (root / "junk" / "frame.png").write_bytes(b"p" * 100)
+    for n in os.listdir(root):
+        age(root / n, 3 * DAY)
+    data = tmp_path / "data"
+    data.mkdir()
+    return main, root, data
+
+
+def test_git_work_is_kept_scripts_warn_and_worktrees_are_pruned(tmp_path):
+    main, root, data = git_setup(tmp_path)
+    t = TempClean(data, root_fn=lambda: str(root), cwds_fn=lambda: [])
+    t.answer({"action": "scan", "hours": 24})
+    s = wait(t)["scan"]
+    by = {x["name"]: x for x in s["items"]}
+    assert by["wt-clean"]["keep"] == "" and by["wt-clean"]["warn"] == ""
+    assert by["wt-dirty"]["keep"] == "git worktree wt-dirty (branch round18): 1 uncommitted files"
+    assert by["deep"]["keep"] == "git worktree deep/level1/wt18 (branch deep): 1 uncommitted files"
+    assert by["clone"]["keep"] == "git clone clone (branch main): 1 commits on no remote"
+    assert by["specs"]["keep"] == "" and by["specs"]["warn"].startswith("6 scripts and notes in no git (")
+    assert by["junk"]["keep"] == "" and by["junk"]["warn"] == ""
+    assert s["oldCount"] == 2 and s["warnCount"] == 1 and s["keepCount"] == 3
+    assert "wt-clean" in git(main, "worktree", "list")
+
+    names = ["wt-clean", "wt-dirty", "deep", "clone", "specs", "junk"]
+    t.answer({"action": "clean", "hours": 24, "confirm": True, "names": names})
+    c = wait(t)["clean"]
+    assert sorted(x["name"] for x in c["deleted"]) == ["junk", "wt-clean"]
+    kept = {x["name"]: x["why"] for x in c["kept"]}
+    assert kept["specs"].startswith("6 scripts and notes in no git")  # warned, not forced: kept
+    assert set(kept) == {"wt-dirty", "deep", "clone", "specs"}
+    assert "wt-clean" not in git(main, "worktree", "list")  # pruned after the delete
+    assert "wt-dirty" in git(main, "worktree", "list")
+
+    t.answer({"action": "clean", "hours": 24, "confirm": True, "names": ["specs"], "force": ["specs"]})
+    c = wait(t)["clean"]
+    assert [x["name"] for x in c["deleted"]] == ["specs"] and c["deleted"][0]["forced"]
+    log = (data / "cleanup.log").read_text()
+    assert "(1 forced)" in log and "deleted specs 6 forced: 6 scripts" in log
+    assert sorted(os.listdir(root)) == ["clone", "deep", "wt-dirty"]
+
+
+def test_a_git_call_that_times_out_keeps_the_item(tmp_path):
+    main, root, data = git_setup(tmp_path)
+
+    def slow(args, cwd):
+        raise subprocess.TimeoutExpired(["git", *args], 10)
+
+    t = TempClean(data, root_fn=lambda: str(root), cwds_fn=lambda: [], git=slow)
+    t.answer({"action": "clean", "hours": 24, "confirm": True, "names": ["wt-clean"]})
+    c = wait(t)["clean"]
+    assert c["deleted"] == [] and c["kept"][0]["why"] == "can't be read: git in wt-clean took over 10 s"
+    assert (root / "wt-clean" / "a.txt").exists()
 
 
 def test_refusals(tmp_path):
