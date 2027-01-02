@@ -120,6 +120,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("ask-hook", help="the question hook: Claude Code's question box goes to the inbox first")
     sub.add_parser("kb-hook", help="the KB hook (UserPromptSubmit): the records that match a terminal prompt go to the session")
     sub.add_parser("kb-stop", help="the KB Stop hook: a terminal reply must cite the records its prompt got, asked once")
+    sub.add_parser("busy", help="what a restart would cut now (open runs, live sessions with sub agents); exit 1 when busy")
     sub.add_parser("logs-backup", help="copy Claude Code's session logs to LOGS_BACKUP once now (the bridge does it every 10 min)")
     sub.add_parser("push-setup", help="make this machine's push key once and publish its public half for the page")
     sub.add_parser("push-test", help="send a test notification to every subscribed phone")
@@ -176,6 +177,20 @@ def main(argv: list[str] | None = None) -> None:
 
         kb_stop()
         return
+    if a.cmd == "busy":  # restartsafe.py: every restart script waits on this (exit 0 = idle)
+        import json as _json
+
+        from .restartsafe import busy, busy_line
+        from .restartsafe import ReadOnlyRows
+        from .store import db_path
+        try:
+            machine = Config.load().machine
+        except (SystemExit, Exception):  # noqa: BLE001: a box with no .env still answers
+            machine = None
+        b = busy(ReadOnlyRows(db_path()), data_dir(), machine)
+        print(busy_line(b))
+        print(_json.dumps(b))
+        raise SystemExit(1 if b["busy"] else 0)
     if a.cmd == "logs-backup":
         from .logbackup import backup_root, mirror
 

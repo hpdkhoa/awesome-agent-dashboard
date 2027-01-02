@@ -107,6 +107,7 @@ from .livefiles import LiveFiles
 from .sends import Sends
 from .endguard import is_step_run
 from .cutagents import BLOCK_HEAD, cut_agents, cut_block
+from .restartsafe import after_restart, write_live
 from .redact import redact
 from .results import root_run
 from .family import Families, make as make_family
@@ -707,6 +708,10 @@ class Runs:
                 self._answer_back(c, {"status": "answered", "error": c["error"]})
             if line:
                 log.append(line)
+        try:  # restartsafe.py: a session whose process the restart ended while its sub agents worked goes on
+            log += after_restart(self, self.out_dir.parent)
+        except Exception as e:  # noqa: BLE001: never stops the start
+            log.append(f"restart cut check failed: {type(e).__name__}: {str(e)[:200]}")
         log += self.puts.recover()  # a put in a real folder the last end cut half way
         log += self.forks.recover()  # a fork the last end cut half way
         log += self.sends.recover()  # a copy that was being sent here
@@ -1588,6 +1593,9 @@ class Runs:
                 log.append(f"session {sid}: live process idle with no background job, input closed")
             if live.drained() and not any(isinstance(p, LiveRow) and p.live is live for p in self.procs.values()):
                 self.live.pop(sid, None)
+        # restartsafe.py: the live processes and their background jobs, for busy (every restart waits on it) and for
+        # the next bridge start (a session a restart cut goes on by itself)
+        write_live(self.out_dir.parent, self.live)
         return log
 
     def _spawn(self, cid: str, cmd: list[str], cwd: str) -> subprocess.Popen:

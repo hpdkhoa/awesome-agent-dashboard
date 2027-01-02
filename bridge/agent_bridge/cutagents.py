@@ -105,11 +105,13 @@ def cut_agents(log_path) -> list[dict]:
     return sorted(out, key=lambda a: a["when"])
 
 
-def cut_block(agents: list[dict]) -> str:
-    """The part of a continue's prompt on the cut sub agents: one line each, then how to resume them."""
+def cut_block(agents: list[dict], why: str = "limit") -> str:
+    """The part of a continue's prompt on the cut sub agents: one line each, then how to resume them. why: "limit"
+    (the usage limit) or "restart" (a bridge restart ended the session's process)."""
     if not agents:
         return ""
-    rows = [BLOCK_HEAD, "The usage limit cut these sub agents of this session; the work each did so far is saved:"]
+    cause = "A bridge restart" if why == "restart" else "The usage limit"
+    rows = [BLOCK_HEAD, f"{cause} cut these sub agents of this session; the work each did so far is saved:"]
     rows += [f"- {a['id']}: {a['description']}" + (f" (transcript {a['transcript']})" if a.get("transcript") else "")
              for a in agents]
     rows.append("Resume each one with SendMessage to its id, one message each: go on from where it stopped. Do not "
@@ -117,3 +119,71 @@ def cut_block(agents: list[dict]) -> str:
                 "session took over), start one new agent per cut agent instead, with a handoff that names its "
                 "transcript file and what it had finished.")
     return "\n".join(rows)
+
+
+_LAUNCHED = re.compile(r"agentId:\s*([A-Za-z0-9]+)")
+_WAITING = re.compile(r"waiting on its own background work", re.I)
+
+
+def open_agents(log_path) -> list[dict]:
+    """The sub agents of a session still at work when its process ended (a bridge restart, 2027-01-02): started
+    (an Agent tool use whose result names its agentId) and with no notice after that ends it (completed, failed,
+    killed; a "completed" that only waits on its own background work does not end it), plus those the usage limit
+    cut and no resume took (cut_agents). Each: id, description, when, limit, transcript. Oldest first."""
+    try:
+        path = Path(log_path)
+        size = path.stat().st_size
+        with open(path, "rb") as f:
+            f.seek(max(0, size - LOG_BYTES))
+            data = f.read().decode("utf-8", "replace")
+    except (OSError, TypeError):
+        return []
+    uses: dict[str, str] = {}  # Agent tool use id -> its description
+    started: dict[str, dict] = {}  # agent id -> {description, when}
+    ended: set[str] = set()
+    sends: dict[str, str] = {}  # SendMessage tool use id -> agent id
+    for raw in data.splitlines():
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(d, dict) or d.get("isSidechain"):
+            continue
+        content = (d.get("message") or {}).get("content") if isinstance(d.get("message"), dict) else None
+        for b in content if isinstance(content, list) else []:
+            if not isinstance(b, dict):
+                continue
+            if d.get("type") == "assistant" and b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task"):
+                uses[str(b.get("id"))] = str((b.get("input") or {}).get("description") or "")
+            elif d.get("type") == "assistant" and b.get("type") == "tool_use" and b.get("name") == "SendMessage":
+                to = str((b.get("input") or {}).get("to") or "")
+                if to in started:
+                    sends[str(b.get("id"))] = to
+            elif d.get("type") == "user" and b.get("type") == "tool_result" and str(b.get("tool_use_id")) in sends:
+                to = sends.pop(str(b.get("tool_use_id")))
+                res = d.get("toolUseResult")
+                if not (b.get("is_error") or (isinstance(res, dict) and res.get("success") is False)):
+                    ended.discard(to)  # a resume that went through: the agent works again
+            elif d.get("type") == "user" and b.get("type") == "tool_result" and str(b.get("tool_use_id")) in uses:
+                c = b.get("content")
+                text = c if isinstance(c, str) else " ".join(str(x.get("text") or "") for x in c or []
+                                                              if isinstance(x, dict))
+                m = _LAUNCHED.search(text)
+                if m and "launched" in text.lower():
+                    aid = m.group(1)
+                    started[aid] = {"description": uses[str(b.get("tool_use_id"))], "when": str(d.get("timestamp") or "")}
+                    ended.discard(aid)
+        for text in _texts(d):
+            for body in _NOTICE.findall(text):
+                tid, status, summary = _tag(body, "task-id"), _tag(body, "status"), _tag(body, "summary")
+                if tid in started and status in ("completed", "failed", "killed") and not _WAITING.search(summary):
+                    ended.add(tid)
+    folder = path.parent / path.stem / "subagents"
+    out = {a["id"]: a for a in cut_agents(path)}
+    for aid, a in started.items():
+        if aid in ended or aid in out:
+            continue
+        t = folder / f"agent-{aid}.jsonl"
+        out[aid] = {"id": aid, "description": a["description"], "when": a["when"], "limit": "",
+                    "transcript": str(t) if t.is_file() else ""}
+    return sorted(out.values(), key=lambda a: a["when"])
