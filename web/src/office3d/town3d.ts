@@ -277,12 +277,16 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   // the floor inside its house (topless cut, near walls low), loaded the first time a floor opens
   let cut: { man: CutMan; floor: ReturnType<typeof makeFloor> } | null = null, cutLoading = false, roles: RoleNow[] = [];
   let botTags: Record<string, HTMLElement | null> = {};
+  let cutSt = "";   // the house style whose floor is open (drawCut), for the desk filter
   const loadCut = async () => {
     if (cut || cutLoading) return; cutLoading = true;
     try {
       const [cm, cb] = await Promise.all([fetch(base + "cut.json").then((r) => r.json() as Promise<CutMan>), fetch(base + "cut.bin").then((r) => r.arrayBuffer())]);
       for (const m of cm.meshes) { mesh[m.name] = m as M3; id[m.name] = eng.add_mesh(new Uint8Array(cb, m.v0, m.nv * 24), new Uint32Array(cb, cm.vbytes + m.i0, m.ni)); }
       cut = { man: cm, floor: makeFloor(cm) }; cut.floor.set(roles); lampKey = "";
+      // room kinds (2027-01-01): a desk is taken only by a person with a fitted pose of its kind (rigs fit.deskKind, workBy, worksitBy)
+      cut.floor.setCanRest((role) => { const R = rigsOf[`${cutSt}-bots`]?.[role]; return !R || Number.isFinite(R.seat); });
+      cut.floor.setCanWork((role, di) => { const F = rigsOf[`${cutSt}-bots`]?.[role]?.fit, dk = di !== undefined ? F?.deskKind?.[di] : undefined; return !dk || !!(F?.workBy?.[dk] || F?.worksitBy?.[dk]); });
     } finally { cutLoading = false; }
   };
   // each house's own office and workers (the owner, 2026-12-18: "the office view need the inferior design different in
@@ -302,7 +306,8 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const loadRoom = (name: string) => {
     if (roomFile[name]) return roomFile[name] === "ok" ? Promise.resolve() : roomFile[name] as Promise<void>;
     const p = Promise.all([fetch(base + "rooms/" + name + ".json").then((r) => r.json()), fetch(base + "rooms/" + name + ".bin").then((r) => r.arrayBuffer())])
-      .then(([rm, rb]) => { if (rm.nav) navOf[name] = rm.nav; if (rm.spots) spotsOf[name] = rm.spots; if (rm.rigs) rigsOf[name] = rm.rigs; for (const m of rm.meshes) id[name + "|" + m.name] = eng.add_mesh(new Uint8Array(rb, m.v0, m.nv * 24), new Uint32Array(rb, rm.vbytes + m.i0, m.ni)); roomFile[name] = "ok"; })
+      .then(([rm, rb]) => { if (rm.nav) navOf[name] = rm.nav; if (rm.spots) spotsOf[name] = rm.spots; if (rm.rigs) { rigsOf[name] = rm.rigs;   // the check: every person who may rest has a finite rest pose (a NaN pose is a page error)
+        for (const [role, R] of Object.entries(rm.rigs as Record<string, Rig>)) { if (!Number.isFinite(R.seat)) continue; const P = poseOf("rest", 0, 0, 0, R); if ([P.dz, ...P.ua, ...P.fa, ...P.th, ...P.sh].some((v) => !Number.isFinite(v))) setTimeout(() => { throw new Error(`rest pose NaN: ${name} ${role}`); }); } } for (const m of rm.meshes) id[name + "|" + m.name] = eng.add_mesh(new Uint8Array(rb, m.v0, m.nv * 24), new Uint32Array(rb, rm.vbytes + m.i0, m.ni)); roomFile[name] = "ok"; })
       .catch(() => { delete roomFile[name]; });
     roomFile[name] = p; return p;
   };
@@ -1247,7 +1252,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     const held = !!P.hold && id[w + "faRh"] !== undefined;   // round 2: the right hand on its prop (the hold variant's forearm and the prop, one rigid piece)
     for (const [sd, sg, n] of [["L", 1, 0], ["R", -1, 1]] as const) {
       const [sx, sy, sz] = RIG.sh, ps = at3(sx, sg * sy, sz + dz); put(id[w + "ua" + sd], trs(ps[0], ps[1], ps[2], face, P.ua[n], k));
-      const pe = at3(sx - RIG.ua * Math.sin(P.ua[n]), sg * sy, sz + dz - RIG.ua * Math.cos(P.ua[n])), fm = trs(pe[0], pe[1], pe[2], face, P.fa[n], k);
+      const pe = at3(sx - RIG.ua * Math.sin(P.ua[n]), sg * sy, sz + dz - RIG.ua * Math.cos(P.ua[n])), fm = trs(pe[0], pe[1], pe[2], face - (P.tw ? sg * P.tw[n] : 0), P.fa[n], k);   // tw: the forearm turned in at the elbow
       if (sd === "R" && held) { put(id[w + "faRh"], fm); put(id[w + "prop"], fm); } else put(id[w + "fa" + sd], fm);
       const [hx, hy, hz] = RIG.hip, ph = at3(hx, sg * hy, hz + dz); put(id[w + "th" + sd], trs(ph[0], ph[1], ph[2], face, P.th[n], k));
       const pk = at3(hx - RIG.th * Math.sin(P.th[n]), sg * hy, hz + dz - RIG.th * Math.cos(P.th[n])); put(id[w + "sh" + sd], trs(pk[0], pk[1], pk[2], face, P.sh[n], k));
@@ -1257,6 +1262,7 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
   const SIDE: [string, number, number][] = [["S", 0, -1], ["E", 1, 0], ["N", 0, 1], ["W", -1, 0]];
   const drawCut = (h: { t: TownTower; x: number; y: number; style: string }, t: number, e: V3) => {
     const c = cut!, st = c.man.floor[h.style] !== undefined ? h.style : "core", M = c.man, O = openOf(h), { zf, k } = O;
+    cutSt = st;
     const ox = h.x + O.rx, oy = h.y + O.ry;
     const rv = `${st}-${roomPick[st] ?? 0}|`, rb = `${st}-bots|`;
     if (O.top) {
@@ -1279,13 +1285,14 @@ export async function runTown3d(st: Stage, towers: TownTower[], tags: Record<str
     // PREVIEW check knob (branch mh-people): sessionStorage aad.office.lineup = "state,x,face,t" stands the five people in a row
     // across the room at x (room units), all facing face (rad), posed in state at time t: the same view on every run (eyes, hair, holds)
     let LU: string[] | null = null; try { const q = sessionStorage.getItem("aad.office.lineup"); if (q) LU = q.split(","); } catch { /* no storage */ }
-    f.bots.forEach((b0, bi) => { const b = LU ? { ...b0, x: +(LU[1] ?? 0.95), y: -0.6 + 0.3 * bi, face: +(LU[2] ?? 0), state: LU[0], walked: +(LU[3] ?? 0) * 0.3, lift: 0, moving: false } : b0, tq = LU ? +(LU[3] ?? 0) : t;
+    const LD = LU && LU[1] === "desk" ? spotsOf[`${st}-${roomPick[st] ?? 0}`]?.desks : undefined;   // "work,desk,0,t": each person at desk spot i (the typing check)
+    f.bots.forEach((b0, bi) => { const b = LU ? (LD ? { ...b0, x: LD[bi % LD.length][0], y: LD[bi % LD.length][1], face: LD[bi % LD.length][2], desk: bi % LD.length, state: LU[0], walked: 0, lift: 0, moving: false } : { ...b0, x: +(LU[1] ?? 0.95), y: -0.6 + 0.3 * bi, face: +(LU[2] ?? 0), state: LU[0], walked: +(LU[3] ?? 0) * 0.3, lift: 0, moving: false }) : b0, tq = LU ? +(LU[3] ?? 0) : t;
       const x = ox + k * b.x, y = oy + k * b.y, z = zf + k * b.lift;
       const wb = id[rb + "w:" + b.role + ":body"];
       if (wb !== undefined) {
         // a person: body, then each limb at its joint; a joint's place follows its parent part's swing
-        const R = rigOf(rb, b.role), P = poseOf(b.state, tq, b.walked, bi, R), dz = P.dz;
-        if (b.state === "work" && id[rb + "w:" + b.role + ":propd"] !== undefined) put(id[rb + "w:" + b.role + ":propd"], trs(x, y, zf, b.face, 0, k));   // round 2: the prop set down on the desk while typing
+        const R = rigOf(rb, b.role), P = poseOf(b.state, tq, b.walked, bi, R, (b as { desk?: number }).desk), dz = P.dz;
+        if ((b.state === "worksit" || (b.state === "work" && !R.fit?.deskKind)) && id[rb + "w:" + b.role + ":propd"] !== undefined) put(id[rb + "w:" + b.role + ":propd"], trs(x, y, zf, b.face, 0, k));   // round 2: the prop set down on the desk while typing (2027-01-01: at a seated desk too, props.json desk_top is its top; a house with room kinds shows it only at seated desks: its props.json desk_top is one height, a standing table of another kind would show it floating or inside)
         person(rb, b.role, x, y, zf, k, b.face, P); peopleNow.push({ role: b.role, x, y, z: zf, face: b.face, k, h: R.height, state: b.state + (b.moving ? ":moving" : ""), dz: +P.dz.toFixed(4), th: +P.th[0].toFixed(3) });
         let top = R.height + 0.04 + dz;
         if (b.failed) {

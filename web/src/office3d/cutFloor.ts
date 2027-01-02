@@ -17,7 +17,7 @@ export type CutMan = { meshes: { name: string; v0: number; nv: number; i0: numbe
   top?: Record<string, number[]> };
 export type Nav = { x0: number; c: number; n: number; g: string };
 type P2 = [number, number];
-type Spot = { x: number; y: number; rz: number; kind: "desk" | "rest" | "ask" | "roam"; seat?: boolean };   // seat: a desk worked sitting (4th spot value 1)
+type Spot = { x: number; y: number; rz: number; kind: "desk" | "rest" | "ask" | "roam"; seat?: boolean; di?: number };   // di: the desk index (picks the fitted pose of the desk's kind: Rig fit.deskKind)   // seat: a desk worked sitting (4th spot value 1)
 type Bot = { role: string; data: RoleNow; ph: "work" | "rest" | "ask" | "roam" | "move"; at: Spot; to?: Spot; until: number; path?: P2[]; L?: number; t0?: number; rz: number; held?: number };
 export const ROLE_RGB: Record<string, number[]> = { PO: [0.48, 0.3, 0.76], Leader: [0.76, 0.26, 0.1], Dev: [0.18, 0.44, 0.69], DBA: [0.75, 0.54, 0.07], QA: [0.11, 0.56, 0.45] };
 const EYE: Record<string, number[]> = { PO: [0.71, 0.55, 1], Leader: [0.35, 0.72, 1], Dev: [0.35, 0.72, 1], DBA: [0.35, 0.72, 1], QA: [0.35, 0.72, 1] };
@@ -68,12 +68,18 @@ export function walk(nav: Nav, a: P2, b: P2): P2[] {
 
 /** One floor's workers, in the house's own coordinates (x across, y deep, z up from the floor). */
 export function makeFloor(man: CutMan) {
-  const desks: Spot[] = man.desks.map(([x, y, rz, st]) => ({ x, y, rz, kind: "desk", seat: !!st }));
+  const desks: Spot[] = man.desks.map(([x, y, rz, st], di) => ({ x, y, rz, kind: "desk", seat: !!st, di }));
   const rest: Spot[] = man.rest.map(([x, y, rz]) => ({ x, y, rz, kind: "rest" }));
   const ask: Spot = { x: man.ask[0], y: man.ask[1], rz: man.ask[2], kind: "ask" };
   let nav: Nav | null = null, bots: Bot[] = [];
   const taken = () => new Set<Spot>(bots.flatMap((b) => [b.at, b.to].filter(Boolean) as Spot[]));
   const freeOf = (a: Spot[]) => { const t = taken(); return a.filter((d) => !t.has(d)); };
+  // room kinds (2027-01-01): a worker takes only a desk whose kind has a fitted pose for them (fit.workBy / worksitBy); a desk kind
+  // with no pose that keeps 0 cm inside (a table too high for the person) is never used by that person (no default pose there)
+  let canWork: (role: string, di: number | undefined) => boolean = () => true;
+  const deskFor = (b: Bot) => freeOf(desks).filter((d) => canWork(b.role, d.di));
+  // a person with no fitted seat (the rest seat fit failed: no rig seat) never sits at a rest spot: they roam or stand at the board
+  let canRest: (role: string) => boolean = () => true;
   const restOf = (b: Bot) => rest[ROLES.indexOf(b.role as typeof ROLES[number]) % rest.length];
   const roamSpot = (): Spot | null => {
     if (!nav) return null; const { x0, c, n, g } = nav;
@@ -93,17 +99,17 @@ export function makeFloor(man: CutMan) {
     if (failedIdle(b) && !waits(b)) {
       const waiter = bots.some((o) => o !== b && waits(o));                 // a worker with a wait takes the board from a failed one
       if (!waiter && (b.at === ask || !taken().has(ask))) { if (b.at !== ask) return go(b, ask, t); b.until = t + 3; return; }
-      if (waiter && b.at === ask) { const r = restOf(b); return go(b, r, t); }
+      if (waiter && b.at === ask) { if (canRest(b.role)) return go(b, restOf(b), t); const s = roamSpot(); if (s) return go(b, s, t); }
     }
-    if (busy(b)) { if (b.at.kind === "desk" && Math.random() > 0.2) { b.until = t + 6 + Math.random() * 6; return; } const f = freeOf(desks); if (f.length) return go(b, rnd(f), t); }
-    if (!busy(b) && b.at.kind === "desk" || Math.random() < 0.5) { const r = restOf(b); if (b.at !== r) return go(b, r, t); }
+    if (busy(b)) { if (b.at.kind === "desk" && Math.random() > 0.2) { b.until = t + 6 + Math.random() * 6; return; } const f = deskFor(b); if (f.length) return go(b, rnd(f), t); }
+    if ((!busy(b) && b.at.kind === "desk" || Math.random() < 0.5) && canRest(b.role)) { const r = restOf(b); if (b.at !== r) return go(b, r, t); }
     const s = roamSpot(); if (s) return go(b, s, t); b.until = t + 3;
   };
   const arrive = (b: Bot, t: number) => { b.at = b.to!; b.to = undefined; b.ph = b.at.kind === "desk" ? "work" : b.at.kind; b.until = t + (b.ph === "work" ? 8 + Math.random() * 6 : b.ph === "roam" ? 2 + Math.random() * 3 : 5 + Math.random() * 5); };
   const start = (roles: RoleNow[]) => {
     bots = ROLES.map((role) => ({ role, data: roles.find((x) => x.role === role) ?? { role, now: 0, failed: 0, runs: 0 }, ph: "rest", at: rest[0], until: 0, rz: 0 } as Bot));
-    for (const b of bots) { b.at = restOf(b); b.rz = b.at.rz; b.until = 0.5 + Math.random() * 2; }
-    for (const b of bots.filter(busy)) { const d = rnd(freeOf(desks)); if (!d) break; b.at = d; b.ph = "work"; b.rz = d.rz; b.until = 3 + Math.random() * 8; }
+    for (const b of bots) { b.at = canRest(b.role) ? restOf(b) : { ...ask, kind: "roam" }; b.ph = b.at.kind === "roam" ? "roam" : "rest"; b.rz = b.at.rz; b.until = 0.5 + Math.random() * 2; }
+    for (const b of bots.filter(busy)) { const d = rnd(deskFor(b)); if (!d) continue; b.at = d; b.ph = "work"; b.rz = d.rz; b.until = 3 + Math.random() * 8; }
   };
   let roles0: RoleNow[] = [];
   const set = (roles: RoleNow[]) => { roles0 = roles; if (!bots.length) start(roles); else for (const b of bots) b.data = roles.find((x) => x.role === b.role) ?? b.data; };
@@ -111,7 +117,7 @@ export function makeFloor(man: CutMan) {
   const useNav = (nv: Nav | undefined, sp?: { desks: number[][]; rest: number[][]; ask: number[] }) => {
     if (!nv || nv === nav) return; nav = nv;
     const S = sp ?? { desks: man.desks, rest: man.rest, ask: man.ask };
-    desks.splice(0, desks.length, ...S.desks.map(([x, y, rz, st]) => ({ x, y, rz, kind: "desk" as const, seat: !!st })));
+    desks.splice(0, desks.length, ...S.desks.map(([x, y, rz, st], di) => ({ x, y, rz, kind: "desk" as const, seat: !!st, di })));
     rest.splice(0, rest.length, ...S.rest.map(([x, y, rz]) => ({ x, y, rz, kind: "rest" as const })));
     Object.assign(ask, { x: S.ask[0], y: S.ask[1], rz: S.ask[2] });
     start(roles0);
@@ -143,11 +149,11 @@ export function makeFloor(man: CutMan) {
       else if (b.role === "DBA") lift = working ? Math.abs(Math.sin(t * 6)) * 0.03 : 0;
       else if (working) rz += Math.sin(t * 1.5) * 0.4;
       if (b.ph === "ask") lift += Math.abs(Math.sin(t * 5)) * 0.02;
-      return { role: b.role, x, y, lift, rz, face: b.rz, state: b.ph === "work" && b.at.seat ? "worksit" : b.ph, failed: b.data.failed > 0, moving, walked: moving ? (t - b.t0!) * SPD : 0, path: moving ? b.path! : null };
+      return { role: b.role, x, y, lift, rz, face: b.rz, state: b.ph === "work" && b.at.seat ? "worksit" : b.ph, desk: b.ph === "work" ? b.at.di : undefined, failed: b.data.failed > 0, moving, walked: moving ? (t - b.t0!) * SPD : 0, path: moving ? b.path! : null };
     });
     return { bots: out };
   };
-  return { set, tick, useNav, eye: (role: string, failed: boolean) => (failed ? [1, 0.25, 0.2] : EYE[role]) };
+  return { set, tick, useNav, setCanWork: (fn: (role: string, di: number | undefined) => boolean) => { canWork = fn; }, setCanRest: (fn: (role: string) => boolean) => { canRest = fn; }, eye: (role: string, failed: boolean) => (failed ? [1, 0.25, 0.2] : EYE[role]) };
 }
 
 // ---- people (real trade houses, themed.py): 9 rigid parts on one skeleton; each part's joint is its mesh origin ----
@@ -156,31 +162,37 @@ export const RIG: Rig = { sh: [0, 0.062, 0.355], ua: 0.09, hip: [0, 0.028, 0.235
  *  has its own joints (each person their own height) and its own fit to the furniture (units/office/fit.py: hips on the
  *  seat, soles on the floor, hands on the keyboard), read from the bots file's "rigs"; people without one use RIG */
 export type Rig = { sh: number[]; ua: number; hip: number[]; th: number; seat: number; height: number;
-  fit?: { sit?: { th: number; sh: number; ua?: [number, number]; fa?: [number, number] }; work?: { ua: [number, number]; fa: [number, number]; dx?: number };
+  fit?: { sit?: { th: number; sh: number; ua?: [number, number]; fa?: [number, number]; tw?: [number, number] }; work?: { ua: [number, number]; fa: [number, number]; dx?: number; tw?: [number, number] };
     /** round 2 (the owner, 2026-12-31: "Props back, own hold poses"): the right arm's angles of each hold, solved by
      *  units/office/hold_fit.py (prop and hand clear of the body, legs and other arm at every frame; elbow and shoulder in limits) */
-    prop?: { kind: string; poses: Record<string, [number, number]> } } };
-/** dx: a step forward (to the desk); hold: the right hand holds its prop (the bots file's faRh and prop meshes) */
-export type Pose = { dz: number; ua: [number, number]; fa: [number, number]; th: [number, number]; sh: [number, number]; dx?: number; hold?: boolean };
+    prop?: { kind: string; poses: Record<string, number[]> };
+    /** room kinds (units/office/fit_spots.py): the fitted seated desk pose, per desk kind, and each desk spot's kind */
+    worksit?: WorkSit; worksitBy?: Record<string, WorkSit>; workBy?: Record<string, { ua: [number, number]; fa: [number, number]; dx?: number; tw?: [number, number] }>; deskKind?: string[] } };
+type WorkSit = { dz: number; th: number; sh: number; ua: [number, number]; fa: [number, number]; dx?: number; tw?: [number, number] };   // [ua, fa] or [ua, fa, tw] (round 3: the sip turns the forearm in)
+/** dx: a step forward (to the desk); hold: the right hand holds its prop (the bots file's faRh and prop meshes); tw: each forearm
+ *  turned in at the elbow round the upright axis (rad; the upper arm turning in on its own axis). HQ round 3: with forward swings
+ *  only, broad shoulders put the hands beside the keyboard and beside the thighs; units/office/fit.py and hold_fit.py solve it */
+export type Pose = { dz: number; ua: [number, number]; fa: [number, number]; th: [number, number]; sh: [number, number]; dx?: number; hold?: boolean; tw?: [number, number] };
 /** joint angles (radians about the worker's side axis; negative swings forward) for a state. Knees only bend with the
  *  foot going back and elbows only with the hand going forward (the joint rule). Index 0 = left (+y), 1 = right. */
-export function poseOf(state: string, t: number, walked: number, i: number, R: Rig = RIG): Pose {
-  const P = poseBase(state, t, walked, i, R), pr = R.fit?.prop;
+export function poseOf(state: string, t: number, walked: number, i: number, R: Rig = RIG, desk?: number): Pose {
+  const P = poseBase(state, t, walked, i, R, desk), pr = R.fit?.prop;
   if (!pr || state === "work" || state === "worksit") return P;   // at the desk the prop lies on the desk (town3d.ts propd)
-  const q = pr.poses, mix = (a: [number, number] | undefined, b: [number, number] | undefined, k: number): [number, number] | undefined => (a && b ? [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k] : a ?? b);
+  const q = pr.poses, mix = (a: number[] | undefined, b: number[] | undefined, k: number): number[] | undefined => (a && b ? [0, 1, 2].map((j) => (a[j] ?? 0) + ((b[j] ?? 0) - (a[j] ?? 0)) * k) : a ?? b);
   // the mug: a sip every 9 s (up 0.6 s, at the lips 1.2 s, down 0.6 s), else held
   const cyc = (t + i * 2.3) % 9, sip = cyc < 0.6 ? cyc / 0.6 : cyc < 1.8 ? 1 : cyc < 2.4 ? 1 - (cyc - 1.8) / 0.6 : 0, sm = sip * sip * (3 - 2 * sip);
-  let a: [number, number] | undefined;
+  let a: number[] | undefined;
   if (state === "move") { a = q.carry; if (a) { const sw = -0.15 * P.th[1]; a = [a[0] + sw, a[1] + sw]; } }
   else if (state === "rest") a = pr.kind === "mug" ? mix(q.sit, q.sipsit, sm) : q.readsit;
   else a = pr.kind === "mug" ? mix(q.use, q.sip, sm) : (q.read ?? q.use);
   if (!a) return P;
   const ua: [number, number] = [P.ua[0], a[0]], fa: [number, number] = [P.fa[0], a[1]];
   if (state === "ask") { const w = 0.15 * Math.sin(t * 6); ua[0] = -2.3 + w * 0.3; fa[0] = -2.6 + w; }   // the free (left) hand waves
-  return { ...P, ua, fa, hold: true };
+  const tl = state === "ask" ? 0 : P.tw?.[0] ?? 0, tr = a[2] ?? 0;   // the free arm keeps its own turn; the holding arm takes its pose's (0 unless solved, the sip)
+  return { ...P, ua, fa, hold: true, tw: tl || tr ? [tl, tr] : undefined };
 }
-function poseBase(state: string, t: number, walked: number, i: number, R: Rig): Pose {
-  const st = R.fit?.sit, wk = R.fit?.work, sth: [number, number] = st ? [st.th, st.th] : [-Math.PI / 2, -Math.PI / 2], ssh: [number, number] = st ? [st.sh, st.sh] : [0.05, 0.05];
+function poseBase(state: string, t: number, walked: number, i: number, R: Rig, desk?: number): Pose {
+  const st = R.fit?.sit, wk = ((desk !== undefined && R.fit?.deskKind?.[desk]) ? R.fit?.workBy?.[R.fit.deskKind[desk]] : undefined) ?? R.fit?.work, sth: [number, number] = st ? [st.th, st.th] : [-Math.PI / 2, -Math.PI / 2], ssh: [number, number] = st ? [st.sh, st.sh] : [0.05, 0.05];
   if (state === "move") {
     const ph = walked / 0.075 * Math.PI, sw = 0.42 * Math.sin(ph);
     const th: [number, number] = [sw, -sw];
@@ -189,12 +201,18 @@ function poseBase(state: string, t: number, walked: number, i: number, R: Rig): 
   }
   // round 2: the typing swing 0.025 rad (0.07 lifted the hands 4.5 to 5.2 cm off the keys: "hands in the air"); units/office/fit.py solves the arms on the same swing
   if (state === "work") { const k = 0.025 * Math.sin(t * 13 + i), q = 0.025 * Math.sin(t * 11 + i + 1.3);
-    return { dz: 0, dx: wk?.dx ?? 0, th: [0, 0], sh: [0, 0], ua: wk ? [wk.ua[0], wk.ua[1]] : [-0.35, -0.35], fa: wk ? [wk.fa[0] + k, wk.fa[1] + q] : [-1.75 + k, -1.75 + q] }; }
+    return { dz: 0, dx: wk?.dx ?? 0, th: [0, 0], sh: [0, 0], ua: wk ? [wk.ua[0], wk.ua[1]] : [-0.35, -0.35], fa: wk ? [wk.fa[0] + k, wk.fa[1] + q] : [-1.75 + k, -1.75 + q], tw: wk?.tw }; }
+  // room kinds (2027-01-01, units/office/fit_spots.py): a seated desk's fitted pose (hips on the chair, legs under the desk, pads on its
+  // keyboard or top, 0 cm inside desk and chair); a house with several kinds picks by the desk's kind (fit.deskKind[desk])
+  const dk = desk !== undefined ? R.fit?.deskKind?.[desk] : undefined, ws = (dk && R.fit?.worksitBy?.[dk]) || R.fit?.worksit;
+  if (state === "worksit" && ws) { const k = 0.025 * Math.sin(t * 13 + i), q = 0.025 * Math.sin(t * 11 + i + 1.3);
+    return { dz: ws.dz, dx: ws.dx ?? 0, th: [ws.th, ws.th], sh: [ws.sh, ws.sh], ua: [ws.ua[0], ws.ua[1]], fa: [ws.fa[0] + k, ws.fa[1] + q], tw: ws.tw }; }
   if (state === "worksit") { const k = 0.06 * Math.sin(t * 13 + i), q = 0.06 * Math.sin(t * 11 + i + 1.3);   // seated at a desk (top 0.185): hands on the desk
     return { dz: R.seat - R.hip[2], th: sth, sh: ssh, ua: [-0.6, -0.6], fa: [-1.9 + k, -1.9 + q] }; }
+  if (state === "rest" && !Number.isFinite(R.seat)) return poseBase("roam", t, walked, i, R, desk);   // no fitted seat: never a NaN pose (makeFloor keeps such a person off the rest spots)
   if (state === "rest") { const b = 0.01 * Math.sin(t * 1.4 + i);
     // round 2: the hands rest on the thighs (units/office/hold_fit.py; round 1 left them floating over the knees)
-    return { dz: R.seat - R.hip[2], th: sth, sh: ssh, ua: st?.ua ? [st.ua[0] + b, st.ua[1]] : [-0.3 + b, -0.35], fa: st?.fa ? [st.fa[0], st.fa[1] + b * 0.5] : [-1.0, -1.1 + b] }; }
+    return { dz: R.seat - R.hip[2], th: sth, sh: ssh, ua: st?.ua ? [st.ua[0] + b, st.ua[1]] : [-0.3 + b, -0.35], fa: st?.fa ? [st.fa[0], st.fa[1] + b * 0.5] : [-1.0, -1.1 + b], tw: st?.tw }; }
   if (state === "ask") { const w = 0.15 * Math.sin(t * 6);
     return { dz: 0.003 * Math.abs(Math.sin(t * 5)), th: [0, 0], sh: [0, 0], ua: [0.05, -2.3 + w * 0.3], fa: [-0.15, -2.6 + w] }; }
   const br = 0.015 * Math.sin(t * 1.6 + i);   // standing (roam): breathing arms
