@@ -78,6 +78,9 @@ def log_errors(log: Path, now: float, hours: float = ERROR_HOURS, keep: int = 5)
     return {"count": len(hits), "last": hits[-keep:], "hours": hours}
 
 
+WAIT_JOBS_S = 6 * 3600  # a restart waits this long at most for live sessions with background jobs
+WAIT_STEP_S = 30
+
 class Health:
     def __init__(self, repo: Path, data: Path, machine: str, runs=None, clock=time.time, exit_fn=None, pull_fn=None,
                  hosts=()):
@@ -98,6 +101,7 @@ class Health:
         self.commit = commit_of(repo)  # the code this process loaded
         self.last_sync = ""
         self.restart_asked: dict | None = None
+        self.sleep_fn = time.sleep
         self.exit_fn = exit_fn or (lambda: os._exit(0))
 
     def synced(self) -> None:
@@ -169,11 +173,34 @@ class Health:
         with open(self.data / "restarts.log", "a", encoding="utf-8") as f:
             f.write(line + "\n")
         print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} health {line}", flush=True)
-        self.restart_asked = {"at": at, "why": why}
+        jobs = self.live_jobs()
+        self.restart_asked = {"at": at, "why": why, **({"waitsFor": jobs} if jobs else {})}
+        if jobs:  # restartsafe.py: a restart would end these sessions' processes and cut their sub agents
+            print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} health {why} waits for {len(jobs)} live session(s) with "
+                  f"background jobs: {', '.join(j['sessionId'][:8] for j in jobs)}", flush=True)
         threading.Timer(1.5, self._go).start()
-        return {"ok": True, "at": at, "why": why, "pull": pulled["line"], "pulled": pulled["pulled"]}
+        return {"ok": True, "at": at, "why": why, "pull": pulled["line"], "pulled": pulled["pulled"],
+                **({"waitsFor": jobs, "note": f"waits until {len(jobs)} session(s) with sub agents or background "
+                                              f"jobs finish (at most {WAIT_JOBS_S // 3600} h), then restarts"}
+                   if jobs else {})}
+
+    def live_jobs(self) -> list[dict]:
+        """The live session processes with background jobs (sub agents, commands): a restart would cut them."""
+        out = []
+        for sid, lv in list((getattr(self.runs, "live", None) or {}).items()):
+            try:
+                if lv.alive() and getattr(lv, "tasks", 0):
+                    out.append({"sessionId": sid, "pid": lv.pid, "tasks": lv.tasks})
+            except Exception:  # noqa: BLE001
+                continue
+        return out
 
     def _go(self) -> None:
+        """Exits once no live session has background jobs (the owner, 2027-01-02: "why stopped and why need restart
+        all the time?": a restart at 01:53 ended a session's process with 3 sub agents at work), at most WAIT_JOBS_S."""
+        start = self.clock()
+        while self.live_jobs() and self.clock() - start < WAIT_JOBS_S:
+            self.sleep_fn(WAIT_STEP_S)
         self.exit_fn()
 
 
